@@ -83,6 +83,7 @@ impl Link {
         Self::open(map, watches, addr).await
     }
     /// The relay is behind a server that passes on nothing but WebSockets.
+    #[cfg(target_os = "linux")]
     async fn without_udp(addr: Ipv4Addr) -> Self {
         let mut map = fixture();
         let relay = &mut map.relays[0];
