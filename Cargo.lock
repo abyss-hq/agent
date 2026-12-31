@@ -19,6 +19,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "abyss-node"
+version = "0.1.0"
+dependencies = [
+ "abyss-core",
+ "abyss-protocol",
+ "anyhow",
+ "bytes",
+ "rcgen",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "zeroize",
+]
+
+[[package]]
 name = "abyss-panel"
 version = "0.1.0"
 dependencies = [
@@ -136,6 +153,12 @@ checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "anyhow"
+version = "1.0.105"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "arrayvec"

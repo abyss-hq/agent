@@ -1,0 +1,23 @@
+[package]
+name = "abyss-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abyss-protocol = { path = "../abyss-protocol" }
+tokio.workspace = true
+tokio-util = { version = "0.7.20", features = ["io"] }
+bytes.workspace = true
+abyss-core = { path = "../abyss-core" }
+zeroize.workspace = true
+
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+rcgen.workspace = true
+tempfile.workspace = true
