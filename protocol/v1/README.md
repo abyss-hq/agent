@@ -63,8 +63,8 @@ Never log a key, bearer or snapshot.
 - `GET /config?after=…` waits up to 25 seconds; `204` means nothing new. `after` is the `revision` of the snapshot you
   have, sent back as it came; leave it out while you have none. Apply whatever snapshot comes: in another network, or after
   a database restore, its `generation` can be lower or equal.
-  - `node: null`: the machine is in no network. `users` is empty and `generation` is 0. Serve nobody and go on polling.
-    A deleted node looks the same.
+  - `node: null`: nobody has given the node of the machine a role yet. `users` is empty and `generation` is 0. Serve nobody
+    and go on polling. A deleted node looks the same.
   - Another `node.id`: the machine was moved. Close every connection, forget the users and the REALITY key of the old
     node, then serve the new one. Its `role` may differ.
   - A node has one role, in `role`, or several, in `roles` without `role`. Several are given only to an agent whose reports
@@ -131,6 +131,8 @@ Never log a key, bearer or snapshot.
   Sum bytes across all exit listeners per device and entrance. Count each online device once across those listeners.
   `edge` says until when the certificate of each host holds, or why there is none. `block_lists` says of each list in the
   rules how many names it has, when it was loaded, and why the last attempt failed. Which names were asked for is never sent.
+  The last report of a process that is told to end has `stopping: true`: the panel shows the node as stopped at once and does
+  not wait for it to fall silent. It is sent even if there is nothing else to say. A move to another node is no stop.
 - `POST /links`, for an edge: `{v, host, path, method, client, headers}` → `{status, headers, body}`, which the
   client gets as it is, with a `body` of up to 8 MiB. Whoever has the `path` is served as that member: never log it, and keep nothing of the answer.
 - `401`: the bearer is void; the machine may have joined again. `410`: the **machine** was deleted. That is terminal: stop
@@ -154,6 +156,8 @@ Use the same form encoding, grant and polling rules as for machines.
 - `GET /devices/map?after=…&version=…` waits like `/config`. The answer is `{v, revision, map, signature}`. `map` is a
   **text** with JSON in it; the signature is over the bytes of `abyss-map-v1`, a line feed and that text. Check it before
   you read the text, and store the text as it came.
+- `POST /devices/stopping`, without a body: the agent was told to end. It is sent once and never repeated, and any answer will do:
+  an older panel has a `404` for it. The device counts as stopped until it asks for its map again.
 
 A device takes a map only if
 

@@ -248,8 +248,8 @@ fn render_users(users: Vec<User>, now: i64) -> Page {
 
 fn render_node(doc: &Value, now: i64) -> Page {
     let mut page = if doc["idle"] == true {
-        let mut page = Page::new(Mark::Off, "Joined, waiting for a network");
-        page.line("Add this machine to a network in the panel.");
+        let mut page = Page::new(Mark::Off, "Joined, no functions yet");
+        page.line("An admin switches them on in the panel.");
         page.gap();
         page
     } else if given(&doc["node_id"]).is_none() {

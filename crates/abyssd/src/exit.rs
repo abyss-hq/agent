@@ -56,6 +56,7 @@ pub struct Handle {
     status: watch::Receiver<Status>,
     mesh: watch::Sender<Option<Interface>>,
     names: watch::Sender<HashSet<String>>,
+    stop: CancellationToken,
 }
 
 impl Handle {
@@ -77,6 +78,13 @@ impl Handle {
         self.mesh.send_replace(interface);
     }
 
+    /// What `Exit::stop` does, for the Mesh client. It returns once the
+    /// kill switch has closed.
+    pub async fn stop(&self) {
+        self.stop.cancel();
+        self.requests.closed().await;
+    }
+
     /// Servers that the agent must find even when no exit works.
     pub fn add_names<'a>(&self, hosts: impl IntoIterator<Item = &'a str>) {
         add_names(&self.names, hosts);
@@ -92,7 +100,6 @@ fn add_names<'a>(names: &watch::Sender<HashSet<String>>, hosts: impl IntoIterato
 
 pub struct Exit {
     pub handle: Handle,
-    stop: CancellationToken,
     task: JoinHandle<()>,
 }
 
@@ -130,15 +137,15 @@ impl Exit {
                 status,
                 mesh,
                 names,
+                stop,
             },
-            stop,
             task,
         }
     }
 
     /// Ends the tunnel. A selected exit leaves the block in place.
     pub async fn stop(self) {
-        self.stop.cancel();
+        self.handle.stop().await;
         let _ = self.task.await;
     }
 }

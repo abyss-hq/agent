@@ -241,10 +241,10 @@ install_agent() {
 	fi
 	# Joined before anything is replaced: a refusal leaves an installed agent as
 	# it was. printf is part of the shell, so the key is in no argument list.
+	before=$(identity)
 	if [ -n "$key" ]; then
 		printf '%s\n' "$key" | as_service "$tmp" join --if-changed - >/dev/null
 	else
-		before=$(identity)
 		# stdin is this script.
 		as_service "$tmp" join --if-changed $device --url "$url" </dev/null
 	fi || die "the machine did not join: nothing was installed"
@@ -276,8 +276,8 @@ install_agent() {
 	echo "The agent is installed and runs as the service $service."
 	if is_device; then
 		echo "This computer is in a private network: 'sudo abyss status' shows its address and the others."
-	elif [ -n "$key" ] || [ "$before" != "$(identity)" ]; then
-		echo "This machine has joined your account: choose its network in the panel."
+	elif [ "$before" != "$(identity)" ]; then
+		echo "This machine has joined and has no functions yet: an admin switches them on in the panel."
 	else
 		echo "This machine is joined as before; 'sudo abyss status' shows what it does."
 		echo "To move it to another account: sudo abyss join"

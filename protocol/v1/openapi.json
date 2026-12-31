@@ -245,6 +245,20 @@
         }
       }
     },
+    "/devices/stopping": {
+      "post": {
+        "operationId": "postDeviceStopping",
+        "summary": "A device says that its agent stops",
+        "description": "Sent once, without a body, when the agent is told to end: the panel shows the device as stopped at once, until it asks for its map again. A courtesy: the agent gives it 2 s, takes any answer for good, also the `404` of a panel that does not know the call yet, and never repeats it. A device that was removed says nothing.",
+        "security": [{ "deviceBearer": [] }],
+        "responses": {
+          "204": { "description": "Noted, or there was nothing to note." },
+          "401": { "description": "The bearer is void." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
     "/devices/map": {
       "get": {
         "operationId": "getDeviceMap",

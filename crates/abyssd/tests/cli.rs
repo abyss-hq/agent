@@ -165,6 +165,28 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
     Ok(())
 }
 
+/// A server is in its network from the approval on. What it may lack is a
+/// function.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_without_a_function_does_not_wait_for_a_network() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("state");
+    let state = StateDir::open(&path)?;
+    let status = RuntimeStatus::default();
+    let _server = Server::start(&state, &path, status.clone())?;
+    status.set_info(json!({"machine_id":"m-1", "idle":true, "generation":0}));
+    let text = read_status(&path, false).await?;
+    let mut lines = text.lines();
+    assert!(
+        lines.next().is_some_and(|l| l.ends_with(" Joined, no functions yet")),
+        "{text}"
+    );
+    assert_eq!(lines.next(), Some("  An admin switches them on in the panel."));
+    assert!(!text.contains("network"), "{text}");
+    Ok(())
+}
+
 /// On a terminal the command asks for what it does not know and waits in
 /// sight. The same words stand in a pipe, see the tests of the panel.
 #[cfg(target_os = "linux")]
@@ -818,6 +840,52 @@ async fn enrollment_errors_explain_spent_keys_and_older_panels_without_printing_
         assert!(message.contains(expected), "{message}");
         assert!(!message.contains(&key));
     }
+    Ok(())
+}
+
+/// The last call to the panel looks up its name. That thread cannot be
+/// cancelled and lives for ten seconds, as long as systemd waits.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "needs root in new network and mount namespaces, see docs/mesh.md"]
+async fn a_silent_name_server_does_not_hold_up_the_end_of_a_computer() -> Result<()> {
+    use tokio::{
+        net::UdpSocket,
+        time::{Duration, timeout},
+    };
+    for ns in ["net", "mnt"] {
+        assert_ne!(
+            std::fs::read_link(format!("/proc/self/ns/{ns}"))?,
+            std::fs::read_link(format!("/proc/1/ns/{ns}"))?
+        );
+    }
+    let root = tempfile::tempdir()?;
+    for (name, text) in [
+        ("resolv.conf", "nameserver 127.0.0.1\n"),
+        ("nsswitch.conf", "hosts: files dns\n"),
+    ] {
+        let file = root.path().join(name);
+        std::fs::write(&file, text)?;
+        let target = std::fs::canonicalize(Path::new("/etc").join(name))?;
+        let mount = Command::new("mount").arg("--bind").arg(file).arg(target).status()?;
+        assert!(mount.success());
+    }
+    let server = UdpSocket::bind("127.0.0.1:53").await?;
+    let path = root.path().join("state");
+    let state = StateDir::open(&path)?;
+    join_computer(&state)?;
+    let key = json!({"private_key":"ERERERERERERERERERERERERERERERERERERERERERE","listen_port":45999});
+    state.write("wireguard.json", &serde_json::to_vec(&key)?)?;
+    let mut daemon = tokio::process::Command::from(cli(&path))
+        .arg("device")
+        .kill_on_drop(true)
+        .spawn()?;
+    timeout(Duration::from_secs(5), server.recv_from(&mut [0; 512])).await??;
+    let id = daemon.id().unwrap().to_string();
+    assert!(Command::new("kill").args(["-TERM", &id]).status()?.success());
+    // Two seconds are for the panel.
+    let ended = timeout(Duration::from_secs(4), daemon.wait()).await??;
+    assert!(ended.success());
     Ok(())
 }
 

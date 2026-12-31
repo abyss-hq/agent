@@ -66,6 +66,10 @@
           "maxItems": 8
         },
         "host": { "$ref": "#/$defs/NodeReportHost" },
+        "stopping": {
+          "description": "The agent ends with this report, the last one of its `boot_id`. Absent from every other report. Nobody says it for an agent that was killed or lost its connection.",
+          "const": true
+        },
         "logs": {
           "description": "What the agent wrote to its own log since the previous accepted report, oldest first. When more was written than fits, the oldest lines are left out. Never contains a secret, a user id or a client's address.",
           "type": "array",

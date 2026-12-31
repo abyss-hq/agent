@@ -840,6 +840,21 @@ async fn panel_clock_only_tracks_valid_http_dates_across_clones() {
 }
 
 #[tokio::test]
+async fn a_stopping_device_says_so_without_a_body_and_takes_any_answer() {
+    let statuses = [204, 401, 404, 503];
+    let (url, task) = mock(statuses.map(|status| reply(status, "")).into()).await;
+    let c = Client::new(&url).unwrap();
+    for _ in statuses {
+        c.device_stopping("bearer").await.unwrap();
+    }
+    for request in task.await.unwrap() {
+        assert_eq!(request.line, "POST /base/api/node/v1/devices/stopping HTTP/1.1");
+        assert_eq!(request.authorization.as_deref(), Some("Bearer bearer"));
+        assert_eq!(request.body, Value::Null);
+    }
+}
+
+#[tokio::test]
 async fn prompt_failure_stops_before_redeeming_a_code() {
     let (base, server) = mock(vec![reply(200, SERVER_CODE)]).await;
     let (_tmp, state) = dir();

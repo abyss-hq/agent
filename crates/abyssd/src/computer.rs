@@ -213,6 +213,45 @@ impl Runtime {
     }
 }
 
+/// Tell the panel once that this computer goes, so nobody waits for it to
+/// fall silent. A removed computer has nothing to say.
+async fn say_stopping(state: &StateDir, client: &Client, credentials: &DeviceCredentials) {
+    // A join may have changed the bearer while the daemon was running.
+    if let Ok(current) = DeviceCredentials::load(state)
+        && current.same_identity(credentials)
+        && !current.removed(state)
+    {
+        let _ = client.device_stopping(&current.bearer).await;
+    }
+}
+
+/// A panel that does not answer must not hold up the teardown. A closed kill
+/// switch lets no answer in, so the farewell goes out first, on the connection
+/// of the last poll, and nobody waits for it after that.
+async fn close(runtime: &mut Runtime, farewell: impl Future<Output = ()>) {
+    let teardown = async {
+        runtime.stop().await;
+        let Some(exit) = runtime.status.exit() else {
+            return false;
+        };
+        let blocked = exit.status().kill_switch;
+        exit.stop().await;
+        blocked
+    };
+    tokio::pin!(farewell, teardown);
+    tokio::select! {
+        biased;
+        () = &mut farewell => {
+            teardown.await;
+        }
+        blocked = &mut teardown => {
+            if !blocked {
+                farewell.await;
+            }
+        }
+    }
+}
+
 /// A network outage retains a previously authenticated map until expiry.
 /// Expiry removes all grants while keeping the private interface. Only a
 /// signed Gone document can remove the computer from the network.
@@ -228,8 +267,14 @@ pub async fn run(
         status,
         ..Runtime::default()
     };
-    let result = poll::run(&mut runtime, state, client, credentials, stop).await;
-    runtime.stop().await;
+    let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), stop).await;
+    let farewell = async {
+        // Only a stop from outside ends the loop without an error.
+        if result.is_ok() {
+            say_stopping(state, &client, &credentials).await;
+        }
+    };
+    close(&mut runtime, farewell).await;
     runtime.status.set_info(serde_json::json!({
         "name":"","address":"","panel":{},"map":{},"peers":[],"relays":[],"notes":[],"mesh":null
     }));

@@ -19,6 +19,7 @@ const PREFIX: &str = "/api/node/v1";
 const MAX_BODY: usize = 64 << 20;
 const POST_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_TIMEOUT: Duration = Duration::from_secs(40);
+const STOPPING_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -388,6 +389,18 @@ impl Client {
         let req = self.get("devices/map", bearer, after).query(&[("version", version)]);
         let bytes = self.send(req, Expected::Poll, MAX_BODY).await?;
         Ok(bytes.map(|data| DeviceMapAnswer::decode(&data)).transpose()?)
+    }
+
+    /// A courtesy at the end of the process. Any answer will do, as an older
+    /// panel does not know the call.
+    pub async fn device_stopping(&self, bearer: &str) -> Result<(), Error> {
+        let req = self
+            .http
+            .post(format!("{}{PREFIX}/devices/stopping", self.base))
+            .header(header::CONTENT_LENGTH, 0)
+            .bearer_auth(bearer)
+            .timeout(STOPPING_TIMEOUT);
+        self.execute(req).await.map(drop)
     }
 }
 

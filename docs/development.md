@@ -114,6 +114,8 @@ The protocol between computers and relays is in [wire.md](wire.md).
   readiness is reported per entrance. The shared TCP port also supports
   Edge alongside Relay traffic forwarding. The local status socket shows lifetime usage.
   Unsent traffic deltas stay in memory and can be lost on process failure.
+  An agent that is told to stop has two seconds to send them. Its last report
+  has `stopping`, also without traffic or while a listener is retried.
 - Hysteria 2 accepts NAT port changes on the same entrance. Direct clients
   can move between unlisted addresses. Each Relay forwarding address has
   a separate QUIC endpoint, so switching entrances requires a fresh login.

@@ -117,6 +117,7 @@ fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -
     fixture(root)?;
     let first = install(root, &["--url", "https://panel.invalid/"])?;
     assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert!(String::from_utf8_lossy(&first.stdout).contains("no functions yet: an admin switches them on"));
     assert_eq!(fs::read_link(root.join("bin/abyss"))?, Path::new("abyssd"));
     assert_eq!(fs::read_to_string(root.join("units/abyssd.service"))?, "Abyss unit\n");
     let agent = root.join("bin/abyssd");
@@ -125,6 +126,8 @@ fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -
     let offline = ["--from", local.to_str().unwrap(), "abyss-mj1.test"];
     let second = install(root, &offline)?;
     assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    // An update with the same key joins nothing, and the server may have functions by now.
+    assert!(String::from_utf8_lossy(&second.stdout).contains("joined as before"));
     fs::write(root.join("agent/abyssd-linux-amd64"), "bad checksum")?;
     let failed = install(root, &offline)?;
     assert!(!failed.status.success());

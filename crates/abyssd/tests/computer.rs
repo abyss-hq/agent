@@ -4,7 +4,11 @@ use abyss_panel::{Client, DeviceCredentials};
 use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay};
 use abyss_proxy::{Access, Accounts, Listener, Reality};
 use abyss_relay::{Relay, Transport};
-use abyssd::{cli::RuntimeStatus, computer};
+use abyssd::{
+    cli::RuntimeStatus,
+    computer,
+    exit::{Action, Exit},
+};
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signer, SigningKey};
@@ -16,7 +20,7 @@ use tokio::{
     net::{TcpListener, TcpStream, UdpSocket},
     sync::mpsc,
     task::JoinSet,
-    time::{Duration, sleep, timeout},
+    time::{Duration, Instant, sleep, timeout},
 };
 use uuid::Uuid;
 
@@ -303,14 +307,31 @@ impl Panel {
     }
 
     async fn request(&self) -> Result<(TcpStream, String)> {
+        self.receive("GET /api/node/v1/devices/map?").await
+    }
+
+    /// The computer says that its agent stops.
+    async fn stopping(&self) -> Result<(TcpStream, String)> {
+        self.receive("POST /api/node/v1/devices/stopping HTTP/1.1\r\n").await
+    }
+
+    async fn receive(&self, line: &str) -> Result<(TcpStream, String)> {
         let (mut conn, _) = self.listener.accept().await?;
         let mut header = Vec::new();
         while !header.ends_with(b"\r\n\r\n") {
             header.push(conn.read_u8().await?);
             assert!(header.len() < 16384);
         }
-        assert!(header.starts_with(b"GET /api/node/v1/devices/map?"));
-        Ok((conn, String::from_utf8(header)?))
+        let header = String::from_utf8(header)?;
+        assert!(header.starts_with(line), "{line}");
+        Ok((conn, header))
+    }
+
+    /// Nobody has connected since the last request.
+    async fn is_left_alone(&self) -> bool {
+        timeout(Duration::from_millis(100), self.listener.accept())
+            .await
+            .is_err()
     }
 
     fn gone(&self, issued: u64) -> Result<Vec<u8>> {
@@ -362,6 +383,7 @@ async fn signed_removal_stops_the_computer_and_persists_without_tun() -> Result<
         stopped.unwrap_err().downcast_ref::<abyss_panel::Error>(),
         Some(abyss_panel::Error::DeviceRemoved)
     ));
+    assert!(panel.is_left_alone().await, "a removed computer has nothing to say");
     let stored = state.read("map.json")?.context("removal not saved")?;
     assert_eq!(DeviceMapAnswer::decode(&stored)?, DeviceMapAnswer::decode(&answer)?);
     Ok(())
@@ -793,6 +815,90 @@ async fn a_new_bearer_interrupts_local_backoff_without_polling_once_a_second() -
     Ok(())
 }
 
+#[tokio::test]
+async fn a_stopping_computer_tells_the_panel_once_and_waits_for_no_answer() -> Result<()> {
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    // An older panel does not know the call, and a lost one says nothing.
+    for answers in [true, false] {
+        let root = tempfile::tempdir()?;
+        let state = StateDir::open(root.path().join("computer"))?;
+        let panel = Panel::new(&state, &map).await?;
+        let exit = Exit::start(&state).await;
+        let status = RuntimeStatus::default();
+        status.set_exit(Some(exit.handle.clone()));
+        let (stop, wait) = tokio::sync::oneshot::channel();
+        let daemon = computer::run(
+            &state,
+            Client::new(&panel.credentials.url)?,
+            panel.credentials.clone(),
+            status,
+            async {
+                let _ = wait.await;
+            },
+        );
+        let exercise = async {
+            let _poll = panel.poll().await?;
+            exit.handle.act(Action::Off).await?;
+            let mut credentials: Value = serde_json::from_slice(&state.read("credentials.json")?.unwrap())?;
+            let new = format!("abyss-dk1-{}-{}", panel.credentials.device_id, "b".repeat(43));
+            credentials["bearer"] = json!(new);
+            state.write("credentials.json", &serde_json::to_vec(&credentials)?)?;
+            stop.send(()).unwrap();
+            let (mut conn, header) = panel.stopping().await?;
+            assert!(header.contains(&format!("Bearer {new}\r\n")));
+            if answers {
+                conn.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await?;
+            }
+            let said = Instant::now();
+            // The exit and its kill switch end in the meantime.
+            while exit.handle.act(Action::Off).await.is_ok() {
+                sleep(Duration::from_millis(10)).await;
+            }
+            assert!(said.elapsed() < Duration::from_secs(1));
+            Ok::<_, anyhow::Error>((conn, said))
+        };
+        let (_conn, said) = timeout(Duration::from_secs(5), async {
+            let (stopped, said) = tokio::join!(daemon, exercise);
+            stopped?;
+            said
+        })
+        .await??;
+        assert!(said.elapsed() < Duration::from_millis(if answers { 1500 } else { 2500 }));
+        assert!(panel.is_left_alone().await);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_removed_computer_does_not_say_that_it_stops() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.gone(now())?)?;
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let poll = panel.poll().await?;
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(poll)
+    };
+    let (stopped, poll) = timeout(Duration::from_secs(5), async { tokio::join!(daemon, exercise) }).await?;
+    stopped?;
+    let _poll = poll?;
+    assert!(panel.is_left_alone().await);
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "requires TUN and isolated Linux networking"]
@@ -915,6 +1021,11 @@ async fn a_busy_udp_port_recovers_while_the_panel_holds_the_poll() -> Result<()>
         }
         assert!(status(&dir).await?["map"]["error"].is_null());
         stop.send(()).unwrap();
+        // It holds the last call as well, and the teardown does not wait.
+        let _held = panel.stopping().await?;
+        while pair.relay.online() != 0 || UdpSocket::bind(("0.0.0.0", port)).await.is_err() {
+            sleep(Duration::from_millis(30)).await;
+        }
         Ok::<_, anyhow::Error>(())
     };
     timeout(Duration::from_secs(14), async { tokio::try_join!(daemon, exercise) }).await??;

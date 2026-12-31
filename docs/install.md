@@ -153,4 +153,6 @@ Such a relay cannot tell computers how the internet sees them. More of their tra
 
 Colors and movement appear on a terminal only. `NO_COLOR=1` turns the colors off, `CLICOLOR_FORCE=1` keeps them in a pipe. Scripts should read `--json`, the text may change.
 
+When the service is stopped or restarted, the agent tells the panel, which shows it as stopped until it is back. An agent that is killed or loses its connection cannot say so, and the panel notices its silence.
+
 To remove the service and preserve its identity, use `sudo sh deploy/install.sh --uninstall`. This also releases the kill switch of a selected exit. Adding `--purge` deletes the default state directory. Removing the panel record is a separate action.

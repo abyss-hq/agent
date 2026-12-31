@@ -25,6 +25,8 @@ struct Engine {
     fail_once: bool,
     status: Option<abyssd::cli::RuntimeStatus>,
     first_report: Option<Report>,
+    /// What the listeners still owe once they are closed.
+    last_report: Option<Report>,
 }
 
 impl Runtime for Engine {
@@ -53,6 +55,9 @@ impl Runtime for Engine {
             self.quiesced.push(generation);
             // The last byte is accounted for during listener shutdown.
             self.delta += 1;
+        }
+        if let Some(report) = self.last_report.take() {
+            self.first_report = Some(report);
         }
     }
     fn collect(&mut self) -> Report {
@@ -117,6 +122,222 @@ async fn split_reports_count_non_exit_bytes_exactly_once() -> anyhow::Result<()>
     assert_eq!(by_role.relay.as_ref().unwrap().traffic, Traffic::default());
     assert_eq!(by_role.exit_node.as_ref().unwrap().traffic.up, per_user);
     assert_eq!(split[1].traffic.up, per_user);
+    Ok(())
+}
+
+/// No port of its configuration opens, and nothing has gone through it.
+struct Broken;
+
+impl Runtime for Broken {
+    async fn apply(&mut self, _: &Snapshot) -> anyhow::Result<()> {
+        anyhow::bail!("simulated listener failure")
+    }
+    fn collect(&mut self) -> Report {
+        Report::default()
+    }
+}
+
+/// Stop the agent as soon as it has taken the configuration. Return every
+/// report the panel gets, a repeated one only once.
+async fn until_stopped(config: &[u8], runtime: &mut impl Runtime) -> anyhow::Result<Vec<Report>> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("state"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let auth = credentials(&state, &url);
+    let (stop, wait) = oneshot::channel();
+    let daemon = run(Client::new(&url)?, &state, auth, runtime, async {
+        let _ = wait.await;
+    });
+    tokio::pin!(daemon);
+    let mut stop = Some(stop);
+    let mut poll = None;
+    let mut reports: Vec<Report> = Vec::new();
+    timeout(Duration::from_secs(30), async {
+        loop {
+            let (mut conn, path, body) = tokio::select! {
+                done = &mut daemon => return done,
+                request = accept_request(&listener) => request,
+            };
+            match path.strip_prefix("/api/node/v1/").unwrap() {
+                "config" => respond(&mut conn, 200, config).await,
+                "report" => {
+                    let report = Report::decode(&body)?;
+                    if reports.last() != Some(&report) {
+                        reports.push(report);
+                    }
+                    respond(&mut conn, 204, &[]).await;
+                }
+                _ => {
+                    poll = Some(conn);
+                    stop.take().unwrap().send(()).unwrap();
+                }
+            }
+        }
+    })
+    .await??;
+    assert!(poll.is_some());
+    Ok(reports)
+}
+
+#[tokio::test]
+async fn a_failing_listener_without_traffic_cannot_hide_that_the_agent_stops() -> anyhow::Result<()> {
+    let reports = until_stopped(ACTIVE, &mut Broken).await?;
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].stopping);
+    assert_eq!((reports[0].seq, reports[0].generation), (1, 42));
+    assert_eq!(reports[0].traffic, Traffic::default());
+    assert!(
+        reports[0]
+            .logs
+            .iter()
+            .any(|l| l.text == "cannot start all configured listeners")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_server_without_a_node_says_that_it_stops() -> anyhow::Result<()> {
+    let idle = include_bytes!("../../../protocol/v1/testdata/config.idle.json");
+    let reports = until_stopped(idle, &mut Engine::default()).await?;
+    let (last, before) = reports.split_last().unwrap();
+    assert!(last.stopping && last.node_id.is_none());
+    assert_eq!(last.traffic, Traffic::default());
+    assert!(before.iter().all(|r| !r.stopping && r.boot_id == last.boot_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_last_part_of_a_split_report_says_that_the_agent_stops() -> anyhow::Result<()> {
+    let user = ReportUser {
+        up: 1,
+        ..Default::default()
+    };
+    let mut engine = Engine {
+        last_report: Some(Report {
+            users: (0..20_001)
+                .map(|_| ReportUser {
+                    id: Uuid::new_v4().to_string(),
+                    ..user.clone()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let reports = until_stopped(ACTIVE, &mut engine).await?;
+    let [.., first, second] = &reports[..] else {
+        panic!("a report is missing")
+    };
+    assert_eq!((first.users.len(), second.users.len()), (20_000, 1));
+    assert_eq!(first.seq + 1, second.seq);
+    assert!(second.stopping);
+    assert_eq!(reports.iter().filter(|r| r.stopping).count(), 1);
+    Ok(())
+}
+
+/// The frozen report goes out again as it was, and the stop follows in one of
+/// its own.
+#[tokio::test]
+async fn a_stop_during_the_backoff_of_a_report_does_not_wait_for_it() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("state"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let auth = credentials(&state, &url);
+    let mut engine = Engine::default();
+    let (stop, wait) = oneshot::channel();
+    let daemon = run(Client::new(&url)?, &state, auth, &mut engine, async {
+        let _ = wait.await;
+    });
+    let server = async {
+        let (mut initial, _, _) = accept_request(&listener).await;
+        respond(&mut initial, 200, ACTIVE).await;
+        let (_poll, mut conn, first) = pending_pair(&listener, "0b0f6f0e.42").await;
+        respond(&mut conn, 503, &[]).await;
+        stop.send(()).unwrap();
+        let (mut conn, _, again) = accept_request(&listener).await;
+        // One failed attempt more must not keep the last report back.
+        respond(&mut conn, 503, &[]).await;
+        let (mut conn, _, last) = accept_request(&listener).await;
+        respond(&mut conn, 204, &[]).await;
+        (first, again, last)
+    };
+    let (result, (first, again, last)) =
+        timeout(Duration::from_secs(10), async { tokio::join!(daemon, server) }).await?;
+    result?;
+    assert_eq!(first, again);
+    let (first, last) = (Report::decode(&first)?, Report::decode(&last)?);
+    assert_eq!((first.seq, first.stopping), (1, false));
+    assert_eq!((last.seq, last.stopping), (2, true));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_before_the_first_snapshot_is_said_once_to_a_silent_panel() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("state"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let auth = credentials(&state, &url);
+    let mut engine = Engine::default();
+    let (stop, wait) = oneshot::channel();
+    let daemon = run(Client::new(&url)?, &state, auth, &mut engine, async {
+        let _ = wait.await;
+    });
+    let server = async {
+        let (_poll, path, _) = accept_request(&listener).await;
+        assert_eq!(path, "/api/node/v1/config");
+        stop.send(()).unwrap();
+        let (held, path, body) = accept_request(&listener).await;
+        assert_eq!(path, "/api/node/v1/report");
+        (held, body)
+    };
+    // Two seconds are for the panel.
+    let (result, (_held, body)) = timeout(Duration::from_secs(3), async { tokio::join!(daemon, server) }).await?;
+    result?;
+    let report = Report::decode(&body)?;
+    assert!(report.stopping && report.node_id.is_none());
+    assert_eq!((report.seq, report.generation), (1, 0));
+    let more = timeout(Duration::from_millis(100), listener.accept()).await;
+    assert!(more.is_err(), "it is said once");
+    Ok(())
+}
+
+/// The process ends while the panel still has not answered for the old node.
+#[tokio::test]
+async fn a_move_is_no_stop_even_when_the_agent_stops_right_after_it() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("state"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let auth = credentials(&state, &url);
+    let mut engine = Engine::default();
+    let (stop, wait) = oneshot::channel();
+    let daemon = run(Client::new(&url)?, &state, auth, &mut engine, async {
+        let _ = wait.await;
+    });
+    let server = async {
+        let (mut initial, _, _) = accept_request(&listener).await;
+        respond(&mut initial, 200, ACTIVE).await;
+        let (mut poll, _held, _) = pending_pair(&listener, "0b0f6f0e.42").await;
+        respond(&mut poll, 200, FORWARDER).await;
+        let (_poll, mut conn, mut body) = pending_pair(&listener, "4d3c2b1a.43").await;
+        stop.send(()).unwrap();
+        let mut said = Vec::new();
+        loop {
+            let report = Report::decode(&body).unwrap();
+            respond(&mut conn, 204, &[]).await;
+            said.push((report.seq, report.generation, report.stopping));
+            if report.stopping {
+                break said;
+            }
+            (conn, _, body) = accept_request(&listener).await;
+        }
+    };
+    let (result, said) = timeout(Duration::from_secs(15), async { tokio::join!(daemon, server) }).await?;
+    result?;
+    assert_eq!(said, [(1, 42, false), (2, 42, false), (3, 43, true)]);
     Ok(())
 }
 

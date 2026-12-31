@@ -6,7 +6,10 @@ The previous issue time remains the lower bound after an expiry. Changes to
 permissions take effect on the next packet. Removing a peer drops its tunnel.
 A signed removal closes the device, releases its UDP mapping and returns
 a distinct removal error to the daemon. An unavailable panel does not extend
-an expired map.
+an expired map. When the service stops, the agent tells the panel once, for
+two seconds at most, and closes its tunnels in the meantime. With an exit
+selected it does not wait for the answer, which the closed kill switch keeps
+out. A removed computer says nothing.
 
 The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
 It leaves default routes and system DNS unchanged. A selected
@@ -311,6 +314,15 @@ unshare -n sh -ec 'ip link set lo up
   cargo test --offline --locked -p abyssd --test computer kernel_tun_through_reality_and_relay -- --ignored
   cargo test --offline --locked -p abyssd --test computer an_expired_map -- --ignored
   cargo test --offline --locked -p abyssd --test computer a_busy_udp -- --ignored'
+```
+
+When the agent is told to stop it says so to the panel. This test needs a
+mount namespace as well: it replaces the name server with one that never
+answers and checks that the process still ends in time.
+
+```sh
+unshare -n -m --propagation private sh -ec 'ip link set lo up
+  cargo test --offline --locked -p abyssd --test cli a_silent_name_server -- --ignored'
 ```
 
 ### Simulated routers on Linux

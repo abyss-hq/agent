@@ -3,7 +3,7 @@ use abyssd::{
     cli::{self, Options},
     run,
 };
-use std::process::ExitCode;
+use std::{process::ExitCode, time::Duration};
 
 #[cfg(target_os = "macos")]
 fn trim_launchd_log() {
@@ -21,10 +21,18 @@ fn trim_launchd_log() {
     }
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     #[cfg(target_os = "macos")]
     trim_launchd_log();
+    let runtime = tokio::runtime::Runtime::new().expect("cannot start the async runtime");
+    let code = runtime.block_on(start());
+    // A thread may still look up a name. A silent name server must not hold
+    // up the end of the service.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+    code
+}
+
+async fn start() -> ExitCode {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let options = Options::read();
     match run(options).await {

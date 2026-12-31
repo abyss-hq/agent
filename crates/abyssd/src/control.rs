@@ -227,6 +227,15 @@ impl Session<'_> {
     }
 }
 
+/// What a report is made for. A move settles only what the old node still
+/// owes. The end of the process is said even when there is nothing to count.
+#[derive(Clone, Copy, PartialEq)]
+enum Occasion {
+    Interval,
+    Move,
+    Stop,
+}
+
 // A move or shutdown may cancel a retry. Keep the accepted representation
 // with the sequence number so cancellation cannot bring stripped logs back.
 struct Flight {
@@ -270,7 +279,7 @@ impl Outbox {
         &mut self,
         runtime: &mut impl Runtime,
         snapshot: Option<&Snapshot>,
-        final_deltas: bool,
+        occasion: Occasion,
         events: &Events,
     ) {
         let mut report = runtime.collect();
@@ -280,7 +289,7 @@ impl Outbox {
             // An unassigned installation still advertises capabilities.
             report = Report::default();
         }
-        if final_deltas && report.users.is_empty() && report.traffic == Traffic::default() {
+        if occasion == Occasion::Move && report.users.is_empty() && report.traffic == Traffic::default() {
             return;
         }
         report.v = 1;
@@ -294,10 +303,14 @@ impl Outbox {
         report.to = now().max(self.from);
         self.from = report.to;
         let mut written = 0;
-        if !final_deltas {
+        if occasion != Occasion::Move {
             (report.logs, written) = events.take();
         }
-        for mut part in batches(report) {
+        let mut parts = batches(report);
+        if let Some(last) = parts.last_mut() {
+            last.stopping = occasion == Occasion::Stop;
+        }
+        for mut part in parts {
             part.seq = self.seq;
             self.seq += 1;
             self.queue.push_back(Arc::new(Flight {
@@ -404,7 +417,7 @@ pub async fn run(
     tokio::pin!(stop);
     loop {
         if !busy && collect_due && out.queue.is_empty() && (retry.is_none() || runtime.reportable()) {
-            out.collect(runtime, current.as_ref(), false, events);
+            out.collect(runtime, current.as_ref(), Occasion::Interval, events);
             collect_due = false;
         }
         if !busy && let Some(first) = out.queue.front() {
@@ -432,7 +445,7 @@ pub async fn run(
                 if moved {
                     if node_id(current.as_ref()).is_some() {
                         runtime.quiesce().await;
-                        out.collect(runtime,current.as_ref(),true,events);
+                        out.collect(runtime,current.as_ref(),Occasion::Move,events);
                     }
                     if out.leave() && busy {
                         send.set(session.deliver(None,false));
@@ -489,7 +502,7 @@ pub async fn run(
         send.set(session.deliver(None, false));
     }
     runtime.quiesce().await;
-    out.collect(runtime, current.as_ref(), retry.is_some(), events);
+    out.collect(runtime, current.as_ref(), Occasion::Stop, events);
     let flush = async {
         if finishing {
             send.await?;
