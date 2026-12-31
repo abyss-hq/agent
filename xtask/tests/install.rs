@@ -1,0 +1,139 @@
+//! Exercise the installer on a fake filesystem. No privilege, network,
+//! host account, systemd or sysctl access. PATH contains only fixture tools.
+#![cfg(target_os = "linux")]
+
+use std::{
+    fs, io,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::{Command, Output},
+};
+
+fn executable(path: &Path, body: &str) -> io::Result<()> {
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}\n"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+fn fixture(root: &Path) -> io::Result<()> {
+    for dir in ["tools", "systemd", "units", "sysctl", "state", "agent"] {
+        fs::create_dir(root.join(dir))?;
+    }
+    let tools = root.join("tools");
+    for exe in ["cat", "sha256sum", "sed", "mkdir", "mktemp", "mv", "chmod", "ln", "rm"] {
+        symlink(format!("/usr/bin/{exe}"), tools.join(exe))?;
+    }
+    for exe in ["sleep", "systemctl", "useradd"] {
+        executable(&tools.join(exe), "exit 0")?;
+    }
+    executable(&tools.join("id"), "echo 0")?;
+    executable(&tools.join("install"), r#"[ "$1" = -d ] && [ "$8" = "$ROOT/state" ]"#)?;
+    executable(
+        &tools.join("uname"),
+        r#"case "$1" in -m) echo x86_64;; -s) echo Linux;; esac"#,
+    )?;
+    executable(
+        &tools.join("runuser"),
+        r#"[ "$1 $2 $3" = "-u abyssd --" ]; shift 3; exec "$@""#,
+    )?;
+    executable(
+        &tools.join("curl"),
+        r#"while [ "$1" != -o ]; do shift; done
+case "$3" in
+https://github.com/abyss-hq/agent/releases/latest/download/*) file="$ROOT/agent/${3##*/}" ;;
+*) exit 1 ;;
+esac
+if [ "$2" = - ]; then cat "$file"; else cat "$file" >"$2"; fi"#,
+    )?;
+    let candidate = root.join("candidate");
+    executable(
+        &candidate,
+        r#"case "$1" in
+unit) echo "Abyss $*" ;;
+join)
+    [ "$2" = --if-changed ]
+    if [ "$3" = - ]; then
+        read -r key; [ "$key" = abyss-mj1.test ]
+    else
+        [ "$3 $4" = "--url https://panel.invalid" ]
+    fi
+    [ ! -e "$ROOT/deny" ]
+    echo '{}' >"$ROOT/state/credentials.json" ;;
+*) exit 1 ;;
+esac"#,
+    )?;
+    xtask::package(&candidate, &root.join("agent"), "abyssd-linux-amd64")?;
+    let mut script = include_str!("../../deploy/install.sh").to_owned();
+    for (key, path) in [
+        ("bin_dir", "bin"),
+        ("unit_dir", "units"),
+        ("state_dir", "state"),
+        ("systemd_dir", "systemd"),
+        ("sysctl_file", "sysctl/agent.conf"),
+        ("sysctl_dirs", "sysctl"),
+        ("sysctl_conf", "conf"),
+        ("tw_reuse", "tw_reuse"),
+        ("mac_state_dir", "state"),
+        ("mac_unit_dir", "units"),
+        ("mac_log", "mac.log"),
+    ] {
+        let current = script
+            .lines()
+            .find(|s| s.starts_with(&format!("{key}=")))
+            .unwrap()
+            .to_owned();
+        script = script.replacen(&current, &format!("{key}=\"$ROOT/{path}\""), 1);
+    }
+    script = script.replace("PATH=$PATH:/usr/sbin:/sbin", "PATH=$ROOT/tools");
+    assert!(
+        !script
+            .lines()
+            .filter(|line| !line.starts_with(char::is_whitespace))
+            .any(|line| line.split_once('=').is_some_and(|(_, s)| s.starts_with('/')))
+    );
+    fs::write(root.join("install.sh"), script)
+}
+
+fn install(root: &Path, args: &[&str]) -> io::Result<Output> {
+    Command::new("/bin/sh")
+        .env_clear()
+        .env("ROOT", root)
+        .env("PATH", root.join("tools"))
+        .current_dir(root)
+        .arg("install.sh")
+        .args(args)
+        .output()
+}
+
+#[test]
+fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    let first = install(root, &["--url", "https://panel.invalid/"])?;
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert_eq!(fs::read_link(root.join("bin/abyss"))?, Path::new("abyssd"));
+    assert_eq!(fs::read_to_string(root.join("units/abyssd.service"))?, "Abyss unit\n");
+    let agent = root.join("bin/abyssd");
+    let saved = fs::read(&agent)?;
+    let local = root.join("agent");
+    let offline = ["--from", local.to_str().unwrap(), "abyss-mj1.test"];
+    let second = install(root, &offline)?;
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    fs::write(root.join("agent/abyssd-linux-amd64"), "bad checksum")?;
+    let failed = install(root, &offline)?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("checksum"));
+    assert_eq!(fs::read(&agent)?, saved);
+    fs::write(root.join("deny"), "")?;
+    xtask::package(&root.join("candidate"), &root.join("agent"), "abyssd-linux-amd64")?;
+    let refused = install(root, &offline)?;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("did not join"));
+    assert_eq!(fs::read(&agent)?, saved);
+    assert!(install(root, &["--uninstall"])?.status.success());
+    assert!(!agent.exists());
+    assert!(root.join("state/credentials.json").exists());
+    assert!(install(root, &["--uninstall", "--purge"])?.status.success());
+    assert!(!root.join("state").exists());
+    Ok(())
+}
