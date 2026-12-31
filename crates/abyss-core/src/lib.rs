@@ -2,8 +2,11 @@
 #![forbid(unsafe_code)]
 
 pub mod egress;
+pub mod listen;
 mod state;
+mod tcp;
 pub use state::StateDir;
+pub use tcp::TcpMonitor;
 
 /// Unix seconds. A clock before 1970 reads as zero.
 pub fn now() -> u64 {

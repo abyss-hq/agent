@@ -17,3 +17,6 @@ tokio.workspace = true
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+netlink-packet-core = "1"
+netlink-packet-sock-diag = "=1.0.0-rc1"
+netlink-sys = "0.9"
