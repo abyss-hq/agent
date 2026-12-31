@@ -79,7 +79,7 @@ fn examples(groups: Examples, notes: &str) -> StyledStr {
     };
     let mut text = String::new();
     for (title, commands) in groups {
-        text += &format!("{ACCENT}{title}:{ACCENT:#}\n");
+        text += &format!("{DIM}{title}:{DIM:#}\n");
         for (command, purpose) in *commands {
             text += &format!("  {name} {command:<26}  {DIM}# {purpose}{DIM:#}\n");
         }
@@ -485,7 +485,7 @@ enum Details {
 
 mod view;
 pub use view::error;
-use view::{ACCENT, DIM, HELP, Mark, Page};
+use view::{DIM, HELP, Mark, Page};
 mod exit;
 mod prompt;
 pub use exit::exit;
