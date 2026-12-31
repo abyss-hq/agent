@@ -117,11 +117,26 @@ impl Client {
                 b"This agent is not a Mesh computer" => Error::NotDevice,
                 b"No such exit. See abyssd exit list" => Error::UnknownExit,
                 b"Add exits first with abyssd exit import" => Error::NoExits,
+                _ if strict_reverse_path_filter(&data) => Error::StrictReversePathFilter,
                 _ => Error::Refused,
             });
         }
         Ok(data)
     }
+}
+
+// Linux v1 daemons include the interface twice. Check the entire message
+// and keep even the interface name out of the client's error.
+fn strict_reverse_path_filter(data: &[u8]) -> bool {
+    let Some((card, setting)) = std::str::from_utf8(data)
+        .ok()
+        .and_then(|s| s.strip_prefix("Strict reverse path filtering on "))
+        .and_then(|s| s.strip_suffix(".rp_filter to 2"))
+        .and_then(|s| s.split_once(" would drop replies to the agent. Set net.ipv4.conf."))
+    else {
+        return false;
+    };
+    !card.is_empty() && card.len() < 16 && card == setting
 }
 
 impl From<reqwest::Error> for Error {

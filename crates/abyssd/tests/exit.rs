@@ -443,11 +443,15 @@ impl Net {
             .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o755))
             .tempdir()?;
         let path = dir.path().display();
+        // The agent checks both resolver managers before /etc/resolv.conf.
+        // Keep the host's DNS out of the isolated network even with both installed.
         sh(&format!(
             "mount -t sysfs sysfs /sys
              printf 'nameserver 192.168.1.1\\n' >{path}/resolv.conf
              file=$(readlink -f /etc/resolv.conf)
              [ ! -d /run/systemd/resolve ] || mount -t tmpfs tmpfs /run/systemd/resolve
+             upstream=/run/NetworkManager/no-stub-resolv.conf
+             [ ! -f $upstream ] || mount --bind {path}/resolv.conf $upstream
              case $file in
              /run/systemd/resolve/*) cp {path}/resolv.conf $file ;;
              *) mount --bind {path}/resolv.conf $file ;;

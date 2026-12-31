@@ -65,4 +65,8 @@ pub enum Error {
     UnknownExit,
     #[error("Add exits first with abyssd exit import")]
     NoExits,
+    #[error(
+        "Strict reverse path filtering would drop replies to the agent. Set rp_filter to 2 on the interface with the default IPv4 route"
+    )]
+    StrictReversePathFilter,
 }

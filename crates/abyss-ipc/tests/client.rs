@@ -98,3 +98,20 @@ async fn errors_are_bounded_and_never_quote_input_or_response() {
     );
     assert_eq!(client.health().await, Err(Error::Unavailable));
 }
+
+#[tokio::test]
+async fn reverse_path_filter_errors_explain_the_setting_without_quoting_the_socket() {
+    let reply = "Strict reverse path filtering on private-card would drop replies to the agent. \
+                 Set net.ipv4.conf.private-card.rp_filter to 2";
+    let (_dir, client) = agent("409 Conflict", reply.to_owned()).await;
+    let err = client.exit_use("First").await.unwrap_err();
+    assert!(err.to_string().contains("rp_filter"));
+    assert!(!format!("{err} {err:?}").contains("private-card"));
+    for body in [
+        format!("{reply}\nprivate-value"),
+        reply.replacen("private-card", "eth0", 1),
+    ] {
+        let (_dir, client) = agent("409 Conflict", body).await;
+        assert_eq!(client.exit_auto().await, Err(Error::Refused));
+    }
+}
