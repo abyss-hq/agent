@@ -7,7 +7,11 @@ publish.workspace = true
 
 [dependencies]
 uuid.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+ipnet = "2"
+socket2 = { version = "0.6", features = ["all"] }
 tempfile.workspace = true
+tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

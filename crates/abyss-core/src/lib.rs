@@ -1,6 +1,7 @@
 //! Common utilities shared by the service and the CLI.
 #![forbid(unsafe_code)]
 
+pub mod egress;
 mod state;
 pub use state::StateDir;
 
