@@ -1,0 +1,9 @@
+/target/
+.env
+*.pem
+*.key
+*.local.json
+*.log
+/.state/
+
+/dist/
