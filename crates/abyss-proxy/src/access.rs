@@ -518,6 +518,11 @@ impl Accounts {
         self.state.lock().unwrap().table.entrance_sources.clone()
     }
 
+    /// QUIC routes by the complete source address, even for IPv6.
+    pub(crate) fn entrances(&self) -> watch::Receiver<Arc<Entrances>> {
+        self.state.lock().unwrap().entrances.subscribe()
+    }
+
     pub(crate) fn grant(&self, credential: Result<Uuid, &str>, addr: IpAddr) -> Result<Arc<Lease>> {
         let mut s = self.state.lock().unwrap();
         let quic = credential.is_err();

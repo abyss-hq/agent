@@ -43,6 +43,13 @@ pub(crate) struct Flows {
 }
 
 impl Flows {
+    pub fn hysteria() -> Self {
+        Self {
+            hysteria: true,
+            ..Self::new()
+        }
+    }
+
     fn new() -> Self {
         let (send, replies) = mpsc::channel(32);
         Self {

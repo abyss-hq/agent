@@ -1,6 +1,8 @@
 //! Exercise ordinary UDP and multiplexed XUDP through real VLESS/REALITY sessions.
+mod support;
 use abyss_proxy::{
-    Access, Accounts, Egress, Listener, Reality, Server, Traffic, Transport, User, decode_key, new_key, public_key,
+    Access, Accounts, Egress, Hysteria, Listener, Reality, Server, Site, Traffic, Transport, User, decode_key, new_key,
+    public_key,
 };
 use anyhow::{Context, Result};
 use bytes::{BufMut, Bytes, BytesMut};
@@ -426,6 +428,79 @@ async fn global_xudp_ends_on_expiry_revocation_entrances_error_or_exit_pause() -
             .await
             .context(case)?;
         }
+        proxy.server.shutdown().await;
+        Ok(())
+    })
+    .await?
+}
+
+// Quinn's normal hybrid TLS 1.3 key share splits the ClientHello over
+// two Initial datagrams. Capture just this loopback client's first flight.
+async fn first_flight(host: &str) -> Result<Vec<Vec<u8>>> {
+    let probe = UdpSocket::bind("127.0.0.1:0").await?;
+    let (cert, _) = Hysteria::self_signed(host)?;
+    let client = support::trusted_client(&cert)?;
+    let _connecting = client.connect(probe.local_addr()?, host)?;
+    let mut packets = Vec::new();
+    for _ in 0..2 {
+        let mut buf = vec![0; 4096];
+        let n = probe.recv(&mut buf).await?;
+        assert!(n >= 1200);
+        buf.truncate(n);
+        packets.push(buf);
+    }
+    Ok(packets)
+}
+
+#[tokio::test]
+async fn quic_sni_denies_only_the_named_site_on_a_shared_address() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let policy = Egress {
+            allow_private: true,
+            sites: vec![Site {
+                refuse: true,
+                names: ["blocked.example".into()].into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let proxy = Proxy::start(policy).await?;
+        let origin = UdpSocket::bind("127.0.0.1:0").await?;
+        let port = origin.local_addr()?.port();
+        let mut blocked = proxy.open(Some(port)).await?;
+        let refused = first_flight("news.blocked.example").await?;
+        for p in refused.iter().rev() {
+            blocked.send_packet(p)?;
+        }
+        let mut buf = [0; 4096];
+        assert!(
+            timeout(Duration::from_millis(400), origin.recv(&mut buf))
+                .await
+                .is_err()
+        );
+        // Chromium retries with just part of its Initial. Losing the prior
+        // decision would forward this as unknown UDP after the sniff timeout.
+        blocked.send_packet(&refused[0])?;
+        assert!(
+            timeout(Duration::from_millis(400), origin.recv(&mut buf))
+                .await
+                .is_err(),
+            "a retransmission of the refused connection reached the origin"
+        );
+        assert!(proxy.table.take_usage().is_empty());
+        let mut allowed = proxy.open(Some(port)).await?;
+        let packets = first_flight("allowed.example").await?;
+        for p in &packets {
+            allowed.send_packet(p)?;
+        }
+        for p in &packets {
+            let n = origin.recv(&mut buf).await?;
+            assert_eq!(&buf[..n], p);
+        }
+        let mut other = proxy.open(Some(port)).await?;
+        other.send_packet(b"ordinary UDP")?;
+        let n = origin.recv(&mut buf).await?;
+        assert_eq!(&buf[..n], b"ordinary UDP");
         proxy.server.shutdown().await;
         Ok(())
     })
