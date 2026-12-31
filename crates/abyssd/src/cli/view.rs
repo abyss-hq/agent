@@ -1,6 +1,7 @@
-//! How the commands look: as the console of the panel does, in black and
-//! white, where only a state has a color. A page always holds its colors, and
-//! anstream takes them out where the output is no terminal or `NO_COLOR` is set.
+//! How the commands look: as the console of the panel does, in black and white
+//! with muted colors for the states, and with sand for the headings and for
+//! what a person picks or types. A page always holds its colors, and anstream
+//! takes them out where the output is no terminal or `NO_COLOR` is set.
 use anyhow::Result;
 use clap::builder::{
     Styles,
@@ -14,16 +15,23 @@ use std::{
 pub(super) const BOLD: Style = Style::new().bold();
 pub(super) const DIM: Style = Style::new().dimmed();
 
-/// The tones of the panel for a state, in the palette that every terminal has.
+/// The tones, in the palette that every terminal has.
+pub(super) const SAND: u8 = 179;
 pub(super) const GREEN: u8 = 115;
-pub(super) const AMBER: u8 = 180;
+pub(super) const ORANGE: u8 = 209;
 pub(super) const RED: u8 = 210;
+
+pub(super) const ACCENT: Style = tone(SAND).bold();
 
 const fn tone(color: u8) -> Style {
     Ansi256Color(color).on_default()
 }
 
-pub(super) const HELP: Styles = Styles::styled().header(DIM).usage(DIM).literal(BOLD).placeholder(DIM);
+pub(super) const HELP: Styles = Styles::styled()
+    .header(ACCENT)
+    .usage(ACCENT)
+    .literal(BOLD)
+    .placeholder(DIM);
 
 /// The state of a thing. Each one has the shape that it has in the panel, for
 /// eyes and terminals that do not tell the colors apart.
@@ -44,7 +52,7 @@ impl Display for Mark {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (style, shape) = match self {
             Self::Good => (tone(GREEN), "●"),
-            Self::Warn => (tone(AMBER), "◆"),
+            Self::Warn => (tone(ORANGE), "◆"),
             Self::Off => (DIM, "○"),
         };
         write!(f, "{style}{shape}{style:#}")
@@ -74,7 +82,7 @@ impl Page {
     }
 
     pub fn section(&mut self, name: &str) {
-        let _ = writeln!(self.0, "\n  {BOLD}{name}{BOLD:#}");
+        let _ = writeln!(self.0, "\n  {ACCENT}{name}{ACCENT:#}");
     }
 
     pub fn item(&mut self, mark: Mark, text: impl Display) {

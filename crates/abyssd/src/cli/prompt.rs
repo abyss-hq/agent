@@ -1,6 +1,6 @@
 //! What moves or asks. All of it needs a person at a terminal: a service, a
 //! pipe and the installer get plain lines and no question.
-use super::view::{AMBER, BOLD, GREEN, Mark, Page, RED};
+use super::view::{ACCENT, GREEN, Mark, ORANGE, Page, RED, SAND};
 use abyss_panel::{Code, Error, HttpPolicy};
 use anstream::{AutoStream, ColorChoice};
 use anyhow::{Context, Result, bail};
@@ -22,12 +22,13 @@ impl Theme for Look {
             ThemeState::Active => console::Style::new(),
             ThemeState::Submit => console::Style::new().dim(),
             ThemeState::Cancel => tone(RED),
-            ThemeState::Error(_) => tone(AMBER),
+            ThemeState::Error(_) => tone(ORANGE),
         }
     }
 
     fn state_symbol_color(&self, state: &ThemeState) -> console::Style {
         match state {
+            ThemeState::Active => tone(SAND),
             ThemeState::Submit => tone(GREEN),
             _ => self.bar_color(state),
         }
@@ -35,7 +36,7 @@ impl Theme for Look {
 
     fn radio_symbol(&self, state: &ThemeState, selected: bool) -> String {
         match state {
-            ThemeState::Active if selected => tone(GREEN).apply_to(Emoji("●", ">")).to_string(),
+            ThemeState::Active if selected => tone(SAND).apply_to(Emoji("●", ">")).to_string(),
             ThemeState::Active => console::Style::new().dim().apply_to(Emoji("○", " ")).to_string(),
             _ => String::new(),
         }
@@ -144,17 +145,17 @@ impl Dialogue {
         if !moves() {
             let mut page = Page::new(Mark::Off, title);
             page.row("Open", open);
-            page.row("Code", format_args!("{BOLD}{first}-{last}{BOLD:#}"));
+            page.row("Code", format_args!("{ACCENT}{first}-{last}{ACCENT:#}"));
             page.row("Expires", format_args!("in {n} {unit}{plural}"));
             return page.print().map_err(|_| Error::Prompt);
         }
         self.open().map_err(|_| Error::Prompt)?;
-        let bold = if AutoStream::choice(&io::stderr()) == ColorChoice::Never {
+        let accent = if AutoStream::choice(&io::stderr()) == ColorChoice::Never {
             Style::new()
         } else {
-            BOLD
+            ACCENT
         };
-        cliclack::log::step(format!("{title}\nOpen  {open}\nCode  {bold}{first}-{last}{bold:#}"))
+        cliclack::log::step(format!("{title}\nOpen  {open}\nCode  {accent}{first}-{last}{accent:#}"))
             .map_err(|_| Error::Prompt)?;
         let bar = cliclack::spinner();
         bar.start(format!("Waiting for you, the code works for {n} {unit}{plural}"));
