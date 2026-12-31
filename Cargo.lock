@@ -74,6 +74,7 @@ dependencies = [
  "snow",
  "subtle",
  "thiserror 2.0.27",
+ "tokio",
  "x25519-dalek",
  "zeroize",
 ]
