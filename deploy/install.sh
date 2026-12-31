@@ -33,6 +33,8 @@ sysctl_dirs='/etc/sysctl.d /run/sysctl.d /usr/local/lib/sysctl.d /usr/lib/sysctl
 sysctl_conf=/etc/sysctl.conf
 tw_reuse=/proc/sys/net/ipv4/tcp_tw_reuse
 service=abyssd
+# It blocks the internet at boot if this computer has selected an exit.
+guard_file=abyssd-guard.service
 log_hint="journalctl -u $service"
 mac=no
 # The same on a Mac, where launchd runs the service.
@@ -53,7 +55,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 cleanup() {
 	[ -z "$tmp" ] || rm -f "$tmp"
-	rm -f "$unit_dir/.$unit_file.new"
+	rm -f "$unit_dir/.$unit_file.new" "$unit_dir/.$guard_file.new"
 }
 
 # fetch writes the document at $1 to the file $2, or to stdout for "-".
@@ -118,6 +120,15 @@ uninstall() {
 		fi
 		rm -f "$unit_dir/$unit_file"
 		[ "$mac" = yes ] || systemctl daemon-reload
+	fi
+	# The block of a selected exit outlives the service. Do not remove the only
+	# program that can lift it.
+	if [ -e "$state_dir/exit.json" ]; then
+		"$bin_dir/abyssd" exit recover || die "cannot release the kill switch: see sudo abyss exit recover"
+	fi
+	if [ -e "$unit_dir/$guard_file" ]; then
+		rm -f "$unit_dir/$guard_file"
+		systemctl daemon-reload
 	fi
 	rm -f "$bin_dir/abyss" "$bin_dir/abyssd"
 	if [ "$mac" = yes ]; then rm -f "$mac_log"; else forget_ports; fi
@@ -242,6 +253,12 @@ install_agent() {
 	tmp=''
 	# The service is abyssd, and people call it as abyss.
 	ln -sf abyssd "$bin_dir/abyss"
+	case $unit in
+	*Wants=$guard_file*)
+		"$bin_dir/abyssd" unit --guard >"$unit_dir/.$guard_file.new" || die "cannot prepare the early kill switch"
+		mv -f "$unit_dir/.$guard_file.new" "$unit_dir/$guard_file"
+		;;
+	esac
 	printf '%s\n' "$unit" >"$unit_dir/.$unit_file.new"
 	mv -f "$unit_dir/.$unit_file.new" "$unit_dir/$unit_file"
 	if [ "$mac" = yes ]; then

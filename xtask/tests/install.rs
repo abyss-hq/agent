@@ -48,12 +48,18 @@ if [ "$2" = - ]; then cat "$file"; else cat "$file" >"$2"; fi"#,
     executable(
         &candidate,
         r#"case "$1" in
-unit) echo "Abyss $*" ;;
+unit)
+    echo "Abyss $*"
+    [ "$*" != "unit --device" ] || echo Wants=abyssd-guard.service ;;
+exit)
+    [ "$2" = recover ] && [ ! -e "$ROOT/deny" ]
+    rm "$ROOT/state/exit.json" ;;
 join)
     [ "$2" = --if-changed ]
     if [ "$3" = - ]; then
         read -r key; [ "$key" = abyss-mj1.test ]
     else
+        [ "$3" != --device ] || shift
         [ "$3 $4" = "--url https://panel.invalid" ]
     fi
     [ ! -e "$ROOT/deny" ]
@@ -135,5 +141,30 @@ fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -
     assert!(root.join("state/credentials.json").exists());
     assert!(install(root, &["--uninstall", "--purge"])?.status.success());
     assert!(!root.join("state").exists());
+    Ok(())
+}
+
+#[test]
+fn uninstalling_never_leaves_a_block_without_the_way_to_lift_it() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    let guard = root.join("units/abyssd-guard.service");
+    let installed = install(root, &["--url", "https://panel.invalid", "--device"])?;
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    assert_eq!(fs::read_to_string(&guard)?, "Abyss unit --guard\n");
+    fs::write(root.join("state/exit.json"), "{}")?;
+    fs::write(root.join("deny"), "")?;
+    let refused = install(root, &["--uninstall", "--purge"])?;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("exit recover"));
+    assert!(root.join("bin/abyssd").exists() && guard.exists() && root.join("state/exit.json").exists());
+    fs::remove_file(root.join("deny"))?;
+    assert!(install(root, &["--uninstall"])?.status.success());
+    assert!(!root.join("bin/abyssd").exists() && !guard.exists() && !root.join("state/exit.json").exists());
     Ok(())
 }

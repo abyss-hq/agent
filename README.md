@@ -20,7 +20,8 @@ One machine can be all of them at once.
 
 On a computer of a person the same agent joins a **private network**: the computer
 gets an address that the others reach, directly or over a relay, and the access rules
-of the network say who may open what on it.
+of the network say who may open what on it. It can also send all of its internet traffic
+through an exit node, with a [kill switch](docs/exit.md).
 
 All of it is one Rust binary. The panel is not in this repository. What the agent and the
 panel say to each other is: see [the node API](protocol/v1/README.md).

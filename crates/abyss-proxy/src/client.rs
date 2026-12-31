@@ -1,4 +1,5 @@
-//! Native VLESS + REALITY client for Relay streams and datagrams.
+//! Native VLESS + REALITY client. Mesh uses it for a relay lane, the
+//! internet exit of a computer for its TCP and UDP flows.
 use crate::{Target, decode_short};
 use abyss_core::TcpMonitor;
 use anyhow::Result;

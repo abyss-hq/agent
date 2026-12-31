@@ -374,8 +374,12 @@ fn unit_auto_detects_installed_devices_without_creating_state() -> Result<()> {
         assert_eq!(service.stdout, include_bytes!("../../../deploy/abyssd.service"));
         assert_eq!(
             String::from_utf8(device.stdout.clone())?,
-            String::from_utf8(service.stdout)?.replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
+            String::from_utf8(service.stdout)?
+                .replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
+                .replacen("[Unit]\n", "[Unit]\nWants=abyssd-guard.service\n", 1)
         );
+        let guard = cli(&path).args(["unit", "--guard"]).output()?;
+        assert_eq!(guard.stdout, include_bytes!("../../../deploy/abyssd-guard.service"));
     }
     let state = StateDir::open(&path)?;
     join_computer(&state)?;

@@ -54,7 +54,7 @@ off with such a profile. Put `tls.pem` and `tls.key` into the state directory, o
 
 | Crate | Responsibility |
 | --- | --- |
-| `abyssd` | Commands, status socket, configuration, listener lifecycle, reporting, Mesh mode and TUN |
+| `abyssd` | Commands, status socket, configuration, listener lifecycle, reporting, Mesh mode, TUN, internet exit and kill switch |
 | `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
 | `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
@@ -79,6 +79,7 @@ The first runs rustfmt, Clippy and the tests, then builds the daemon. The second
 and UDP through a stock Xray client, and with `ABYSS_STOCK_SINGBOX` through sing-box as well.
 Some tests need root in namespaces of their own, or programs that are not here:
 
+- [exit.md](exit.md#verify): the kill switch, end to end
 - [mesh.md](mesh.md#tests): network interfaces, routers and direct paths
 - [clients.md](clients.md): older clients, Chromium, HTTP/3 and DNS
 - [lists.md](lists.md#offline-https-integration-test): the lists of an exit node
@@ -89,7 +90,11 @@ The protocol between computers and relays is in [wire.md](wire.md).
 ## Boundaries
 
 - Mesh routes the private IPv4 network 100.64.0.0/10. It leaves system DNS
-  and Internet default routes in place.
+  and Internet default routes in place until an [exit](exit.md) is
+  selected. Without one a computer reaches the internet directly and reveals
+  its address. An exit is an ordinary Exit node, never another computer. The
+  panel does not offer exits to a computer yet, so their links are imported
+  by hand.
 - Linux TUN and macOS utun have kernel UDP tests. A signed map can change
   an active computer's Mesh address without replacing its interface.
   Direct paths support IPv6 endpoints, prediction for regular NAT port

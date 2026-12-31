@@ -9,7 +9,8 @@ a distinct removal error to the daemon. An unavailable panel does not extend
 an expired map.
 
 The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
-It leaves default routes and system DNS unchanged. Each peer has one AmneziaWG
+It leaves default routes and system DNS unchanged. A selected
+[internet exit](exit.md) takes over both. Each peer has one AmneziaWG
 tunnel across direct UDP and relay paths. A relay lane uses VLESS + REALITY
 with Vision, then the existing Noise registration. A relay transports sealed
 datagrams. User-level traffic accounting for Exit nodes excludes relay bytes.

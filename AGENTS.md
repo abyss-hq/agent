@@ -3,7 +3,8 @@
 Read [README.md](README.md) for what the agent does and
 [docs/development.md](docs/development.md) for the map of the code and its tests.
 
-- `cargo xtask check` has to pass.
+- `cargo xtask check` has to pass. A change of the kill switch also needs its
+  [end-to-end test](docs/exit.md#verify).
 - Tests live in the `tests/` directory of each crate, not in `src/`. A fixed bug gets a
   test that fails without the fix.
 - No `unsafe` code, except for the macOS calls in `abyss-portmap`. An error message holds no key, token, link or file

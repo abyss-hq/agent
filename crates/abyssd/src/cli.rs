@@ -1,5 +1,6 @@
 //! Human-readable commands and the read-only local status endpoint.
 //! Machine-readable output is independent of terminal styling.
+use crate::exit::Handle;
 use abyss_core::StateDir;
 use abyss_device::DeviceHandle;
 use abyss_panel::{Code, Credentials, DeviceCredentials};
@@ -28,6 +29,8 @@ const EXAMPLES: &str = "Examples
   abyssd device
   abyssd --config /etc/abyss/agent.toml run
   abyssd status --json
+  abyssd exit import
+  abyssd exit use Germany
   abyssd completions zsh
 
 TOML keys
@@ -36,7 +39,8 @@ TOML keys
 
 The installed service reads /etc/abyssd/config.json when present.
 Without a command the agent runs as the registered machine or computer.
-Use join - to keep the key out of the process list.";
+Use join - to keep the key out of the process list.
+exit import reads vless:// links or a subscription from stdin.";
 
 #[derive(Parser)]
 #[command(version, about = "Abyss · VPN and Mesh agent", after_help = EXAMPLES)]
@@ -93,6 +97,9 @@ pub enum Command {
         /// Request permission to create the Mesh interface on this computer
         #[arg(long)]
         device: bool,
+        /// Print the unit that restores the kill switch before the network starts
+        #[arg(long, conflicts_with = "device")]
+        guard: bool,
     },
     /// Validate a Node API snapshot offline
     Check { snapshot: PathBuf },
@@ -128,11 +135,46 @@ pub enum Command {
         #[arg(long, value_name = "URL")]
         acme_directory: Option<String>,
     },
+    /// Send all internet traffic of this computer through an Exit node
+    ///
+    /// Selecting an exit also enables a persistent kill switch. When the
+    /// exit does not work, nothing reaches the internet around it, also
+    /// after a restart. Only "exit off" and "exit recover" lift the block.
+    Exit {
+        #[command(subcommand)]
+        action: ExitAction,
+        /// Control another Unix socket
+        #[arg(short = 's', long, global = true, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        socket: Option<String>,
+    },
     /// Print a completion script to stdout, detecting the shell when omitted
     Completions {
         #[arg(value_enum)]
         shell: Option<Shell>,
     },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub enum ExitAction {
+    /// Show the exits and the state of the kill switch
+    List {
+        /// Write one JSON object suitable for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace the list of exits with vless:// links or a subscription from stdin
+    Import,
+    /// Use one exit, given by its name or number
+    Use { name: String },
+    /// Use any exit and change to another one when it fails
+    Auto,
+    /// Disable the kill switch and connect directly
+    Off,
+    /// Release the kill switch when the agent cannot start
+    Recover,
+    /// Block the internet before the network starts, if an exit is selected
+    #[command(hide = true)]
+    Protect,
 }
 
 impl Options {
@@ -261,6 +303,7 @@ pub struct RuntimeStatus {
     node_requests: watch::Sender<u64>,
     node_ready: watch::Sender<u64>,
     users: watch::Sender<Vec<User>>,
+    exit: watch::Sender<Option<Handle>>,
     level: String,
 }
 
@@ -312,6 +355,15 @@ impl RuntimeStatus {
     pub fn set_users(&self, mut users: Vec<User>) {
         users.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         self.users.send_replace(users);
+    }
+
+    /// Present while this computer runs as a Mesh client.
+    pub fn set_exit(&self, exit: Option<Handle>) {
+        self.exit.send_replace(exit);
+    }
+
+    pub fn exit(&self) -> Option<Handle> {
+        self.exit.borrow().clone()
     }
 
     pub fn set_info(&self, info: Value) {
@@ -421,6 +473,8 @@ enum Details {
     },
 }
 
+mod exit;
+pub use exit::exit;
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
@@ -530,13 +584,19 @@ impl Status {
     }
 }
 
-pub fn unit(device: bool) -> Result<()> {
-    let unit = if cfg!(target_os = "macos") {
+pub fn unit(device: bool, guard: bool) -> Result<()> {
+    let unit = if guard {
+        include_str!("../../../deploy/abyssd-guard.service").to_owned()
+    } else if cfg!(target_os = "macos") {
         include_str!("../../../deploy/io.abyssd.daemon.plist").to_owned()
     } else {
         let server = include_str!("../../../deploy/abyssd.service");
         if device {
-            server.replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
+            server.replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN").replacen(
+                "[Unit]\n",
+                "[Unit]\nWants=abyssd-guard.service\n",
+                1,
+            )
         } else {
             server.to_owned()
         }

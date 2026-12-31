@@ -44,7 +44,7 @@ fn status_document(mut doc: Value) -> Result<Value> {
             "runtime" => value.is_object(),
             "device_id" | "network_id" | "name" | "address" if device => value.is_string(),
             "notes" | "peers" | "relays" if device => value.is_array(),
-            "panel" | "mesh" | "map" if device => value.is_object(),
+            "panel" | "mesh" | "map" | "internet" if device => value.is_object(),
             _ if device => return false,
             "boot_id" | "machine_id" | "node_id" | "role" | "status" | "source" | "applied_at" | "listen"
             | "upstream" | "public_key" | "start_error" | "last_config_ok" | "last_config_error" | "last_report_ok"
@@ -315,6 +315,14 @@ fn render_device(doc: &Value, now: i64) -> String {
     } else {
         format!("{}  {}\n", field(&doc["name"]), field(&doc["address"]))
     };
+    if let Ok(exit) = serde_json::from_value::<crate::exit::Status>(doc["internet"].clone())
+        && (exit.selected.is_some() || !exit.exits.is_empty())
+    {
+        let _ = writeln!(s, "internet {}", super::exit::summary(&exit));
+        if let Some(error) = &exit.error {
+            let _ = writeln!(s, "  {error}");
+        }
+    }
     for note in doc["notes"].as_array().into_iter().flatten() {
         let _ = writeln!(s, "{}", field(note));
     }

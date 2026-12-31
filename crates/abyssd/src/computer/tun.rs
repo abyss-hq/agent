@@ -48,6 +48,9 @@ impl MeshTun {
         tun.ensure_route()?;
         Ok(tun)
     }
+    pub fn index(&self) -> Result<u32> {
+        Ok(self.device.if_index()?)
+    }
     pub fn name(&self) -> Result<String> {
         Ok(self.device.name()?)
     }

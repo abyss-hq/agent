@@ -1,0 +1,19 @@
+[Unit]
+Description=Abyss internet kill switch
+DefaultDependencies=no
+After=local-fs.target systemd-sysusers.service nftables.service
+Wants=network-pre.target
+Before=network-pre.target abyssd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=abyssd
+Group=abyssd
+UMask=0077
+ExecStart=/usr/local/bin/abyssd exit protect
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

@@ -74,6 +74,20 @@ impl StateDir {
         Ok(directory)
     }
 
+    /// Hold a lock file for as long as the returned handle lives, also
+    /// across network I/O. None means that another process holds it.
+    pub fn claim(&self, name: &str, create: bool) -> io::Result<Option<File>> {
+        if create && self.open_file(name)?.is_none() {
+            self.write(name, b"")?;
+        }
+        let file = self.open_file(name)?.ok_or(io::ErrorKind::NotFound)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(err)) => Err(err),
+        }
+    }
+
     /// Make a rename or removal survive a power loss. Only Unix can sync a directory.
     fn sync(&self) -> io::Result<()> {
         #[cfg(unix)]
@@ -176,6 +190,9 @@ impl StateDir {
                     | "link.key"
                     | "snapshot.json"
                     | "certificate.json"
+                    | "exit.json"
+                    | "exits"
+                    | "exit.lock"
             ) || base
                 .strip_prefix("acme-")
                 .is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))

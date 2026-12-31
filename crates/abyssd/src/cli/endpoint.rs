@@ -1,8 +1,10 @@
-//! Local, read-only HTTP over the agent's Unix socket.
+//! Local HTTP over the agent's Unix socket, which only its own user and
+//! root can open. The internet exit is the only thing it changes.
 use super::{Registration, RuntimeStatus};
+use crate::exit::Action;
 use abyss_core::StateDir;
 use anyhow::{Context, Result, bail, ensure};
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::{Bytes, Incoming},
@@ -91,7 +93,7 @@ impl Server {
                         let status = status.clone();
                         clients.spawn(async move {
                             let service = service_fn(move |req| response(req, status.clone(), start));
-                            let _ = timeout(Duration::from_secs(5), http1::Builder::new().keep_alive(false)
+                            let _ = timeout(Duration::from_secs(30), http1::Builder::new().keep_alive(false)
                                 .max_buf_size(16384).serve_connection(TokioIo::new(socket), service)).await;
                         });
                     }
@@ -113,7 +115,16 @@ async fn response(
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let mut response = Response::new(Full::new(Bytes::new()));
     let mut mime = "application/json";
-    let data = if !matches!(*req.method(), Method::GET | Method::HEAD) {
+    let data = if req.method() == Method::POST && req.uri().path().starts_with("/v1/exit/") {
+        mime = "text/plain; charset=utf-8";
+        match control(req, &status).await {
+            Ok(()) => vec![],
+            Err(err) => {
+                *response.status_mut() = StatusCode::CONFLICT;
+                format!("{err:#}").into_bytes()
+            }
+        }
+    } else if !matches!(*req.method(), Method::GET | Method::HEAD) {
         *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
         vec![]
     } else {
@@ -128,6 +139,9 @@ async fn response(
                 let runtime = status.snapshot(start).await;
                 let mut info = status.info.borrow().clone();
                 info["runtime"] = json!(runtime);
+                if let Some(exit) = status.exit() {
+                    info["internet"] = json!(exit.status());
+                }
                 serde_json::to_vec(&info).unwrap_or_default()
             }
             "/v1/users" if status.info.borrow()["kind"] != "device" => {
@@ -148,14 +162,57 @@ async fn response(
     Ok(response)
 }
 
-pub(super) async fn read(socket: &Path, users: bool) -> Result<Value> {
-    let path = if users { "/v1/users" } else { "/v1/status" };
-    let mut reply = reqwest::Client::builder()
+async fn control(req: Request<Incoming>, status: &RuntimeStatus) -> Result<()> {
+    let action = req.uri().path().trim_start_matches("/v1/exit/").to_owned();
+    let body = Limited::new(req.into_body(), 1 << 20)
+        .collect()
+        .await
+        .map_err(|_| anyhow::anyhow!("The request is too large"))?;
+    let body = String::from_utf8(body.to_bytes().into())?;
+    let action = match action.as_str() {
+        "use" => Action::Use(body),
+        "auto" => Action::Auto,
+        "off" => Action::Off,
+        "import" => Action::Import(body),
+        _ => bail!("Unknown action"),
+    };
+    let exit = status.exit().context("This agent is not a Mesh computer")?;
+    exit.act(action).await
+}
+
+fn client(socket: &Path, limit: Duration) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
         .no_proxy()
         .unix_socket(socket.to_owned())
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()?
+        .timeout(limit)
+        .build()?)
+}
+
+pub(super) async fn post(socket: &Path, path: &str, body: String) -> Result<()> {
+    let reply = client(socket, Duration::from_secs(30))?
+        .post(format!("http://unix{path}"))
+        .body(body)
+        .send()
+        .await
+        .context("The local status socket did not answer")?;
+    if reply.status().is_success() {
+        return Ok(());
+    }
+    let error = reply.text().await.unwrap_or_default();
+    bail!(
+        "{}",
+        if error.is_empty() {
+            "The agent refused the request"
+        } else {
+            error.trim()
+        }
+    )
+}
+
+pub(super) async fn read(socket: &Path, users: bool) -> Result<Value> {
+    let path = if users { "/v1/users" } else { "/v1/status" };
+    let mut reply = client(socket, Duration::from_secs(10))?
         .get(format!("http://unix{path}"))
         .send()
         .await

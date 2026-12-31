@@ -154,8 +154,15 @@ fn strict_json_rejects_unknown_fields_and_bad_values_without_echoing() {
 }
 
 #[test]
-fn a_computer_joins_only_the_private_mesh() {
-    assert!(Options::try_parse_from(["abyssd", "device", "--gateway"]).is_err());
+fn a_computer_is_no_gateway_and_an_exit_is_no_setting() {
+    for command in [
+        &["abyssd", "exit"][..],
+        &["abyssd", "kill-switch", "on"],
+        &["abyssd", "exit", "on"],
+        &["abyssd", "device", "--gateway"],
+    ] {
+        assert!(Options::try_parse_from(command).is_err());
+    }
     for field in ["mesh_gateway", "kill_switch"] {
         let json = format!(r#"{{"state_dir":"unit","{field}":true}}"#);
         assert!(installed(&json, &[]).is_err());

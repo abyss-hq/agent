@@ -67,7 +67,7 @@ sudo sh deploy/install.sh --url https://panel.example.org --from "$PWD/dist/agen
 
 To join as a Mesh computer on Linux, add `--device`. A trusted HTTPS directory can also be supplied with `--from`. With a local directory and a machine join key, the panel address comes from the key. For interactive installations, prefer the approval code so secrets stay out of shell history.
 
-The installer checks the selected binary and joins before replacing the running service. On Linux it installs a systemd unit as user `abyssd`. The unit obtains `CAP_NET_ADMIN` for a Mesh computer or `CAP_NET_BIND_SERVICE` for a server. On macOS it installs the launchd job `io.abyssd.daemon`. Repeating the command with the same panel or key preserves enrollment. A computer whose signed network map confirms removal needs approval again.
+The installer checks the selected binary and joins before replacing the running service. On Linux it installs a systemd unit as user `abyssd`. The unit obtains `CAP_NET_ADMIN` for a Mesh computer or `CAP_NET_BIND_SERVICE` for a server. A Mesh computer also gets `abyssd-guard.service`, which restores a kill switch before the network starts. On macOS it installs the launchd job `io.abyssd.daemon`. Repeating the command with the same panel or key preserves enrollment. A computer whose signed network map confirms removal needs approval again.
 
 ## Settings and state
 
@@ -95,6 +95,7 @@ state for inspection if the role is uncertain or an existing key is corrupt.
 - `abyss join --device --url https://panel.example.org` joins a private network.
 - `abyss join --if-changed -` reads a single machine join key from standard input. The daemon also understands `ABYSS_JOIN_TOKEN` at startup.
 - `abyss unit` prints the unit for the current enrollment. `abyss unit --device` requests a Mesh unit explicitly.
+- `sudo abyss exit list` shows the [internet exits](exit.md) and the kill switch of a Mesh computer.
 - `sudo abyss status --json` queries the local socket. Use `--users` on a server for counters by device ID or `-s /path/to/socket` to select a socket. The HTTP routes are `GET /v1/healthz`, `GET /v1/status` and, on servers, `GET /v1/users`.
 
-To remove the service and preserve its identity, use `sudo sh deploy/install.sh --uninstall`. Adding `--purge` deletes the default state directory. Removing the panel record is a separate action.
+To remove the service and preserve its identity, use `sudo sh deploy/install.sh --uninstall`. This also releases the kill switch of a selected exit. Adding `--purge` deletes the default state directory. Removing the panel record is a separate action.

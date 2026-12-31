@@ -207,6 +207,26 @@ impl Settings {
         Ok(settings)
     }
 
+    /// The state directory alone, for the commands that manage the kill
+    /// switch. A mistake elsewhere in the file must not keep it from
+    /// protecting this computer, or from being released.
+    pub fn state_dir(args: &Options) -> PathBuf {
+        if let Some(dir) = &args.state_dir {
+            return dir.clone();
+        }
+        let path = args.config.as_deref().unwrap_or(Path::new(DEFAULT_CONFIG));
+        let text = read(path, true).ok().flatten().unwrap_or_default();
+        let value = if path.extension().is_some_and(|ext| ext == "toml") {
+            toml::from_str::<serde_json::Value>(&text).ok()
+        } else {
+            serde_json::from_str::<serde_json::Value>(&text).ok()
+        };
+        value
+            .and_then(|value| value["state_dir"].as_str().map(PathBuf::from))
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| DEFAULT_STATE.into())
+    }
+
     fn profile(path: Option<&Path>) -> Result<Self> {
         let profile = match path {
             Some(path) => {

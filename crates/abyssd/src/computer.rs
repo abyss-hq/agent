@@ -75,6 +75,9 @@ impl Runtime {
 
     async fn stop(&mut self) {
         self.status.waiting();
+        if let Some(exit) = self.status.exit() {
+            exit.set_mesh(None);
+        }
         self.handle.take();
         self.tun.take();
         self.interface.clear();
@@ -92,6 +95,9 @@ impl Runtime {
         let (to_tun, from_device) = mpsc::channel(512);
         let handle = device.handle();
         self.interface = tun.name()?;
+        if let Some(exit) = self.status.exit() {
+            exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
+        }
         self.tun = Some(tun.clone());
         self.status.set_mesh(device.ipv4(), handle.clone());
         eprintln!("Mesh interface {} is ready", self.interface);
@@ -114,7 +120,11 @@ impl Runtime {
         handle.apply(map.clone()).await?;
         if self.map.as_ref().is_none_or(|old| old.this.ipv4 != map.this.ipv4) {
             let address = map.this.ipv4.parse()?;
-            self.tun.as_ref().context("missing Mesh TUN")?.set_address(address)?;
+            let tun = self.tun.as_ref().context("missing Mesh TUN")?;
+            tun.set_address(address)?;
+            if let Some(exit) = self.status.exit() {
+                exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
+            }
             self.status.set_mesh(address, handle.clone());
         }
         Ok(())
@@ -126,6 +136,11 @@ impl Runtime {
         }
         self.ended = false;
         self.retry = None;
+        if let Some(exit) = self.status.exit() {
+            // The relays themselves are always given by address.
+            let entrances = map.relays.iter().flat_map(|relay| &relay.entrances);
+            exit.add_names(entrances.map(|entrance| &*entrance.address));
+        }
         if let Some(handle) = &self.handle
             && self.update(handle, &map).await.is_err()
         {

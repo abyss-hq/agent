@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod computer;
 pub mod control;
+pub mod exit;
 mod keys;
 mod lists;
 pub mod manager;
@@ -13,6 +14,7 @@ use abyss_panel::{Credentials, DeviceCredentials};
 use abyss_protocol::Snapshot;
 use anyhow::{Context, Result};
 use cli::{Command, Options, RuntimeStatus};
+use reqwest::Url;
 use settings::Settings;
 use std::{fs, future::Future, path::Path, time::Duration};
 
@@ -46,7 +48,7 @@ async fn interruptible(task: impl Future<Output = Result<()>>) -> Result<()> {
 pub async fn run(opts: Options) -> Result<()> {
     match &opts.command {
         Some(Command::Completions { shell }) => return cli::completions(*shell),
-        Some(Command::Unit { device: true }) => return cli::unit(true),
+        Some(Command::Unit { device, guard }) if *device || *guard => return cli::unit(*device, *guard),
         // An explicit socket also works for users without access to the
         // daemon's config or credentials.
         Some(Command::Status {
@@ -66,6 +68,9 @@ pub async fn run(opts: Options) -> Result<()> {
         }
         _ => {}
     }
+    if let Some(Command::Exit { action, socket }) = &opts.command {
+        return cli::exit(&opts, action, socket.as_deref().map(Path::new)).await;
+    }
     let settings = Settings::load(&opts)?;
     match &opts.command {
         Some(Command::Check { snapshot: path }) => {
@@ -78,7 +83,7 @@ pub async fn run(opts: Options) -> Result<()> {
         Some(Command::Unit { .. }) => {
             let device = settings.state_dir.is_dir()
                 && StateDir::open(&settings.state_dir).is_ok_and(|state| DeviceCredentials::load(&state).is_ok());
-            return cli::unit(device);
+            return cli::unit(device, false);
         }
         Some(Command::Status { json, users, .. }) => {
             return cli::status(Some(&settings), settings.status_socket.as_deref(), *users, *json).await;
@@ -141,16 +146,29 @@ async fn serve(
 ) -> Result<()> {
     let status = RuntimeStatus::new(settings.log_level.clone());
     #[cfg(unix)]
-    let _endpoint = settings
-        .status_socket
-        .as_deref()
-        .map(|p| cli::Server::bind(&state, p, status.clone()))
-        .transpose()?;
+    let endpoint = || {
+        let path = settings.status_socket.as_deref();
+        path.map(|p| cli::Server::bind(&state, p, status.clone())).transpose()
+    };
     if device {
-        let credentials = DeviceCredentials::load(&state)?;
-        let panel = settings.client(&credentials.url)?;
-        return computer::run(&state, panel, credentials, status, stop).await;
+        // The first answer on the socket already includes the exit.
+        let exit = exit::Exit::start(&state).await;
+        status.set_exit(Some(exit.handle.clone()));
+        let result = async {
+            #[cfg(unix)]
+            let _endpoint = endpoint()?;
+            let credentials = DeviceCredentials::load(&state)?;
+            exit.handle.add_names(Url::parse(&credentials.url)?.host_str());
+            let panel = settings.client(&credentials.url)?;
+            computer::run(&state, panel, credentials, status.clone(), stop).await
+        }
+        .await;
+        status.set_exit(None);
+        exit.stop().await;
+        return result;
     }
+    #[cfg(unix)]
+    let _endpoint = endpoint()?;
     let listen = settings.run.address();
     let options = manager::Options {
         listen,
