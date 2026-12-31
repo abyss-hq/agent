@@ -238,6 +238,13 @@ async fn status_reports_only_usable_paths_and_explains_a_missing_direct_route() 
     assert_eq!(blocked["peer_reported_rx_age_ms"], 300);
     p.degraded = false;
     p.paths[0].blocked = None;
+    // Local WELCOME is not evidence of a route to an absent peer.
+    p.paths[0].down_reason = Some("peer-gone");
+    let missing = summary(&p, &relays);
+    assert_eq!(missing["path"], "");
+    assert!(missing.get("relay").is_none());
+    assert_eq!(missing["reason"], "no path");
+    p.paths[0].down_reason = None;
     relays[0].entrance = None;
     let disconnected = summary(&p, &relays);
     assert_eq!(disconnected["path"], "");

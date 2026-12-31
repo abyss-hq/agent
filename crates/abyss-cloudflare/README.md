@@ -24,6 +24,9 @@ snapshot, 17 MiB for the link answer JSON and 8 MiB for the UTF-8 subscription.
 
 ## Relay
 
+The Worker supports the Mesh service of Relay over WebSocket. Traffic
+forwarding to another node requires a server running the native agent.
+
 Devices open a WebSocket at `wss://<host>/<uuid>`, as [wire.md](../../docs/wire.md#frames)
 describes. Everything else at this path is a 404. The relay needs the transport
 `ws` in the panel. With REALITY it reports that it does not listen.

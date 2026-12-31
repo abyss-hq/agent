@@ -9,6 +9,7 @@ use anyhow::{Result, anyhow, bail};
 use std::{
     collections::VecDeque,
     future::Future,
+    io::Cursor,
     sync::{Arc, Mutex, MutexGuard},
     time::SystemTime,
 };
@@ -21,6 +22,7 @@ use tokio::{
 
 const CONNECT: Duration = Duration::from_secs(2);
 const HANDSHAKE: Duration = Duration::from_secs(15);
+const PROBES: u8 = 2;
 const RESET: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_millis(500);
 const MAX_RETRY: Duration = Duration::from_secs(10);
@@ -146,9 +148,26 @@ pub(super) struct Live {
 struct Connection<S> {
     input: Input<S>,
     writer: WriteHalf<S>,
+    writing: Option<Batch>,
     max_payload: usize,
     sent: Instant,
     replies: VecDeque<Frame>,
+}
+
+// Keep the cursor on this stream while polling its reader, watchdog and
+// alternate entrance. A failed detour must resume a partial record exactly
+// once. A successful one transfers only frames still waiting in the queue.
+struct Batch {
+    bytes: Cursor<Vec<u8>>,
+    started: Instant,
+    started_waiting: bool,
+}
+
+impl Batch {
+    async fn finish(&mut self, writer: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+        writer.write_all_buf(&mut self.bytes).await?;
+        writer.flush().await
+    }
 }
 
 struct Input<S> {
@@ -202,50 +221,49 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Input<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
-    async fn control(&mut self, queue: &Queue, frame: Frame) -> Result<()> {
+    fn control(&mut self, frame: Frame) -> Result<()> {
         if let Frame::Ping(token) = &frame {
             if self.input.pending.len() == 8 {
                 self.input.pending.pop_front();
             }
             self.input.pending.push_back((*token, Instant::now()));
         }
-        self.write(queue, &frame.encode()?, matches!(frame, Frame::Ping(_)))
-            .await
+        self.write(frame.encode()?, matches!(frame, Frame::Ping(_)));
+        Ok(())
     }
 
-    async fn write(&mut self, queue: &Queue, bytes: &[u8], expect_reply: bool) -> Result<()> {
-        let began = Instant::now();
-        let mut heard = false;
-        // A congested first hop may take longer than a keepalive to flush.
-        // Keep reading and use the same receive watchdog as the idle lane.
-        // Pin this write across reads so a partial TLS record is never replayed.
-        let writing = async {
-            self.writer.write_all(bytes).await?;
-            self.writer.flush().await
-        };
-        tokio::pin!(writing);
-        let written = loop {
-            tokio::select! {
-                result = &mut writing => break result,
-                _ = sleep_until(self.input.received + self.input.interval * 3) => bail!("relay keepalive expired"),
-                result = self.input.receive(queue) => {
-                    if let Some(reply) = result? && self.replies.len() < 1024 {
-                        self.replies.push_back(reply);
-                    }
-                    heard = true;
-                }
-            }
-        };
-        let mut stats = queue.slot.counters();
-        stats.write_wait_us += began.elapsed().as_micros() as u64;
-        written?;
-        stats.writes += 1;
-        stats.write_bytes += bytes.len() as u64;
-        self.sent = Instant::now();
-        if expect_reply && !heard {
-            self.input.waiting.get_or_insert(self.sent);
+    fn write(&mut self, bytes: Vec<u8>, expect_reply: bool) {
+        debug_assert!(self.writing.is_none());
+        let started = Instant::now();
+        let started_waiting = expect_reply && self.input.waiting.is_none();
+        if started_waiting {
+            self.input.waiting = Some(started);
         }
-        Ok(())
+        self.writing = Some(Batch {
+            bytes: Cursor::new(bytes),
+            started,
+            started_waiting,
+        });
+    }
+
+    fn written(&mut self, queue: &Queue) {
+        let batch = self.writing.take().unwrap();
+        let mut stats = queue.slot.counters();
+        stats.write_wait_us += batch.started.elapsed().as_micros() as u64;
+        stats.writes += 1;
+        stats.write_bytes += batch.bytes.position();
+        self.sent = Instant::now();
+        // Give a completed write its full reply interval, unless a frame
+        // received during that write has already cleared the suspicion.
+        if batch.started_waiting && self.input.waiting.is_some() {
+            self.input.waiting = Some(self.sent);
+        }
+    }
+
+    fn reply_later(&mut self, frame: Frame) {
+        if self.replies.len() < 1024 {
+            self.replies.push_back(frame);
+        }
     }
 
     // During registration the relay may replace the old stream before the
@@ -262,13 +280,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
             tokio::select! {
                 result = &mut work => return (Some(result),alive),
                 result = self.input.receive(queue), if alive => match result {
-                    Ok(reply) if cancel_if_heard => {
+                    Ok(reply) => {
                         if let Some(frame) = reply {
-                            alive = self.control(queue, frame).await.is_ok();
+                            self.reply_later(frame);
                         }
-                        return (None, alive);
+                        if cancel_if_heard {
+                            return (None, alive);
+                        }
                     }
-                    Ok(_) => {},
                     Err(_) => alive = false,
                 }
             }
@@ -347,6 +366,7 @@ impl DeviceHandle {
         let since = Instant::now();
         Ok(Connection {
             writer,
+            writing: None,
             max_payload: usize::from(session.max_payload),
             sent: since,
             replies: VecDeque::new(),
@@ -597,35 +617,52 @@ impl DeviceHandle {
         let mut retry = Instant::now();
         loop {
             let input = &mut current.input;
-            let quiet = (input.waiting.unwrap_or(input.received) + input.patience()).max(retry);
+            let busy = current.writing.is_some();
+            // A blocked write cannot put a PING ahead of a partial record.
+            // Wait out the remaining probe intervals while still reading.
+            let intervals = if busy {
+                1 + u32::from(PROBES - input.unanswered)
+            } else {
+                1
+            };
+            let quiet = (input.waiting.unwrap_or(input.received) + input.patience() * intervals).max(retry);
             let limit = current.max_payload;
             let frame = tokio::select! {
                 _ = sleep_until(input.received + input.interval * 3) => bail!("relay keepalive expired"),
-                _ = sleep_until(current.sent + input.interval) => Frame::Ping(rand::random()),
-                _ = std::future::ready(()), if !current.replies.is_empty() => current.replies.pop_front().unwrap(),
+                result = async { current.writing.as_mut().unwrap().finish(&mut current.writer).await }, if busy => {
+                    result?;
+                    current.written(&queue);
+                    continue;
+                },
+                _ = sleep_until(current.sent + input.interval), if !busy => Frame::Ping(rand::random()),
+                _ = std::future::ready(()), if !busy && !current.replies.is_empty() => current.replies.pop_front().unwrap(),
                 _ = draining.join_next(), if !draining.is_empty() => continue,
-                message = rx.recv_limited(limit) => {
+                message = rx.recv_limited(limit), if !busy => {
                     let Some((batch, dropped)) = message else { return Ok(()) };
                     if dropped > 0 {
                         slot.counters().drops += dropped;
                     }
                     if !batch.is_empty() {
-                        current.write(&queue, &batch, true).await?;
+                        current.write(batch, true);
                     }
                     continue;
                 },
                 // A fresh PING must not overtake the replies accumulated
                 // during the last write. A blocked write still pumps input.
-                result = input.receive(&queue), if current.replies.is_empty() => match result? {
+                result = input.receive(&queue), if busy || current.replies.is_empty() => match result? {
+                    Some(reply) if busy => {
+                        current.reply_later(reply);
+                        continue;
+                    }
                     Some(reply) => reply,
                     None => continue,
                 },
                 _ = sleep_until(quiet), if entrances > 1 && input.waiting.is_some() => {
                     if input.live.tcp.underway(&mut input.acknowledged) {
-                        input.waiting = Some(Instant::now());
+                        retry = Instant::now() + input.patience();
                         continue;
                     }
-                    if input.unanswered < 2 {
+                    if !busy && input.unanswered < PROBES {
                         input.unanswered += 1;
                         input.waiting = None;
                         Frame::Ping(rand::random())
@@ -644,9 +681,7 @@ impl DeviceHandle {
                             // WELCOME hands over the existing lane. Connected
                             // duration and lane count survive an entrance move.
                             next.input.live.since = current.input.live.since;
-                            let mut old = std::mem::replace(&mut current, next);
-                            // A late PONG cannot publish the old entrance again.
-                            old.input.pending.clear();
+                            let mut old = std::mem::replace(&mut current, next).input.reader;
                             {
                                 let mut counters = slot.counters();
                                 counters.entrance_changes += 1;
@@ -656,7 +691,15 @@ impl DeviceHandle {
                             let drain = queue.clone();
                             draining.spawn(async move {
                                 let _ = timeout(Duration::from_secs(2), async {
-                                    while old.input.receive(&drain).await.is_ok() {}
+                                    // Deliver in-flight packets. The retired stream's
+                                    // PONG and PEER_GONE describe its old registration.
+                                    while let Ok(frame) = old.read().await {
+                                        match frame {
+                                            Frame::Recv { key, lane, payload } => drain.inbound(key, lane, payload),
+                                            Frame::Ping(_) | Frame::Pong(_) | Frame::PeerGone(_) | Frame::Pad(_) => {}
+                                            _ => break,
+                                        }
+                                    }
                                 }).await;
                             });
                             retry = Instant::now();
@@ -669,7 +712,7 @@ impl DeviceHandle {
                     }
                 }
             };
-            current.control(&queue, frame).await?;
+            current.control(frame)?;
         }
     }
 }

@@ -70,6 +70,9 @@ pub struct Peer {
 pub struct Relay {
     pub name: String,
     pub connected: bool,
+    // Absent on older agents and disconnected paths. Zero is the main
+    // entrance. Other indices follow the signed map, without endpoints.
+    pub entrance_index: Option<u16>,
     pub delay_ms: Option<f64>,
 }
 

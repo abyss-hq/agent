@@ -157,23 +157,48 @@ An immediate failover can still use a recovering backup.
 
 ## Relay connections
 
+The **Relay** function offers two independent services. In the v1 agent
+configuration `relay` connects Mesh computers and `forwarder` runs traffic
+forwarding. A computer registers only with the Mesh services in its signed
+map. Each has a stable path number, its own identity and up to 64 extra
+TCP entrances. A forwarding listener can lead to another server's Mesh
+service, an Exit node or their shared port. Registering two different Mesh
+services does not establish a route between them.
+
+For example, a laptop reaches A and B while a desktop reaches B alone.
+The laptop may try A first. A PEER_GONE from that registration lets it
+retry its most recent encrypted handshake initiation on B without waiting
+for WireGuard's next retry. The same applies if the queue closes or cannot
+accept the initiation. An alternate lane can become ready later. Each
+eligible Relay path gets at most one attempt for that initiation. The
+device discards it after five seconds, when the handshake is answered
+or when the relevant keys, paths or addresses change. Application data
+stays in the WireGuard queue. A blocked path remains blocked.
+
 Each signed Relay path has one queue limited to 1,024 frames and 1 MiB of
 encoded data. The writer batches complete frames into writes of up to 16 KiB
 without waiting for another packet. A full queue drops the arriving frame.
-If a program sends before a lane is ready, the device keeps the latest
-encrypted handshake initiation per peer. The first ready lane sends it once
-if it is less than five seconds old. A peer that still uses an old session
-can trigger a new handshake after 100 ms. Before a route has been chosen,
-the device uses the Relay that carried the hint.
+A peer that still uses an old session can trigger a new handshake after 100 ms.
+Before a route has been chosen, the device uses the Relay that carried the hint.
 
-The device first connects to the Relay
-directly, then tries the listed Forwarders in order. After writing to a silent
+The device first tries the Relay's primary address and then its extra
+entrances in map order. After writing to a silent
 path it sends two PINGs. It waits at least one second for each answer, or
 twice the slowest recent RTT. If both fail, it opens another stream to the
 same Relay using the next entrance. While registering that stream it holds
 outbound traffic in the bounded queue and continues reading the old stream.
 Only an authenticated WELCOME moves the queue. A CLOSE from the old stream
-during the new handshake does not cancel the registration.
+during the new handshake does not cancel the registration. The old stream
+can deliver in-flight packets for two more seconds. Its late PONG and
+PEER_GONE frames cannot change the status of the new registration.
+
+If the current write stalls, a PING cannot pass it. The device keeps reading
+and waits out the remaining probe intervals before trying another entrance.
+An incoming frame clears that suspicion. A failed attempt lets the old write
+resume at the same byte. After a successful change the agent leaves the
+in-flight batch on the old stream and sends the remaining queue over the
+new one. A transport such as TCP can retransmit a lost packet. With one
+entrance the normal three-keepalive watchdog still applies.
 
 On Linux the device obtains the socket cookie with `SO_COOKIE` and asks
 `NETLINK_SOCK_DIAG` for that socket's `TCP_INFO`. While unsent bytes
@@ -188,7 +213,9 @@ restarts that lane. Removing the Relay cancels any pending dial.
 The local Unix socket serves GET `/v1/status`. The device report includes
 map source and validity, panel status, overlay addresses, selected routes,
 RTT, router observations, tunnel byte counters and Relay entrance indices.
-Index zero denotes the Relay, followed by the Forwarders in signed map order.
+Index zero denotes the primary address. Positive indices identify additional
+entrances in signed map order. Only a connected lane has a confirmed entrance.
+A registration by itself does not establish reachability of any peer.
 The local `public_key` is the computer's WireGuard public key in padded
 base64. Each peer's `public_key` is a fingerprint of its public key, the
 first four SHA-256 bytes in hexadecimal. External endpoints, UUID credentials,
@@ -270,7 +297,7 @@ On a Linux host with the TUN driver and permission to create a network
 namespace, run the kernel TUN tests. One verifies UDP round trips and interface
 removal. The other sends traffic through TUN, the native REALITY client and
 a Relay. A signed update makes the direct entrance unreachable. The same
-application socket must still reach the peer through the native Forwarder.
+application socket must still reach the peer through the native Relay forwarding service.
 Another signed update moves the local Mesh IP. The test checks that the
 kernel interface index and Relay connection stay unchanged and the first
 packet from the new address reaches the peer.

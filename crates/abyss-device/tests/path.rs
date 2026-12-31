@@ -329,9 +329,252 @@ async fn relay_to_direct_with_authenticated_discovery() {
     bob.stop().await;
 }
 
+fn two_relays(me: u8, other: u8) -> DeviceMap {
+    let mut m = map(me, other);
+    let example: DeviceMap =
+        serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json")).unwrap();
+    m.relays = example.relays;
+    let a = &mut m.relays[0];
+    a.name = "A".into();
+    a.key = URL_SAFE_NO_PAD.encode(public_key([33; 32]));
+    a.token = URL_SAFE_NO_PAD.encode([44; 32]);
+    a.reality.as_mut().unwrap().address = LOCAL.to_string();
+    let mut b = a.clone();
+    b.name = "B".into();
+    b.id = "f55869e9-aae5-4f10-9206-961f4bcc5f2b".into();
+    b.key = URL_SAFE_NO_PAD.encode(public_key([55; 32]));
+    b.path = 3;
+    m.relays.push(b);
+    m
+}
+
+fn relay(secret: u8) -> Relay {
+    Relay::new(
+        Transport::Reality,
+        [secret; 32],
+        [44; 32],
+        [public_key([11; 32]), public_key([22; 32])],
+    )
+    .unwrap()
+}
+
+async fn register(host: &Host, relay: &Relay, path: u8) {
+    let (server, client) = duplex(32768);
+    let relay = relay.clone();
+    let handle = host.handle.clone();
+    tokio::spawn(async move { relay.serve(server).await });
+    tokio::spawn(async move { handle.attach(path, client).await });
+    timeout(Duration::from_secs(2), async {
+        while host.handle.details().await.unwrap().relays[(path - 2) as usize]
+            .entrance
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("Relay did not confirm registration");
+}
+
+#[tokio::test]
+async fn the_first_packet_finds_the_shared_relay_before_rekey() {
+    let a = relay(33);
+    let b = relay(55);
+    let alice = Host::start(
+        UdpSocket::bind((LOCAL, 0)).await.unwrap(),
+        11,
+        &two_relays(11, 22),
+        None,
+    )
+    .await;
+    let mut bob = Host::start(
+        UdpSocket::bind((LOCAL, 0)).await.unwrap(),
+        22,
+        &two_relays(22, 11),
+        None,
+    )
+    .await;
+    register(&alice, &a, 2).await;
+    register(&bob, &b, 3).await;
+    register(&alice, &b, 3).await;
+    assert_eq!(
+        alice.handle.details().await.unwrap().peers[0].relay.as_deref(),
+        Some("A")
+    );
+
+    // A is healthy, but has no registration for Bob. A single datagram
+    // must arrive through B before WireGuard retries five seconds later.
+    alice.deliver(&mut bob, udp(11, 22)).await;
+    assert_eq!(
+        alice.handle.details().await.unwrap().peers[0].relay.as_deref(),
+        Some("B")
+    );
+    assert!(timeout(Duration::from_millis(100), bob.rx.recv()).await.is_err());
+    assert_eq!(alice.handle.status().await.unwrap().relays, 2);
+    alice.stop().await;
+    bob.stop().await;
+}
+
+// Keep control of the registration and the negative acknowledgements
+// without substituting the device or its WireGuard implementation.
+async fn link(host: &Host, path: u8, secret: u8) -> tokio::io::DuplexStream {
+    use abyss_wire::{Frame, link, stream};
+    let (mut server, client) = duplex(32768);
+    let handle = host.handle.clone();
+    tokio::spawn(async move { handle.attach(path, client).await });
+    let Frame::Hello(hello) = stream::read_frame(&mut server).await.unwrap() else {
+        panic!("HELLO")
+    };
+    let mut acceptor = link::Server::new(link::Transport::Reality, [secret; 32], [44; 32], 0).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+    let (_, welcome) = acceptor.accept(&hello, now, |k| *k == public_key([11; 32])).unwrap();
+    stream::write_frame(&mut server, &Frame::Welcome(welcome))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(1), async {
+        while host.handle.details().await.unwrap().relays[(path - 2) as usize]
+            .entrance
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    server
+}
+
+async fn initiation(stream: &mut tokio::io::DuplexStream, size: usize) -> Vec<u8> {
+    loop {
+        if let abyss_wire::Frame::Send { payload, key, .. } = abyss_wire::stream::read_frame(stream).await.unwrap()
+            && key == public_key([22; 32])
+            && payload.len() == size
+        {
+            return payload;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_gone_peer_gets_one_attempt_per_relay_even_when_the_second_registers_late() {
+    use abyss_wire::{Frame, stream::write_frame};
+    let gone = Frame::PeerGone(public_key([22; 32]));
+    for revoke in [false, true] {
+        let mut m = two_relays(11, 22);
+        let size = 148 + m.awg.s1;
+        let alice = Host::start(UdpSocket::bind((LOCAL, 0)).await.unwrap(), 11, &m, None).await;
+        let mut a = link(&alice, 2, 33).await;
+        alice.tx.send(udp(11, 22)).await.unwrap();
+        let original = timeout(Duration::from_secs(1), initiation(&mut a, size)).await.unwrap();
+        write_frame(&mut a, &gone).await.unwrap();
+        sleep(Duration::from_millis(100)).await;
+        if revoke {
+            let peers = std::mem::take(&mut m.peers);
+            alice.handle.apply(m.clone()).await.unwrap();
+            m.peers = peers;
+            alice.handle.apply(m).await.unwrap();
+        }
+        let mut b = link(&alice, 3, 55).await;
+        if !revoke {
+            assert_eq!(
+                timeout(Duration::from_secs(1), initiation(&mut b, size)).await.unwrap(),
+                original
+            );
+        }
+        for stream in [&mut a, &mut b] {
+            write_frame(stream, &gone).await.unwrap();
+            write_frame(stream, &gone).await.unwrap();
+        }
+        for stream in [&mut a, &mut b] {
+            assert!(
+                timeout(Duration::from_millis(400), initiation(stream, size))
+                    .await
+                    .is_err()
+            );
+        }
+        alice.stop().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn replacing_a_lane_before_housekeeping_cannot_strand_a_handshake() {
+    let m = two_relays(11, 22);
+    let size = 148 + m.awg.s1;
+    let alice = Host::start(UdpSocket::bind((LOCAL, 0)).await.unwrap(), 11, &m, None).await;
+    let mut a = link(&alice, 2, 33).await;
+    let mut b = link(&alice, 3, 55).await;
+    alice.tx.send(udp(11, 22)).await.unwrap();
+    let original = timeout(Duration::from_secs(1), initiation(&mut a, size)).await.unwrap();
+
+    // A new queue can replace the old one before tick observes it closed.
+    // We must not wait for a response on a lane that is no longer current.
+    let mut next_a = link(&alice, 2, 33).await;
+    assert_eq!(
+        timeout(Duration::from_secs(1), initiation(&mut b, size)).await.unwrap(),
+        original
+    );
+    assert!(
+        timeout(Duration::from_millis(400), initiation(&mut next_a, size))
+            .await
+            .is_err()
+    );
+    alice.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_lane_queue_does_not_lose_the_first_handshake() {
+    use abyss_wire::{
+        Frame,
+        probe::{Keys, Message},
+        stream::write_frame,
+    };
+
+    let mut m = two_relays(11, 22);
+    let size = 148 + m.awg.s1;
+    for n in 60..124 {
+        let mut peer = map(11, n).peers.remove(0);
+        peer.id = format!("6706e17c-ab18-49dd-ad90-706d93f62d{n:02x}");
+        peer.name = format!("load-{n}");
+        m.peers.push(peer);
+    }
+    let alice = Host::start(UdpSocket::bind((LOCAL, 0)).await.unwrap(), 11, &m, None).await;
+    let mut a = link(&alice, 2, 33).await;
+    let mut b = link(&alice, 3, 55).await;
+    // Leave A's writer blocked. Authenticated PINGs from the other
+    // computers fill that lane's real queue with replies, not B's.
+    for n in 60..124 {
+        let mut keys = Keys::new([n; 32], public_key([11; 32])).unwrap();
+        let key = public_key([n; 32]);
+        for seq in 0..32 {
+            let payload = keys.seal(m.awg.s4, &Message::ping(2, seq, 0)).unwrap();
+            write_frame(&mut a, &Frame::Recv { key, lane: 0, payload })
+                .await
+                .unwrap();
+        }
+        if alice.handle.details().await.unwrap().relays[0].drops > 0 {
+            break;
+        }
+    }
+    let before = alice.handle.details().await.unwrap();
+    assert!(before.relays[0].drops > 0);
+    assert_eq!(before.relays[1].drops, 0);
+    alice.tx.send(udp(11, 22)).await.unwrap();
+    timeout(Duration::from_secs(1), initiation(&mut b, size)).await.unwrap();
+    assert!(
+        timeout(Duration::from_millis(400), initiation(&mut b, size))
+            .await
+            .is_err()
+    );
+    alice.stop().await;
+}
+
 type Offers = mpsc::Receiver<(usize, tokio::io::DuplexStream)>;
 
 async fn managed() -> (Host, DeviceMap, Offers) {
+    managed_with_buffer(16384).await
+}
+
+async fn managed_with_buffer(size: usize) -> (Host, DeviceMap, Offers) {
     let mut m = map(11, 22);
     let sample: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json")).unwrap();
     m.relays = sample.relays;
@@ -348,7 +591,7 @@ async fn managed() -> (Host, DeviceMap, Offers) {
             .maintain(2, move |_, index| {
                 let send = send.clone();
                 async move {
-                    let (client, server) = duplex(16384);
+                    let (client, server) = duplex(size);
                     send.send((index, server)).await.unwrap();
                     Ok(client)
                 }
@@ -474,6 +717,86 @@ async fn forwarder_handover_buffers_awg_until_welcome_even_when_old_is_closed() 
     assert_eq!(details.relays[0].entrance, Some(1));
     assert_eq!(details.relays[0].connects, 1);
     assert_eq!(details.relays[0].extra["entrance_changes"], 1);
+    host.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_write_can_move_the_queue_without_reconnecting() {
+    use abyss_wire::stream::write_frame;
+    let (host, map, mut offers) = managed_with_buffer(16).await;
+    // The remote reads through HELLO and then stops. Only a prefix of
+    // the first reply fits, leaving no room to send a PING behind it.
+    let _old = registered(&mut offers).await;
+    assert!(timeout(Duration::from_millis(2900), offers.recv()).await.is_err());
+    let (mut new, welcome) = timeout(Duration::from_secs(2), offered(&mut offers, 1, 44))
+        .await
+        .unwrap();
+    host.tx.send(udp(11, 22)).await.unwrap();
+    sleep(Duration::from_millis(100)).await;
+    let before = host.handle.details().await.unwrap();
+    assert_eq!(before.relays[0].entrance, Some(0));
+    assert!(before.relays[0].extra["queue_frames"] > 0);
+    write_frame(&mut new, &welcome).await.unwrap();
+    timeout(Duration::from_millis(500), initiation(&mut new, 148 + map.awg.s1))
+        .await
+        .unwrap();
+    let after = host.handle.details().await.unwrap();
+    assert_eq!(after.relays[0].entrance, Some(1));
+    assert_eq!(after.relays[0].connects, 1);
+    assert_eq!(after.relays[0].extra["entrance_changes"], 1);
+    host.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_write_resumes_at_the_same_byte_after_an_unsuccessful_handover() {
+    use abyss_wire::{
+        Frame,
+        stream::{read_frame, write_frame},
+    };
+    let (host, _, mut offers) = managed_with_buffer(16).await;
+    let mut old = registered(&mut offers).await;
+    let (new, _) = offered(&mut offers, 1, 44).await;
+    drop(new);
+    // Replaying the prefix would corrupt the first frame or the next one.
+    write_frame(&mut old, &Frame::Ping(8)).await.unwrap();
+    timeout(Duration::from_millis(500), async {
+        assert!(matches!(read_frame(&mut old).await.unwrap(), Frame::Send { .. }));
+        assert_eq!(read_frame(&mut old).await.unwrap(), Frame::Pong(8));
+    })
+    .await
+    .unwrap();
+    let info = host.handle.details().await.unwrap();
+    assert_eq!(info.relays[0].entrance, Some(0));
+    assert_eq!(info.relays[0].connects, 1);
+    assert_eq!(info.relays[0].extra["entrance_changes"], 0);
+    host.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn incoming_frames_clear_a_stalled_writes_timer_even_with_an_alternate_entrance() {
+    use abyss_wire::{
+        Frame,
+        stream::{read_frame, write_frame},
+    };
+    let (host, _, mut offers) = managed_with_buffer(16).await;
+    let mut old = registered(&mut offers).await;
+    // The write is still blocked. A healthy Relay sends a PING every
+    // five seconds, longer than the ordinary three probe intervals.
+    for token in 1..=4 {
+        sleep(Duration::from_secs(if token == 1 { 2 } else { 5 })).await;
+        write_frame(&mut old, &Frame::Ping(token)).await.unwrap();
+        assert!(offers.try_recv().is_err());
+    }
+    timeout(Duration::from_millis(500), async {
+        assert!(matches!(read_frame(&mut old).await.unwrap(), Frame::Send { .. }));
+        for token in 1..=4 {
+            assert_eq!(read_frame(&mut old).await.unwrap(), Frame::Pong(token));
+        }
+    })
+    .await
+    .unwrap();
+    let info = host.handle.details().await.unwrap();
+    assert_eq!(info.relays[0].extra["entrance_tries"], 0);
     host.stop().await;
 }
 
@@ -663,6 +986,7 @@ async fn handover_delivers_what_the_old_stream_still_carries_behind_a_pong() {
     for frame in [
         &late,
         &Frame::Pong(questions[0]),
+        &Frame::PeerGone(public_key([22; 32])),
         &late,
         &Frame::Ping(5),
         &Frame::Pad(vec![0; 9]),
@@ -675,8 +999,11 @@ async fn handover_delivers_what_the_old_stream_still_carries_behind_a_pong() {
     let details = host.handle.details().await.unwrap();
     // The device counts the packets of an unknown sender one by one.
     assert_eq!(details.bind.lane_unknown, 3);
-    // The late answer belongs to the entrance that was left.
+    // The old stream must not change the live entrance or the peer's
+    // reachability on the new registration.
     assert_eq!(details.relays[0].entrance, Some(1));
+    let path = details.peers[0].paths.iter().find(|p| p.id == 2).unwrap();
+    assert_ne!(path.down_reason, Some("peer-gone"));
     host.stop().await;
 }
 

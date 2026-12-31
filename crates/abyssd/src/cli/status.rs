@@ -188,14 +188,28 @@ fn traffic(doc: &Value) -> String {
     format!("↑ {}  ↓ {}", bytes(number(&doc["up"])), bytes(number(&doc["down"])))
 }
 
-pub(super) fn role(name: &str) -> String {
+fn service(name: &str) -> String {
     match name {
         "exit_node" => "Exit node".into(),
-        "relay" => "Relay".into(),
-        "forwarder" => "Forwarder".into(),
+        "relay" => "Mesh".into(),
+        "forwarder" => "Traffic forwarding".into(),
         "edge" => "Edge".into(),
         other => clean(other),
     }
+}
+
+pub(super) fn functions<'a>(roles: impl Iterator<Item = &'a str>) -> String {
+    let mut names = Vec::new();
+    for role in roles {
+        let name = match role {
+            "relay" | "forwarder" => "Relay".into(),
+            other => service(other),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join("  ·  ")
 }
 
 fn render_users(users: Vec<User>, now: i64) -> Page {
@@ -292,19 +306,23 @@ fn render_node(doc: &Value, now: i64) -> Page {
 
 fn render_roles(doc: &Value) -> Page {
     let roles = list(&doc["roles"]);
-    let title = match given(&doc["role"]) {
-        Some(name) => role(&name),
-        None => roles
-            .iter()
-            .map(|r| role(&field(&r["role"])))
-            .collect::<Vec<_>>()
-            .join("  ·  "),
+    let configured = roles.iter().filter_map(|r| r["role"].as_str()).collect::<Vec<_>>();
+    let single = doc["role"].as_str().filter(|s| !s.is_empty());
+    let title = if configured.is_empty() {
+        functions(single.into_iter())
+    } else {
+        functions(configured.iter().copied())
     };
     let (active, listening) = (doc["status"] == "active", doc["listening"] == true);
     let mut page = Page::new(
         Mark::good(active && listening && given(&doc["start_error"]).is_none()),
-        if title.is_empty() { "No role" } else { &title },
+        if title.is_empty() { "No functions" } else { &title },
     );
+    if roles.len() <= 1
+        && let Some(role @ ("relay" | "forwarder")) = configured.first().copied().or(single)
+    {
+        page.row("Service", service(role));
+    }
     if !active {
         page.row("Status", field(&doc["status"]));
     }
@@ -347,13 +365,13 @@ fn render_roles(doc: &Value) -> Page {
         }
     }
     if roles.len() > 1 {
-        page.section("Roles");
+        page.section("Services");
         for r in roles {
             page.item(
                 Mark::Good,
                 format_args!(
                     "{:<9}  {}  {}, {} online, {}  {}",
-                    role(&field(&r["role"])),
+                    service(&field(&r["role"])),
                     field(&r["listen"]),
                     count(number(&r["users"]), "user"),
                     number(&r["online"]),
@@ -424,7 +442,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         let mut text = if connected { "connected" } else { "not connected" }.to_owned();
         match relay["entrance_index"].as_u64() {
             Some(0) if connected => text += " directly",
-            Some(n) if connected => text += &format!(" through Forwarder {n}"),
+            Some(n) if connected => text += &format!(" via entrance #{n}"),
             _ => {}
         }
         if let Some(error) = given(&relay["last_error"]).filter(|_| !connected) {
@@ -439,7 +457,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         );
     }
     if relays.is_empty() {
-        page.item(Mark::Off, "no relay in this network yet");
+        page.item(Mark::Off, "no Mesh Relay in this network yet");
     }
     page.section("Computers");
     let peers = list(&doc["peers"]);
@@ -450,6 +468,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         .iter()
         .map(|p| {
             let path = match (given(&p["path"]), given(&p["relay"])) {
+                (Some(path), Some(relay)) if path == "relay" => format!("Relay {relay}"),
                 (Some(path), Some(relay)) => format!("{path} {relay}"),
                 (Some(path), None) => path,
                 (None, _) => "not reached".into(),

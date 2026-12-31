@@ -58,7 +58,7 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
 | `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
 | `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, WebSocket, Hysteria 2, egress and per-device usage |
-| `abyss-node` | TCP/UDP Forwarder, Edge and ACME |
+| `abyss-node` | Relay traffic forwarding over TCP/UDP, Edge and ACME |
 | `abyss-relay` | Relay and WATCH. Built for WebAssembly too, there without UDP |
 | [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Edge and Relay on Cloudflare Workers |
 | `abyss-wire` | Mesh messages, Noise registration, framed streams and the VLESS request without a flow |
@@ -112,10 +112,10 @@ The protocol between computers and relays is in [wire.md](wire.md).
 - Each listener is reconciled independently. Unchanged profiles keep their
   sessions during a neighboring port change. A failed bind is retried and
   readiness is reported per entrance. The shared TCP port also supports
-  Edge alongside a Forwarder. The local status socket shows lifetime usage.
+  Edge alongside Relay traffic forwarding. The local status socket shows lifetime usage.
   Unsent traffic deltas stay in memory and can be lost on process failure.
 - Hysteria 2 accepts NAT port changes on the same entrance. Direct clients
-  can move between unlisted addresses. Each Forwarder source address has
+  can move between unlisted addresses. Each Relay forwarding address has
   a separate QUIC endpoint, so switching entrances requires a fresh login.
 - Relay selection uses PING, measured RTT, WireGuard activity and timeouts.
   On Linux the agent also checks `TCP_INFO` for outbound progress on a busy

@@ -138,7 +138,7 @@ server {
 
 The path of a relay is a credential of the network, so keep it out of logs. Do not open the port itself to the internet, as nothing encrypts it there. In a container keep the state directory on a volume, or the computers have to learn the new key of the relay after every start. `ABYSS_JOIN_TOKEN` joins without a terminal. Everything but the WebSocket gets a 404, so let the platform check the port and not a page.
 
-REALITY needs an address of the node itself, so an application takes the certificate of the server in front, and whoever runs that server sees the VPN traffic after TLS. Prefer another transport where the node has an address. All clients come from the address of the server in front: an access rule that lets devices in only through a Forwarder keeps them out here, unless that server is the Forwarder.
+REALITY needs an address of the node itself, so an application takes the certificate of the server in front, and whoever runs that server sees the VPN traffic after TLS. Prefer another transport where the node has an address. All clients come from the address of the server in front: an access rule that lets devices in only through a Relay entrance keeps them out here, unless that server provides the entrance.
 
 Such a relay cannot tell computers how the internet sees them. More of their traffic stays on the relay than with one that has an address and UDP.
 

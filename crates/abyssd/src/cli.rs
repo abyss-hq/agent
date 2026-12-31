@@ -572,19 +572,12 @@ impl Status {
         page.row("Agent", format_args!("runs for {}", span(*uptime_secs as i64)));
         match details {
             Details::Node { roles, online } => {
-                let roles: Vec<_> = roles.iter().map(|r| status::role(r)).collect();
-                page.row(
-                    "Roles",
-                    if roles.is_empty() {
-                        "none".into()
-                    } else {
-                        roles.join("  ·  ")
-                    },
-                );
+                let roles = status::functions(roles.iter().map(String::as_str));
+                page.row("Functions", if roles.is_empty() { "none".into() } else { roles });
                 page.row("Online", online);
             }
             // render_device shows a computer's Mesh.
-            Details::Waiting | Details::Mesh { .. } => page.row("Roles", "waiting for an assignment"),
+            Details::Waiting | Details::Mesh { .. } => page.row("Functions", "waiting for an assignment"),
         }
         page
     }

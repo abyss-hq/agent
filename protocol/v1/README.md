@@ -16,6 +16,21 @@ A TypeScript project takes the files as a package: `bun add -d github:abyss-hq/a
 The machine has the bearer. Its node is assigned, changed and removed through the configuration. A machine without a
 node is idle: it keeps polling and reporting.
 
+### Relay services
+
+The **Relay** function in the console groups two independent v1 services.
+The table gives the values of `role` and the keys in `by_role`.
+
+| Service | v1 role | Configuration |
+| --- | --- | --- |
+| Connect Mesh computers | `relay` | `relay` |
+| Traffic forwarding | `forwarder` | `forward` and optional `forwards` |
+
+A node can run either service, both, or neither. Use the existing `roles`
+array for a combination. Forwarding alone does not create a Mesh registration.
+Keep service counters separate. The same connection can pass through a
+forwarding listener and a destination.
+
 ### Joining with a code
 
 The [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628) endpoints accept forms of up to 4 KiB without Authorization.

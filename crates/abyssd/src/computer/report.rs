@@ -73,7 +73,10 @@ pub fn peer_status(peer: &PeerInfo, relays: &[RelayInfo]) -> Value {
             if path.id == 1 {
                 path.last_pong.is_some()
             } else {
-                relay.is_some_and(|r| r.entrance.is_some())
+                // A local WELCOME says nothing about the registration of
+                // this peer on the same Relay.
+                !matches!(path.down_reason, Some("peer-gone" | "probe-timeout"))
+                    && relay.is_some_and(|r| r.entrance.is_some())
             }
         });
     let mut out = json!({

@@ -243,7 +243,56 @@ struct Remote {
     last_kick: Option<Instant>,
     // Only the latest encrypted initiation. Removing the peer, replacing
     // its AWG session or expiring the map drops it with the session.
-    pending_init: Option<(Instant, Vec<u8>)>,
+    pending_init: Option<PendingInit>,
+}
+
+// Only a handshake is retained. Application data remains in WireGuard's
+// own queue. One attempt per signed path, even on repeated PEER_GONE or
+// replacement of a stream on the same path.
+struct PendingInit {
+    at: Instant,
+    payload: Vec<u8>,
+    tried: Vec<u8>,
+    waiting: Option<(u8, u64)>,
+}
+
+impl Remote {
+    fn retry_init(&mut self, key: Key, lanes: &HashMap<u8, Lane>, now: Instant, bind: &mut BindStats) {
+        let Some(init) = &mut self.pending_init else { return };
+        if !self.peer.awaiting_handshake() || now.saturating_duration_since(init.at) >= REKEY_TIMEOUT {
+            self.pending_init = None;
+            return;
+        }
+        // A replacement can arrive before tick sees the old queue close.
+        // A handover on the same queue keeps its id and pending frames.
+        if let Some((path, id)) = init.waiting
+            && lanes
+                .get(&path)
+                .is_some_and(|lane| lane.id == id && !lane.tx.is_closed())
+        {
+            return;
+        }
+        init.waiting = None;
+        let Some(id) = self.peer.paths.handshake_relay(now, |id| {
+            !init.tried.contains(&id) && lanes.get(&id).is_some_and(|l| !l.tx.is_closed())
+        }) else {
+            return;
+        };
+        let lane = &lanes[&id];
+        init.tried.push(id);
+        if lane.tx.send(Frame::Send {
+            flags: PRIMARY,
+            lane: 0,
+            key,
+            payload: init.payload.clone(),
+        }) {
+            init.waiting = Some((id, lane.id));
+            self.peer.paths.transmitted(Path::Relay(id));
+            self.peer.paths.initiation(Path::Relay(id), now);
+        } else {
+            bind.lane_drops += 1;
+        }
+    }
 }
 
 struct Endpoint {
@@ -440,6 +489,12 @@ impl Device {
                     .get(&ip)
                     .is_some_and(|key| addresses.get(&ip) == Some(key))
         });
+        let lanes_changed = self.map.relays.len() != map.relays.len()
+            || self
+                .map
+                .relays
+                .iter()
+                .any(|old| !map.relays.iter().any(|r| lane::equivalent(old, r)));
         self.peers.retain(|key, _| prepared.contains_key(key));
         for (key, (ip, rules, new)) in prepared {
             if let Some(mut peer) = new {
@@ -455,6 +510,9 @@ impl Device {
                 );
             }
             let remote = self.peers.get_mut(&key).unwrap();
+            if lanes_changed || local != self.local || ip != remote.peer.ipv4() {
+                remote.pending_init = None;
+            }
             if local != self.local || ip != remote.peer.ipv4() {
                 remote.peer.set_addresses(local, ip);
             }
@@ -715,6 +773,7 @@ impl Device {
                     // invalidate a CALL that crossed another live lane.
                     let returned =
                         slot.counters().connects > 1 && self.lanes.get(&relay.path).is_none_or(|l| l.tx.is_closed());
+                    self.lanes.insert(relay.path, lane);
                     let now = monotonic();
                     for (&key, p) in &mut self.peers {
                         if returned {
@@ -724,22 +783,8 @@ impl Device {
                         // Idle peers skip probing. They still need an initial
                         // route for the first packet and the status report.
                         p.peer.paths.select(now);
-                        // A program can send before any lane is registered.
-                        // Give its initiation to the first ready lane once,
-                        // without waiting for WireGuard's next retry.
-                        if let Some((at, payload)) = p.pending_init.take()
-                            && now.saturating_duration_since(at) < REKEY_TIMEOUT
-                            && !lane.tx.send(Frame::Send {
-                                flags: PRIMARY,
-                                lane: 0,
-                                key,
-                                payload,
-                            })
-                        {
-                            self.bind.lane_drops += 1;
-                        }
+                        p.retry_init(key, &self.lanes, now, &mut self.bind);
                     }
-                    self.lanes.insert(relay.path, lane);
                     self.handle.ready.notify_one();
                 }
             }
@@ -768,6 +813,12 @@ impl Device {
                     && let Some(p) = self.peers.get_mut(&key)
                 {
                     p.peer.paths.offline(Path::Relay(path));
+                    if let Some(init) = &mut p.pending_init
+                        && init.waiting == Some((path, id))
+                    {
+                        init.waiting = None;
+                        p.retry_init(key, &self.lanes, monotonic(), &mut self.bind);
+                    }
                 }
             }
         }
@@ -876,6 +927,7 @@ impl Device {
                 let traffic = p.peer.traffic(now);
                 p.peer.paths.observe_wg(now, traffic.sent, traffic.last_handshake);
             }
+            p.retry_init(key, &self.lanes, now, &mut self.bind);
             let output = p.peer.tick(now);
             if !output.is_empty() {
                 pending.push((key, output));
@@ -963,6 +1015,9 @@ impl Device {
             remote.peer.session_hint(path, now);
         }
         let output = remote.peer.receive(src, b, now);
+        if !remote.peer.awaiting_handshake() {
+            remote.pending_init = None;
+        }
         self.route(key, proven.then_some((path, lane)), output, tun);
     }
 
@@ -1005,12 +1060,25 @@ impl Device {
                         };
                         let p = self.peers.get_mut(&key).unwrap();
                         if unavailable {
-                            p.pending_init = Some((monotonic(), b));
+                            p.pending_init = Some(PendingInit {
+                                at: monotonic(),
+                                payload: b,
+                                tried: Vec::new(),
+                                waiting: None,
+                            });
                             self.bind.lane_drops += 1;
                             self.status.dropped += 1;
                             continue;
                         }
-                        p.pending_init = None;
+                        p.pending_init = match preferred {
+                            Some(Path::Relay(id)) if self.map.relays.len() > 1 => Some(PendingInit {
+                                at: monotonic(),
+                                payload: b.clone(),
+                                tried: vec![id],
+                                waiting: Some((id, self.lanes[&id].id)),
+                            }),
+                            _ => None,
+                        };
                     }
                     if let Some((path, lane)) = preferred.map(|p| (p, 0)).or(reply) {
                         self.peers.get_mut(&key).unwrap().peer.paths.transmitted(path);
@@ -1023,17 +1091,20 @@ impl Device {
                             self.bind.affinity_dup += 1;
                             self.send(key, via, source_lane, b.clone());
                         }
-                        // The AWG map validation reserves this exact length for initiations.
-                        if initiation {
-                            self.peers
-                                .get_mut(&key)
-                                .unwrap()
-                                .peer
-                                .paths
-                                .initiation(path, monotonic());
-                        }
-                        if !self.send(key, path, lane, b) {
+                        let sent = self.send(key, path, lane, b);
+                        if !sent {
                             self.bind.lane_drops += 1;
+                        }
+                        if initiation {
+                            let p = self.peers.get_mut(&key).unwrap();
+                            if sent {
+                                p.peer.paths.initiation(path, monotonic());
+                            } else if let Some(init) = &mut p.pending_init {
+                                // No frame entered the queue, so waiting for PEER_GONE
+                                // or penalising WireGuard for a lost reply would be wrong.
+                                init.waiting = None;
+                                p.retry_init(key, &self.lanes, monotonic(), &mut self.bind);
+                            }
                         }
                     } else {
                         self.status.dropped += 1;

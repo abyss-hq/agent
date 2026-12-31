@@ -225,6 +225,10 @@ impl Peer {
         }
         out
     }
+    /// Only an unanswered local initiation can be retried on another lane.
+    pub fn awaiting_handshake(&self) -> bool {
+        self.retry.is_some()
+    }
     pub fn receive(&mut self, src: Option<IpAddr>, packet: &[u8], now: Instant) -> Vec<Output> {
         if packet.is_empty() || packet.len() > MAX_PAYLOAD {
             return vec![];

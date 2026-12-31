@@ -145,7 +145,7 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
         "machine_id":"m-1", "node_id":"n-1", "generation":7, "status":"active", "listening":false,
         "listen":"0.0.0.0:443", "start_error":"port\u{1b}[2J is\u{202e} taken", "users":2, "online":1,
         "connections":1, "up":2048, "down":0, "last_config_error":"",
-        "roles":[{"role":"exit_node"},{"role":"relay"}],
+        "roles":[{"role":"exit_node"},{"role":"relay"},{"role":"forwarder"}],
     }));
     let text = read_status(&path, false).await?;
     for line in [
@@ -159,6 +159,8 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n{text}");
     }
+    assert_eq!(text.matches("Relay").count(), 1);
+    assert!(text.contains("Mesh") && text.contains("Traffic forwarding"));
     assert!(!text.contains("last error"));
     Ok(())
 }
@@ -363,12 +365,12 @@ async fn endpoint_is_live_private_and_secret_free() -> Result<()> {
     let waiting = read_status(&path, true).await?;
     assert_eq!(serde_json::from_str::<Value>(&waiting)?["runtime"]["state"], "waiting");
     assert!(Server::start(&state, &path, status.clone()).is_err());
-    status.set_node(vec!["exit_node".into(), "relay".into()], 3);
+    status.set_node(vec!["exit_node".into(), "relay".into(), "forwarder".into()], 3);
     let text = read_status(&path, false).await?;
     let value = serde_json::from_str::<Value>(&read_status(&path, true).await?)?;
     assert_eq!(value["runtime"]["online"], 3);
     assert_eq!(value["machine_id"], id);
-    assert!(text.contains("Exit node") && text.contains("Relay"));
+    assert!(text.contains("Exit node") && text.matches("Relay").count() == 1);
     for secret in ["private", "bearer", "token_sha256", "xxxxxx"] {
         assert!(!value.to_string().contains(secret));
         assert!(!text.contains(secret));

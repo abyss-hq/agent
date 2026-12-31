@@ -47,6 +47,18 @@ impl Paths {
             .min()
             .map(|(_, _, _, id)| id)
     }
+    /// An alternate registration can take a pending handshake before it
+    /// has answered a probe. Never bypass a WireGuard block or displace a
+    /// working direct route to do so.
+    pub fn handshake_relay(&mut self, now: Instant, available: impl Fn(u8) -> bool) -> Option<u8> {
+        let id = self.best_relay(now, |id| {
+            available(id) && !self.metrics[&Path::Relay(id)].penalty.blocked(now)
+        })?;
+        if self.selected != Some(Path::Relay(id)) && self.selected.is_none_or(|p| !self.metrics[&p].usable(now, true)) {
+            self.switch(Path::Relay(id), now, "handshake", None);
+        }
+        Some(id)
+    }
     fn cheapest(&self, now: Instant, waived: bool) -> Option<Path> {
         self.metrics
             .iter()

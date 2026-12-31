@@ -34,7 +34,10 @@ async fn accepts_v1_and_only_exports_desktop_fields() {
             {"name":"phone", "address":"100.64.0.3", "path":"relay", "relay":"north"},
             {"name":"sleeping", "address":"100.64.0.4", "path":"", "degraded":true, "delay_ms":0}
         ],
-        "relays":[{"name":"north", "connected":true, "delay_ms":1.25, "extra":"hidden"}],
+        "relays":[
+            {"name":"north", "connected":true, "delay_ms":1.25, "extra":"hidden"},
+            {"name":"south", "connected":true, "entrance_index":2, "address":"hidden"}
+        ],
         "map":{"ended":false, "private":"hidden"}, "mesh":{"public_key":"hidden"}, "device_id":"hidden",
         "internet":{"automatic":true, "selected":"London", "running":false, "kill_switch":true,
             "error":"suspended", "exits":["London"], "future_field":"hidden"}
@@ -49,6 +52,8 @@ async fn accepts_v1_and_only_exports_desktop_fields() {
         panic!("expected device")
     };
     assert_eq!(device.peers[1].relay.as_deref(), Some("north"));
+    assert_eq!(device.relays[0].entrance_index, None);
+    assert_eq!(device.relays[1].entrance_index, Some(2));
     assert_eq!(device.peers[0].delay_ms, Some(0.3));
     assert!(device.peers[2].degraded);
     let exit = device.internet.unwrap();

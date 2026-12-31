@@ -19,7 +19,7 @@ HTTPS server and Hysteria 2. They
 check usage by entrance and close a live connection when access changes.
 Without REALITY the client verifies a certificate hash in Xray or a public
 key hash in sing-box. Xray also tests XHTTP modes and gRPC multiMode.
-Linux tests include TCP and UDP Forwarders on separate loopback addresses.
+Linux tests include TCP and UDP forwarding through Relay on separate loopback addresses.
 
 The optional `ABYSS_STOCK_OLD` list exercises Vision on previous client
 versions. Filenames containing `sing-box` use the sing-box configuration.
@@ -63,7 +63,7 @@ their own Internet routing and DNS.
 
 Two additional Linux tests need an isolated network namespace. One checks
 that DNS selects usable address families and tries a second resolver.
-The other checks that Edge and a Forwarder can share one TCP port for
+The other checks that Edge and a Relay forwarding listener can share one TCP port for
 both address families. Build first so Cargo can run offline in the lab.
 
 ```sh

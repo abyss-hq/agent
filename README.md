@@ -6,25 +6,29 @@ It also connects Linux and macOS computers in a private network.
 ## Overview
 
 This repository contains the agent of [Abyss](https://github.com/abyss-hq), the program `abyss`.
-It joins a machine to an account once and then does what the panel tells it:
+On a Linux server, an administrator can enable any combination of three functions.
 
-* an **exit node** takes VLESS + REALITY and Hysteria 2 connections from ordinary clients
-  (Xray, sing-box and the apps built on them) and sends their traffic to the internet.
-  Behind an HTTPS server it takes VLESS over WebSocket
-* a **forwarder** passes TCP and UDP to another node. It cannot read the traffic
-* a **relay** passes on what the computers of a private network say to each other,
-  and cannot read it
-* an **edge** opens the links of the members of a network, at domains of its owner and
-  over HTTPS: an app gets its settings there
+* **Exit node** accepts VLESS + REALITY and Hysteria 2 connections from ordinary
+  clients such as Xray and sing-box. It sends their traffic to the internet.
+  Behind an HTTPS server it can take VLESS over WebSocket.
+* **Relay** has two independent services. **Connect Mesh computers** helps computers
+  find a direct UDP path and carries their encrypted packets when they need it.
+  **Traffic forwarding** accepts connections for a selected Exit node or another
+  Relay's Mesh service in the same network. Enable either service or both.
+* **Edge** serves subscription links over HTTPS on the network owner's domains.
 
-One machine can be all of them at once.
+Exit node and the Mesh service can share one REALITY listener. For example, a
+Relay can serve Mesh on TCP 443 and forward TCP 8443 to a second server's
+REALITY listener. A UDP forwarding path can lead to a Hysteria 2 inbound.
+[Node API v1](protocol/v1/README.md) keeps the service identifiers `relay` and
+`forwarder` for compatibility.
 
-On a computer of a person the same agent joins a **private network**: the computer
-gets an address that the others reach, directly or over a relay, and the access rules
-of the network say who may open what on it. It can also send all of its internet traffic
+Joining as a computer enables no server functions. The computer gets a **private
+network** address that other computers can reach directly or through a Relay,
+subject to network access rules. It can also send all of its internet traffic
 through an exit node, with a [kill switch](docs/exit.md).
 
-All of it is one Rust binary. An edge and a relay can also run as a
+All of it is one Rust binary. Edge and the Mesh service of Relay can also run as a
 [Cloudflare Worker](crates/abyss-cloudflare/README.md), without a server.
 The panel lives in a separate repository. The [node API](protocol/v1/README.md)
 describes how the agent and panel communicate.

@@ -227,6 +227,8 @@ fn wireguard_handshake_stall_excludes_the_path_until_recovery() {
     assert_eq!(stats[0].blocked, Some((Duration::from_secs(60), "hs-fail")));
     assert_eq!(stats[0].min_up, Duration::from_secs(10));
     assert!(p.events().any(|ev| ev.kind == "blocked" && ev.reason == "hs-fail"));
+    assert_eq!(p.handshake_relay(at(10), |id| id == 2), None);
+    assert_eq!(p.handshake_relay(at(10), |_| true), Some(3));
     p.disable(b);
     assert_eq!(p.select(at(68)), None);
     healthy(&mut p, a, at(69), 8);
@@ -305,6 +307,8 @@ fn relay_for_discovery_follows_peer_health_and_rejects_stale_timestamps() {
     assert_eq!(paths.select(now), Some(direct));
     assert_eq!(paths.best_relay(now, |_| true), Some(3));
     assert_eq!(paths.best_relay(now, |id| id == 2), Some(2));
+    assert_eq!(paths.handshake_relay(now, |_| true), Some(3));
+    assert_eq!(paths.select(now), Some(direct));
     paths.offline(Path::Relay(3));
     assert_eq!(paths.best_relay(now, |_| true), Some(2));
     assert_eq!(paths.best_relay(now, |_| false), None);
