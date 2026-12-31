@@ -1,0 +1,100 @@
+# Installing the agent
+
+The service runs as `abyssd`. The installer links `abyss` to the same executable for interactive commands. Linux supports servers and Mesh computers. On macOS the installer registers a Mesh computer.
+
+## Build for the current host
+
+Run this from the root of the workspace on each target machine.
+
+```sh
+cargo xtask package
+```
+
+For a local build with debug symbols, use `cargo xtask package --debug`. Both modes write to `dist/agent`, so use a separate checkout for local experiments if that directory supplies a live panel. The command builds one native executable and refreshes `SHA256SUMS` from the four supported filenames that are present.
+
+| Host | Filename |
+| --- | --- |
+| Linux x86-64 | `abyssd-linux-amd64` |
+| Linux arm64 | `abyssd-linux-arm64` |
+| macOS Intel | `abyssd-darwin-amd64` |
+| macOS Apple Silicon | `abyssd-darwin-arm64` |
+
+## Release targets
+
+On Linux, install the two musl targets of Rust and a matching musl C/C++ cross
+toolchain for each. Put the binaries prefixed with
+`x86_64-unknown-linux-musl-` and `aarch64-unknown-linux-musl-` on `PATH`,
+for example those of [cross-tools/musl-cross](https://github.com/cross-tools/musl-cross). The build needs GCC, G++, ar, ranlib,
+the C++ static archive, the target sysroot and GNU readelf. In addition to
+the [native build dependencies](development.md#build), use Bash 4
+or later. Each command writes one binary and refreshes the checksums.
+
+```sh
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+cargo xtask package --target x86_64-unknown-linux-musl
+cargo xtask package --target aarch64-unknown-linux-musl
+```
+
+The build checks the ELF machine and rejects binaries with a dynamic loader
+or shared library dependencies. System CA certificates are still needed for
+HTTPS. A later `cargo xtask package` without a target replaces the matching
+file with a host build, which can depend on glibc.
+
+On a Mac with the Xcode command line tools, build both architectures.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo xtask package --target aarch64-apple-darwin
+cargo xtask package --target x86_64-apple-darwin
+```
+
+To combine the platforms, copy both Mac binaries from the same revision
+into `dist/agent` on Linux before the last Linux packaging command. Check
+that `SHA256SUMS` contains all four filenames. From inside `dist/agent`,
+verify it with `sha256sum -c SHA256SUMS` on Linux or
+`shasum -a 256 -c SHA256SUMS` on macOS. The installer downloads the
+checksum and binary from the same source, so that source must be trusted.
+
+## Supply the panel or a local directory
+
+For a self-hosted panel, set its `ABYSS_AGENT_DIR` to the absolute directory containing the binaries and `SHA256SUMS`. The files must be readable inside the server process or container. The existing server exposes them at `/agent/<filename>`. A panel that serves its original installer selects this directory when it finds the checksum file. It still obtains its installer script from its pinned agent package.
+
+The installer in `deploy/install.sh` also works directly. It downloads the latest [release](https://github.com/abyss-hq/agent/releases). A panel with a build of its own replaces that address with its `/agent`. A missing binary or checksum stops installation. To use binaries from a local build, supply the directory explicitly.
+
+```sh
+sudo sh deploy/install.sh --url https://panel.example.org --from "$PWD/dist/agent"
+```
+
+To join as a Mesh computer on Linux, add `--device`. A trusted HTTPS directory can also be supplied with `--from`. With a local directory and a machine join key, the panel address comes from the key. For interactive installations, prefer the approval code so secrets stay out of shell history.
+
+The installer checks the selected binary and joins before replacing the running service. On Linux it installs a systemd unit as user `abyssd`. The unit obtains `CAP_NET_ADMIN` for a Mesh computer or `CAP_NET_BIND_SERVICE` for a server. On macOS it installs the launchd job `io.abyssd.daemon`. Repeating the command with the same panel or key preserves enrollment. A computer whose signed network map confirms removal needs approval again.
+
+## Settings and state
+
+The service uses `/etc/abyssd/config.json` if present. To start the daemon by hand with a different JSON file, run `abyssd -c /path/to/config.json`. The optional `-v` selects debug logging. An explicit TOML profile such as `deploy/agent.example.toml` keeps the local development defaults.
+
+| Default | Linux | macOS |
+| --- | --- | --- |
+| State | `/var/lib/abyssd` | `/var/db/abyssd` |
+| Status | `/run/abyssd/abyssd.sock` | `/var/run/abyssd/abyssd.sock` |
+
+A JSON config must set `state_dir`. Set `status_socket` to enable the local status API when providing a config file. The listener defaults to `0.0.0.0`. `controller.ca_file` selects a replacement PEM trust bundle. Use HTTPS for enrollment and operation. The lab option `controller.allow_insecure_http` allows HTTP only for private and loopback IP literals. Keep `allow_private_destinations` disabled on public servers.
+
+The state directory is private (0700). Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
+
+If the computer lost its key file, repeat `join --device --url` with the
+panel address. The new key is saved after approval. When credentials are
+damaged, an explicit join with a URL or machine key can restore them only
+if the remaining private files identify the role unambiguously. Startup
+and `join --if-changed` never initiate recovery. Preserve the original
+state for inspection if the role is uncertain or an existing key is corrupt.
+
+## Commands
+
+- `abyss join --url https://panel.example.org` displays an approval link and code.
+- `abyss join --device --url https://panel.example.org` joins a private network.
+- `abyss join --if-changed -` reads a single machine join key from standard input. The daemon also understands `ABYSS_JOIN_TOKEN` at startup.
+- `abyss unit` prints the unit for the current enrollment. `abyss unit --device` requests a Mesh unit explicitly.
+- `sudo abyss status --json` queries the local socket. Use `--users` on a server for counters by device ID or `-s /path/to/socket` to select a socket. The HTTP routes are `GET /v1/healthz`, `GET /v1/status` and, on servers, `GET /v1/users`.
+
+To remove the service and preserve its identity, use `sudo sh deploy/install.sh --uninstall`. Adding `--purge` deletes the default state directory. Removing the panel record is a separate action.
