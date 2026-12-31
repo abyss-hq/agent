@@ -164,6 +164,12 @@ fn the_approval_can_choose_a_personal_device_without_a_flag() -> io::Result<()> 
         String::from_utf8_lossy(&installed.stderr)
     );
     assert!(String::from_utf8_lossy(&installed.stdout).contains("Personal device joined"));
+    let update = install(root, &["--url", "https://panel.invalid"])?;
+    assert!(update.status.success(), "{}", String::from_utf8_lossy(&update.stderr));
+    let message = String::from_utf8_lossy(&update.stdout);
+    assert!(message.contains("personal device is joined as before"));
+    assert!(message.contains("sudo abyss functions"));
+    assert!(!message.contains("blocked locally"));
     assert_eq!(
         fs::read_to_string(root.join("units/abyssd-guard.service"))?,
         "Abyss unit --guard\n"

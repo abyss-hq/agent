@@ -278,7 +278,14 @@ install_agent() {
 	fi
 	echo "The agent is installed and runs as the service $service."
 	if is_device; then
-		echo "Personal device joined. Server functions are blocked locally. Check permissions with 'sudo abyss functions'."
+		if [ "$before" = "$(identity)" ]; then
+			echo "This personal device is joined as before."
+		else
+			echo "Personal device joined."
+		fi
+		if [ "$mac" = no ]; then
+			echo "Check local server permissions with 'sudo abyss functions'."
+		fi
 		echo "Use 'sudo abyss status' to see its Mesh address and peers."
 	elif [ "$before" != "$(identity)" ]; then
 		echo "This network device has no functions yet. An admin can switch them on in the panel."
