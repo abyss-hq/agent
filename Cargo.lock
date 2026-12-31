@@ -24,8 +24,11 @@ version = "0.1.0"
 dependencies = [
  "abyss-core",
  "abyss-protocol",
+ "abyss-wire",
  "anyhow",
  "bytes",
+ "gcra",
+ "rand 0.9.5",
  "rcgen",
  "serde_json",
  "sha2 0.10.9",

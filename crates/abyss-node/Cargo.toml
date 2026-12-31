@@ -11,6 +11,9 @@ tokio.workspace = true
 tokio-util = { version = "0.7.20", features = ["io"] }
 bytes.workspace = true
 abyss-core = { path = "../abyss-core" }
+abyss-wire = { path = "../abyss-wire" }
+rand.workspace = true
+gcra.workspace = true
 zeroize.workspace = true
 
 serde_json.workspace = true
