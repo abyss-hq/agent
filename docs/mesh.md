@@ -1,0 +1,319 @@
+# Mesh
+
+The device verifies signed Node API v1 maps, checks their identity, validity
+interval and issue time, and keeps the original signed bytes in private state.
+The previous issue time remains the lower bound after an expiry. Changes to
+permissions take effect on the next packet. Removing a peer drops its tunnel.
+A signed removal closes the device, releases its UDP mapping and returns
+a distinct removal error to the daemon. An unavailable panel does not extend
+an expired map.
+
+The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
+It leaves default routes and system DNS unchanged. Each peer has one AmneziaWG
+tunnel across direct UDP and relay paths. A relay lane uses VLESS + REALITY
+with Vision, then the existing Noise registration. A relay transports sealed
+datagrams. User-level traffic accounting for Exit nodes excludes relay bytes.
+
+If a signed map moves this computer to another Mesh address, the daemon
+updates the running TUN and discards the old address's flow permissions.
+When a peer moves, only that peer's flows expire. An address change alone
+preserves established AmneziaWG sessions, Direct paths and Relay connections.
+Applications bound to the previous IP need to bind again. If the OS rejects
+the update the daemon reopens the tunnel with the new map.
+
+## Port rules and connection tracking
+
+Before accepting a packet from a peer, the filter checks that its source
+matches the signed address of that peer and its destination is this device.
+A rule can allow a new inbound connection. A reply to a locally initiated
+connection can also pass. An ICMP error must quote a packet from the same
+flow. A fragment without ports needs a rule covering every port of that
+protocol.
+
+The device tracks up to 32,768 flows initiated locally and another 32,768
+initiated by peers, with at most 4,096 inbound flows from any one peer.
+Idle entries expire after 10 minutes for TCP, two minutes for UDP and other
+protocols, or 30 seconds for ICMP echo. Revoking an inbound grant also blocks
+replies to that flow. Returning a grant requires a new permitted packet to
+revive the flow. Replacing a peer key or moving its address discards both
+directions of the previous peer's state.
+
+## Direct paths
+
+The device listens for IPv4 and IPv6 UDP on the same port. With IPv6
+unavailable it keeps the IPv4 socket and the relay. The IP version here is
+that of the outer datagrams. The addresses inside the TUN remain IPv4.
+
+On Linux, UDP replies leave from the local address and interface that
+received the probe. The kernel supplies them in `IP_PKTINFO` or
+`IPV6_PKTINFO`. A Direct path saves that choice for subsequent traffic
+only after the peer answers both challenges.
+
+An idle peer rests on a Relay. Data that passes the filter keeps discovery
+and probes awake for 60 seconds. An eligible incoming CALL can wake a peer
+for ten seconds before the first data packet. A peer may learn the device's
+addresses if its access rules allow inbound traffic or a local program has
+sent it traffic in the last minute.
+
+The device uses the preferred Relay of each peer for WATCH. It probes three
+UDP ports immediately and retries unanswered ports at 100, 300 and 700 ms.
+The Relay returns each observation over the registered stream. The device
+matches SEEN to the request, port and sequence. A measurement ends after
+1.5 seconds or when all three ports have answered. Another measurement
+within three seconds can use the same WATCH registration.
+
+Observations are fresh for 20 seconds from the first ping. Each port rests
+for 65 seconds after its last ping, including through reconnects. At startup
+a previous process can have left translations on the router. The device
+can compare up to 15 observations across consecutive measurements to find
+four ports following the same step. When the router
+assigns consecutive ports with a fixed step, the device tries a bounded set
+of predicted endpoints. The two sides use different strides if both routers
+follow this pattern. Each sequential port observation serves one attempt.
+A router with random allocation and a verified mapping listens before
+sending packets through a new translation.
+
+A fresh encrypted CALL can advertise an observed address, a temporary UDP mapping,
+the device's own port and addresses on its network cards. A lease is shared
+only when its IP matches the address the Relay saw. A device can offer native
+global IPv6 addresses even if none of the watch ports responds. The device
+checks local candidates against the attached networks and rejects privileged
+ports, Mesh destinations, multicast and IPv4-embedded transition addresses.
+
+Each peer uses its best available Relay for a CALL. An answer can return
+through a different authenticated Relay. If both peers call simultaneously,
+the one with the lower public key waits up to 300 ms for an answer. The
+device limits discovery to eight simultaneous attempts and reserves a packet
+budget before starting each burst. The first unanswered call or failed
+attempt with sequential allocation gets a retry after five seconds. Other
+failures normally back off for 65 seconds, three minutes and ten minutes.
+
+When an authenticated Relay probe shows that a peer with a working Direct
+path has restarted, replies move to the Relay immediately. New inbound
+CALLs still have to be five seconds apart. If that limit blocks the peer
+after a second quick restart, the device can initiate discovery itself.
+During the first five seconds after startup it sends an unanswered CALL
+at 0, 500, 2000 and 3650 ms. The last copy gives the peer time to accept
+the new process's request. Later attempts use 0, 500, 1000 and 2000 ms.
+All four copies have the same attempt ID and share one four-second timeout.
+
+The device collects authenticated replies for 100 ms and prefers IPv6 when
+its RTT is within 10 ms of IPv4. Before sending user data, it requires the
+chosen socket to answer a second, independent challenge. After three missed
+confirmation requests it tries another candidate. Replaying a reply or
+echoing the wrong send time cannot establish a direct path.
+
+## Route selection and recovery
+
+Each path tracks up to 32 outstanding probes. A reply must match the path,
+sequence number and original monotonic send time. The RTT sample excludes
+time the peer held the reply. A late PONG can update RTT for five seconds
+after the probe was sent. It cannot undo a recorded loss or revive a path.
+Two consecutive successes bring a path up. One suffices when all paths
+have failed.
+
+The RTT estimator gives a new sample one eighth of the weight. The routing
+estimate caps an isolated spike at twice the previous estimate and accepts
+a second consecutive spike in full. The score adds twice the RTT variation,
+500 ms times the loss fraction over the last 20 probes and 20 ms for a Relay.
+Routing starts on a provisional path. The first normal comparison runs
+after 1.5 seconds or as soon as a direct path is confirmed. The first ten
+seconds allow immediate improvements. Later a better route must stay ahead
+for five seconds and the current one must have been in use for ten seconds.
+A move from a Relay to direct needs any improvement. Other moves need a
+gain of more than both 20 ms and 15 percent of the current score.
+
+The active route gets a probe roughly once a second and healthy backups
+every three seconds, with 10 percent jitter. The first missed active probe
+accelerates checks to 250 ms. Three consecutive losses, three unanswered
+probes with four seconds of silence, or a PEER_GONE mark the route down.
+A backup with an old reply gets up to one second to confirm. Down paths
+get probes every two seconds, or every second when all paths have failed.
+On a network change the device drops learned endpoints and mappings and
+repeats WATCH for active peers without closing healthy Relay lanes or
+restarting the TUN.
+
+Authenticated probes also carry the age of the last AWG receive. A path
+that passes small probes can still fail to deliver full-sized packets. The
+agent temporarily excludes a path after two unanswered handshake initiations
+spanning at least nine seconds from the first, or after repeated increases
+in sent bytes and a fresh peer report of at least 25 seconds of silence.
+A quiet tunnel alone never triggers exclusion. The first block lasts one
+minute. Repeated blocks double the delay up to ten minutes.
+
+If a route fails within a minute of selection, subsequent promotions require
+10 seconds of stability, doubling on each recurrence up to five minutes.
+The penalty halves after five minutes without another failure. Learned
+direct paths are given two initial exceptions for changes of network.
+An immediate failover can still use a recovering backup.
+
+## Relay connections
+
+Each signed Relay path has one queue limited to 1,024 frames and 1 MiB of
+encoded data. The writer batches complete frames into writes of up to 16 KiB
+without waiting for another packet. A full queue drops the arriving frame.
+If a program sends before a lane is ready, the device keeps the latest
+encrypted handshake initiation per peer. The first ready lane sends it once
+if it is less than five seconds old. A peer that still uses an old session
+can trigger a new handshake after 100 ms. Before a route has been chosen,
+the device uses the Relay that carried the hint.
+
+The device first connects to the Relay
+directly, then tries the listed Forwarders in order. After writing to a silent
+path it sends two PINGs. It waits at least one second for each answer, or
+twice the slowest recent RTT. If both fail, it opens another stream to the
+same Relay using the next entrance. While registering that stream it holds
+outbound traffic in the bounded queue and continues reading the old stream.
+Only an authenticated WELCOME moves the queue. A CLOSE from the old stream
+during the new handshake does not cancel the registration.
+
+On Linux the device obtains the socket cookie with `SO_COOKIE` and asks
+`NETLINK_SOCK_DIAG` for that socket's `TCP_INFO`. While unsent bytes
+remain and the acknowledged byte count advances, the device defers a switch.
+When no live path remains, active peers can interrupt the retry delay once
+every ten seconds. Idle peers leave the normal backoff in place.
+
+Changing one Relay leaves the others connected. A renamed Relay or new WATCH
+ports keep the existing connection. Changing its credentials or entrances
+restarts that lane. Removing the Relay cancels any pending dial.
+
+The local Unix socket serves GET `/v1/status`. The device report includes
+map source and validity, panel status, overlay addresses, selected routes,
+RTT, router observations, tunnel byte counters and Relay entrance indices.
+Index zero denotes the Relay, followed by the Forwarders in signed map order.
+The local `public_key` is the computer's WireGuard public key in padded
+base64. Each peer's `public_key` is a fingerprint of its public key, the
+first four SHA-256 bytes in hexadecimal. External endpoints, UUID credentials,
+tokens and private keys are omitted.
+The last 256 path events are retained in memory under `mesh.events`. Each
+entry includes a sequence number, timestamp, peer, path and reason. A switch
+can include the previous and new paths and the time since the last good
+response. The report also includes per-peer retry state, probe and packet
+counts, routing costs, temporary block reasons, accepted and dropped traffic
+and the number of tracked flows.
+
+## Router mappings
+
+After the first authenticated Relay registration, the computer asks its private,
+directly connected IPv4 gateway to forward only the Mesh socket's UDP port.
+Later registrations trigger a lease check in case the router has restarted.
+New searches on the same network are at least a minute apart.
+The computer tries PCP first, then NAT-PMP and then
+UPnP using unicast SSDP. It requests a one-hour lease and renews after half
+the granted time or 20 minutes, whichever comes first. A grant shorter than
+a minute, a privileged external port or a non-public external address is
+rejected. If another mapping or a service on the gateway holds the requested
+port, the UPnP client asks for a different external port. It renews and
+releases the port the gateway granted. Only a router
+that explicitly returns UPnP error 725 gets a second request for an
+indefinite mapping. The agent rechecks that mapping every 20 minutes.
+
+An unreachable or incompatible router leaves relay traffic available.
+The agent withdraws the endpoint after a failed renewal and attempts to
+release its lease on shutdown or signed removal. After a network change
+the agent avoids deleting a mapping on a different router that happens to
+have the same address. A finite lease then expires. After a network change
+or crash, an indefinite mapping can remain on the old router until its
+owner removes it.
+
+On macOS the daemon observes the primary network through SystemConfiguration.
+It also checks the OS network snapshot every 20 seconds on both platforms.
+The observer never writes system DNS, firewall settings or default routes.
+
+## Tests
+
+From the workspace root, the unprivileged tests use loopback UDP, memory
+TUN queues, a real relay and the native REALITY client and server.
+
+```sh
+cargo test --locked -p abyss-wire -p abyss-mesh -p abyss-device
+cargo test --locked -p abyss-node --test relay
+cargo test --locked -p abyssd --test computer
+```
+
+The tests in `crates/abyss-device/tests/discovery.rs` operate a local Noise
+lane and real UDP sockets. They simulate a stepping router by returning
+controlled watch observations. They verify IPv6 discovery when loopback
+IPv6 is available, check stale replies and exercise rediscovery after a
+network change. These tests do not require a router or a live VPN account.
+
+The Linux discovery checks below also simulate a mapped random-port router,
+check reply addresses on a host with multiple IPv4 and IPv6 addresses and
+verify that the agent can use IPv6 when the IPv4 Relay does not see UDP.
+The isolated namespace has no physical uplink.
+
+```sh
+cargo test --locked -p abyss-device --test discovery --no-run
+unshare -n sh -ec 'ip link set lo up
+  ip link add dev meshwan0 type dummy
+  ip link set meshwan0 up
+  ip addr add 10.12.13.14/24 dev meshwan0
+  ip addr add 10.12.13.15/32 dev lo
+  ip route add default dev meshwan0 src 10.12.13.14
+  ip -6 addr add 2001:db7::1/64 dev meshwan0 nodad preferred_lft 0
+  ip -6 addr add 2001:db7::2/64 dev meshwan0 nodad preferred_lft 0
+  ip -6 addr add 2001:db8::1/64 dev meshwan0 nodad
+  ip -6 addr add 2001:db8::2/64 dev meshwan0 nodad
+  ip -6 route add default dev meshwan0
+  cargo test --locked --offline -p abyss-device --test discovery -- --include-ignored'
+```
+
+On a Linux host with the TUN driver and permission to create a network
+namespace, run the kernel TUN tests. One verifies UDP round trips and interface
+removal. The other sends traffic through TUN, the native REALITY client and
+a Relay. A signed update makes the direct entrance unreachable. The same
+application socket must still reach the peer through the native Forwarder.
+Another signed update moves the local Mesh IP. The test checks that the
+kernel interface index and Relay connection stay unchanged and the first
+packet from the new address reaches the peer.
+The test finally removes the peer while the Relay stays connected.
+
+```sh
+cargo test --locked -p abyss-core -p abyssd --no-run
+unshare -n sh -ec 'ip link set lo up
+  cargo test --offline --locked -p abyss-core --test tcp -- --ignored
+  cargo test --offline --locked -p abyssd --test tun kernel_udp_roundtrip -- --ignored
+  cargo test --offline --locked -p abyssd --test computer kernel_tun_through_reality_and_relay -- --ignored
+  cargo test --offline --locked -p abyssd --test computer an_expired_map -- --ignored
+  cargo test --offline --locked -p abyssd --test computer a_busy_udp -- --ignored'
+```
+
+### Simulated routers on Linux
+
+The isolated namespace below has a dummy LAN, a local gateway simulator and
+no physical uplink. The last test also requires the TUN driver. It checks
+that a signed device removal releases the lease for the actual Mesh socket.
+
+```sh
+cargo test --locked -p abyss-portmap -p abyssd --no-run
+unshare -n sh -ec 'ip link set lo up
+  ip link add lan type dummy
+  ip link set lan up
+  ip addr add 192.168.103.2/24 dev lan
+  ip route add default via 192.168.103.1 dev lan
+  ip addr add 192.168.103.1/32 dev lo
+  cargo test --offline --locked -p abyss-portmap --test nat --test upnp -- --ignored
+  cargo test --offline --locked -p abyssd --test computer signed_removal_releases -- --ignored'
+```
+
+### macOS
+
+The first test compares the primary service to the IPv4 routing table.
+Run the second on a dedicated test Mac with no routes or connections in
+`100.64.0.0/10`. It temporarily creates a Mesh utun and its connected route,
+changes the address, checks a UDP round trip and waits for the route to
+disappear. Run only the test executable with elevated privileges.
+
+```sh
+cargo test --locked -p abyss-portmap --test network -- --include-ignored
+cargo test --locked -p abyssd --test tun --no-run
+# Substitute the executable path printed by the previous command.
+sudo env ABYSS_TEST_UTUN=1 "$TUN_TEST_BINARY" --ignored --exact kernel_udp_roundtrip
+```
+
+## Recorded vectors
+
+The normal suite includes a recorded HELLO, control messages and encrypted
+probes in `crates/abyss-wire/tests/vectors`. The port rule and AWG
+configuration vectors come from `protocol/v1/testdata`. All of them use
+static, public test identities.

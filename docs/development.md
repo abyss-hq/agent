@@ -1,0 +1,116 @@
+# Developing the agent
+
+- [Build](#build)
+- [Run it locally](#run-it-locally)
+- [A profile of your own](#a-profile-of-your-own)
+- [Code map](#code-map)
+- [Checks](#checks)
+- [Boundaries](#boundaries)
+
+## Build
+
+The agent runs on Linux and macOS, on x86-64 and arm64. It needs stable Rust 1.101,
+a C and C++ compiler, CMake, Clang with libclang, Perl, pkg-config, Git and a linker.
+On macOS the Xcode command line tools have most of that. BoringSSL and AWS-LC are
+built from source. The first build downloads what `Cargo.lock` pins.
+
+`cargo xtask package` prepares a binary for this machine and `SHA256SUMS` in
+`dist/agent`. [Release targets](install.md#release-targets) says how the static Linux
+binaries and both Mac binaries are built.
+
+## Run it locally
+
+An idle snapshot starts the control socket without opening a public port. Use a new
+private directory. Ctrl-C stops the daemon and removes the socket.
+
+```sh
+target/debug/abyssd check protocol/v1/testdata/config.several.json
+target/debug/abyssd --state-dir "$PWD/.state" run \
+  --snapshot protocol/v1/testdata/config.idle.json
+target/debug/abyssd --state-dir "$PWD/.state" status --json   # in a second terminal
+```
+
+The fixtures contain public test identities. Never serve them on a public interface. A
+local snapshot is refused in a registered directory. `--lab-private` requires a loopback
+listener and permits loopback, RFC 1918 and ULA destinations for local tests.
+
+## A profile of your own
+
+The installed service reads `/etc/abyssd/config.json`, see [install.md](install.md#settings-and-state).
+To run the agent by hand, copy [deploy/agent.example.toml](../deploy/agent.example.toml),
+replace the panel address and choose the address of the listeners. Only an explicit
+`--config` loads TOML, and flags override the file. Its listeners default to 127.0.0.1.
+
+```sh
+target/debug/abyssd --config agent.toml join
+target/debug/abyssd --config agent.toml run
+```
+
+A computer needs a state directory of its own: `join --device`, then `device`. ACME is
+off with such a profile. Put `tls.pem` and `tls.key` into the state directory, or set
+`run.acme_directory`. Running listeners pick up a renewed pair without a restart.
+
+## Code map
+
+| Crate | Responsibility |
+| --- | --- |
+| `abyssd` | Commands, status socket, configuration, listener lifecycle, reporting, Mesh mode and TUN |
+| `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
+| `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
+| `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
+| `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, Hysteria 2, egress and per-device usage |
+| `abyss-node` | TCP/UDP Forwarder, Relay, WATCH, Edge and ACME |
+| `abyss-wire` | Mesh messages, Noise registration and framed streams |
+| `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
+| `abyss-portmap` | Network observation and UDP mappings via PCP, NAT-PMP and UPnP |
+| `xtask` | Local checks, native packages and interoperability tests |
+
+The transports of the proxy come from meow-rs, and the sessions of the mesh from awgtun.
+Authentication, policy, accounting and the lifetime of the listeners are here.
+
+## Checks
+
+```sh
+cargo xtask check
+ABYSS_STOCK_XRAY=/absolute/path/to/xray cargo xtask interop
+```
+
+The first runs rustfmt, Clippy and the tests, then builds the daemon. The second sends TCP
+and UDP through a stock Xray client, and with `ABYSS_STOCK_SINGBOX` through sing-box as well.
+Some tests need root in namespaces of their own, or programs that are not here:
+
+- [mesh.md](mesh.md#tests): network interfaces, routers and direct paths
+- [clients.md](clients.md): older clients, Chromium, HTTP/3 and DNS
+- [lists.md](lists.md#offline-https-integration-test): the lists of an exit node
+- [crates/abyss-node](../crates/abyss-node/README.md): certificates from a local Pebble
+
+The protocol between computers and relays is in [wire.md](wire.md).
+
+## Boundaries
+
+- Mesh routes the private IPv4 network 100.64.0.0/10. It leaves system DNS
+  and Internet default routes in place.
+- Linux TUN and macOS utun have kernel UDP tests. A signed map can change
+  an active computer's Mesh address without replacing its interface.
+  Direct paths support IPv6 endpoints, prediction for regular NAT port
+  increments and [IPv4 port mappings](mesh.md#router-mappings).
+  Each Relay has one active lane.
+- Exit nodes enforce site rules using requested names, HTTP Host and TLS or
+  QUIC SNI. Names discovered for IP destinations only affect admission.
+  HTTP names come from complete HTTP/1 request heads of up to 8 KiB.
+  ECH exposes the outer name. Unknown traffic follows the IP policy. Initial
+  protocol inspection waits up to 200 ms. The BitTorrent switch blocks plain
+  TCP handshakes and µTP SYN packets. DHT, trackers and encrypted handshakes
+  can still pass.
+- Each listener is reconciled independently. Unchanged profiles keep their
+  sessions during a neighboring port change. A failed bind is retried and
+  readiness is reported per entrance. The shared TCP port also supports
+  Edge alongside a Forwarder. The local status socket shows lifetime usage.
+  Unsent traffic deltas stay in memory and can be lost on process failure.
+- Hysteria 2 accepts NAT port changes on the same entrance. Direct clients
+  can move between unlisted addresses. Each Forwarder source address has
+  a separate QUIC endpoint, so switching entrances requires a fresh login.
+- Relay selection uses PING, measured RTT, WireGuard activity and timeouts.
+  On Linux the agent also checks `TCP_INFO` for outbound progress on a busy
+  Relay connection. It uses the ordinary probe timers on other systems and
+  when the kernel counters are unavailable.
