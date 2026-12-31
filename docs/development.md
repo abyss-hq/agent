@@ -52,7 +52,8 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 
 | Crate | Responsibility |
 | --- | --- |
-| `abyssd` | Commands, status socket, configuration, listener lifecycle, reporting, Mesh mode, TUN, internet exit and kill switch |
+| `abyssd` | Commands, local access policy, configuration, listener lifecycle, reporting, Mesh mode, TUN, internet exit and kill switch |
+| [`abyss-ipc`](../crates/abyss-ipc/) | Local Unix socket client, shared status types and optional server for the CLI and Desktop |
 | `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
 | `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |

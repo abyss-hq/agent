@@ -42,26 +42,7 @@ struct Choice {
     auto: bool,
 }
 
-/// Contains no address or credential of an exit.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Status {
-    pub selected: Option<String>,
-    pub automatic: bool,
-    /// All traffic outside of the exit is blocked right now.
-    pub kill_switch: bool,
-    /// Traffic passes through the selected exit.
-    pub running: bool,
-    pub error: Option<String>,
-    pub exits: Vec<String>,
-}
-
-#[derive(Debug)]
-pub enum Action {
-    Use(String),
-    Auto,
-    Off,
-    Import(String),
-}
+pub use abyss_ipc::{ExitAction as Action, ExitStatus as Status};
 
 type Request = (Action, oneshot::Sender<Result<()>>);
 

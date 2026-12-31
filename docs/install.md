@@ -69,6 +69,30 @@ To join as a Mesh computer on Linux, add `--device`. A trusted HTTPS directory c
 
 The installer checks the selected binary and joins before replacing the running service. On Linux it installs a systemd unit as user `abyssd`. The unit obtains `CAP_NET_ADMIN` for a Mesh computer or `CAP_NET_BIND_SERVICE` for a server. A Mesh computer also gets `abyssd-guard.service`, which restores a kill switch before the network starts. On macOS it installs the launchd job `io.abyssd.daemon`. Repeating the command with the same panel or key preserves enrollment. A computer whose signed network map confirms removal needs approval again.
 
+## Linux desktop
+
+A Linux Mesh computer with the default status socket can serve the separate
+Abyss Desktop application. Its Debian package supplies the polkit actions
+`net.abyss.agent.view` and `net.abyss.agent.control`. The active local user
+can read Mesh and exit status. Changing the exit requires administrator
+authentication through the desktop session. Polkit may remember the grant
+briefly. Missing policy, a missing system bus or an inactive session denies
+access by default.
+
+The device unit creates a second runtime directory named `abyss-ipc`. The
+agent exposes [the desktop API](../crates/abyss-ipc/) at
+`/run/abyss-ipc/desktop.sock`. It checks the connecting process on each
+request. The private socket remains at `/run/abyssd/abyssd.sock` with mode
+0600. Server units keep just the private socket.
+
+To upgrade a computer with an older unit, repeat the device installation
+with the same panel address and a compatible agent build. The installer
+refreshes both the binary and the unit. Check for
+`RuntimeDirectory=abyssd abyss-ipc` in `systemctl cat abyssd.service`.
+Run `abyss status -s /run/abyss-ipc/desktop.sock --json` as the logged-in
+desktop user to test viewing. Keep the state directory private and run the
+GUI without sudo. Imports and [exit recovery](exit.md) stay in the CLI.
+
 ## Settings and state
 
 The service needs no settings. It reads `/etc/abyssd/config.toml` if present, and [deploy/config.toml](../deploy/config.toml) shows every key with its default. An unknown key or a wrong value stops the agent and names the line. `abyssd -c /path/to/config.toml` uses another file, and flags override it. The optional `-v` selects debug logging.

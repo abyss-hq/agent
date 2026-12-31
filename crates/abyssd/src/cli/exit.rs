@@ -13,7 +13,7 @@ use std::{
 };
 use tokio::time::{Instant, sleep};
 
-const LIMIT: u64 = 1 << 20;
+const LIMIT: u64 = abyss_ipc::MAX_REQUEST as u64;
 
 pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>) -> Result<()> {
     match action {
@@ -47,49 +47,52 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
                 .context("The status socket is disabled")?
         }
     };
+    #[cfg(unix)]
+    return perform(abyss_ipc::Client::at(socket)?, action).await;
+    #[cfg(not(unix))]
+    anyhow::bail!("The status socket requires Unix")
+}
+
+#[cfg(unix)]
+async fn perform(client: abyss_ipc::Client, action: &ExitAction) -> Result<()> {
     let mut skipped = 0;
-    let (path, body) = match action {
-        ExitAction::Use { name: Some(name) } => ("/v1/exit/use", name.clone()),
+    match action {
+        ExitAction::Use { name: Some(name) } => client.exit_use(name).await?,
         ExitAction::Use { name: None } => {
-            let known = status(socket).await?;
+            let known = client.internet().await?;
             let name = prompt::exit(&known.exits, known.selected.as_ref())?
                 .context("Name one of the exits that abyssd exit list shows, or its number")?;
-            ("/v1/exit/use", name)
+            client.exit_use(name).await?
         }
-        ExitAction::Auto => ("/v1/exit/auto", String::new()),
-        ExitAction::Off => ("/v1/exit/off", String::new()),
+        ExitAction::Auto => client.exit_auto().await?,
+        ExitAction::Off => client.exit_off().await?,
         ExitAction::Import => {
             let mut text = String::new();
             io::stdin()
                 .lock()
-                .take(LIMIT)
+                .take(LIMIT + 1)
                 .read_to_string(&mut text)
                 .context("Cannot read the list of exits")?;
+            ensure!(text.len() as u64 <= LIMIT, "The request exceeds 1 MiB");
             ensure!(
                 !text.trim().is_empty(),
                 "Pass vless:// links or a subscription on stdin"
             );
             skipped = exit::links::read(&text)?.1;
-            ("/v1/exit/import", text)
+            client.exit_import(text).await?
         }
-        _ => ("", String::new()),
-    };
-    if !path.is_empty() {
-        request(socket, path, body).await?;
+        _ => {}
     }
-    let mut status = status(socket).await?;
+    let changed = !matches!(action, ExitAction::List { .. });
+    let mut status = client.internet().await?;
     // The exit is checked before the prompt returns. An answer comes within
     // a second, and the second failed check after at most eleven.
     let deadline = Instant::now() + Duration::from_secs(12);
-    let checking = (!path.is_empty() && status.selected.is_some()).then(|| prompt::Spinner::start("Checking the exit"));
-    while !path.is_empty()
-        && status.selected.is_some()
-        && !status.running
-        && status.error.is_none()
-        && Instant::now() < deadline
+    let checking = (changed && status.selected.is_some()).then(|| prompt::Spinner::start("Checking the exit"));
+    while changed && status.selected.is_some() && !status.running && status.error.is_none() && Instant::now() < deadline
     {
         sleep(Duration::from_millis(200)).await;
-        status = self::status(socket).await?;
+        status = client.internet().await?;
     }
     drop(checking);
     if matches!(action, ExitAction::List { json: true }) {
@@ -103,24 +106,6 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
         page.note("only VLESS over TCP with REALITY and Vision works here");
     }
     page.print()
-}
-
-#[cfg(unix)]
-async fn request(socket: &Path, path: &str, body: String) -> Result<()> {
-    super::endpoint::post(socket, path, body).await
-}
-#[cfg(unix)]
-async fn status(socket: &Path) -> Result<exit::Status> {
-    let mut data = super::endpoint::read(socket, false).await?;
-    serde_json::from_value(data["internet"].take()).context("This agent is not a Mesh computer")
-}
-#[cfg(not(unix))]
-async fn request(_: &Path, _: &str, _: String) -> Result<()> {
-    anyhow::bail!("The status socket requires Unix")
-}
-#[cfg(not(unix))]
-async fn status(_: &Path) -> Result<exit::Status> {
-    anyhow::bail!("The status socket requires Unix")
 }
 
 /// Where the internet traffic goes, in one line.

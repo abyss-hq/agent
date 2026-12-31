@@ -1,0 +1,144 @@
+use crate::{DEFAULT_SOCKET, Error, ExitStatus, MAX_REQUEST, MAX_RESPONSE, Status, routes};
+use reqwest::{StatusCode, redirect, retry};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::{error::Error as _, io, path::PathBuf, time::Duration};
+
+#[derive(Clone)]
+pub struct Client(reqwest::Client);
+
+impl Client {
+    /// Check the installed agent before returning a client.
+    pub async fn connect() -> Result<Self, Error> {
+        let client = Self::at(DEFAULT_SOCKET)?;
+        client.health().await?;
+        Ok(client)
+    }
+
+    /// Use an explicit socket, for example a development agent's status.sock.
+    pub fn at(path: impl Into<PathBuf>) -> Result<Self, Error> {
+        let http = reqwest::Client::builder()
+            .unix_socket(path.into())
+            .no_proxy()
+            .redirect(redirect::Policy::none())
+            .retry(retry::never())
+            .pool_max_idle_per_host(0)
+            .timeout(Duration::from_secs(10))
+            .build()?;
+        Ok(Self(http))
+    }
+
+    pub async fn health(&self) -> Result<(), Error> {
+        let reply = self.request(routes::HEALTH, None).await?;
+        if reply != b"ok\n" {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(())
+    }
+
+    pub async fn status(&self) -> Result<Status, Error> {
+        self.get(routes::STATUS).await
+    }
+
+    pub async fn internet(&self) -> Result<ExitStatus, Error> {
+        match self.status().await? {
+            Status::Device(device) => device.internet.ok_or(Error::Unsupported),
+            _ => Err(Error::NotDevice),
+        }
+    }
+
+    /// Full diagnostics for the CLI. Use `status` for a UI.
+    pub async fn status_document(&self) -> Result<Value, Error> {
+        self.get(routes::STATUS).await
+    }
+
+    /// Server-only counters, unavailable on Mesh computers.
+    pub async fn users(&self) -> Result<Value, Error> {
+        self.get(routes::USERS).await
+    }
+
+    /// Success means the daemon accepted the command. Check `internet`
+    /// before assuming the selected exit is carrying traffic.
+    pub async fn exit_use(&self, name: impl Into<String>) -> Result<(), Error> {
+        self.post(routes::USE, name.into()).await
+    }
+
+    pub async fn exit_auto(&self) -> Result<(), Error> {
+        self.post(routes::AUTO, String::new()).await
+    }
+
+    pub async fn exit_off(&self) -> Result<(), Error> {
+        self.post(routes::OFF, String::new()).await
+    }
+
+    pub async fn exit_import(&self, subscription: String) -> Result<(), Error> {
+        self.post(routes::IMPORT, subscription).await
+    }
+
+    async fn post(&self, path: &str, body: String) -> Result<(), Error> {
+        self.request(path, Some(body)).await.map(|_| ())
+    }
+
+    async fn get<T: DeserializeOwned>(&self, path: &'static str) -> Result<T, Error> {
+        let data = self.request(path, None).await?;
+        serde_json::from_slice(&data).map_err(|_| Error::InvalidResponse)
+    }
+
+    async fn request(&self, path: &str, body: Option<String>) -> Result<Vec<u8>, Error> {
+        if body.as_ref().is_some_and(|body| body.len() > MAX_REQUEST) {
+            return Err(Error::RequestTooLarge);
+        }
+        let url = format!("http://unix{path}");
+        let mut response = match body {
+            None => self.0.get(url),
+            Some(data) => self.0.post(url).timeout(Duration::from_secs(30)).body(data),
+        }
+        .send()
+        .await?;
+        let status = response.status();
+        match status {
+            StatusCode::OK | StatusCode::NO_CONTENT | StatusCode::CONFLICT => {}
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Error::Denied),
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => return Err(Error::Unsupported),
+            StatusCode::PAYLOAD_TOO_LARGE => return Err(Error::RequestTooLarge),
+            _ => return Err(Error::Refused),
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if chunk.len() > MAX_RESPONSE - data.len() {
+                return Err(Error::ResponseTooLarge);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        if status == StatusCode::CONFLICT {
+            // Older daemons send plain text. Recognize safe, actionable failures
+            // without forwarding raw response text from a custom socket.
+            return Err(match data.as_slice() {
+                b"This agent is not a Mesh computer" => Error::NotDevice,
+                b"No such exit. See abyssd exit list" => Error::UnknownExit,
+                b"Add exits first with abyssd exit import" => Error::NoExits,
+                _ => Error::Refused,
+            });
+        }
+        Ok(data)
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            return Self::Timeout;
+        }
+        let mut cause = error.source();
+        while let Some(err) = cause {
+            if err
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+            {
+                return Self::Denied;
+            }
+            cause = err.source();
+        }
+        Self::Unavailable
+    }
+}

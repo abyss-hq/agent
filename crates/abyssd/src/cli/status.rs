@@ -65,7 +65,15 @@ fn status_document(mut doc: Value) -> Result<Value> {
 pub async fn show(settings: Option<&Settings>, socket: Option<&Path>, users: bool, json: bool) -> Result<()> {
     #[cfg(unix)]
     let response = match socket {
-        Some(path) => super::endpoint::read(path, users).await,
+        Some(path) => {
+            let client = abyss_ipc::Client::at(path)?;
+            if users {
+                client.users().await
+            } else {
+                client.status_document().await
+            }
+            .map_err(Into::into)
+        }
         None => Err(anyhow::anyhow!("The status socket is disabled")),
     };
     #[cfg(not(unix))]

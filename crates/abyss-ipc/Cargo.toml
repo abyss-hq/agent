@@ -1,0 +1,36 @@
+[package]
+name = "abyss-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Local API of the Abyss agent"
+
+[features]
+typescript = ["dep:ts-rs"]
+server = [
+    "dep:anyhow", "dep:axum", "dep:tempfile", "dep:nix",
+    "dep:hyper", "dep:hyper-util", "dep:tokio",
+]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ts-rs = { version = "12", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+reqwest = { version = "0.12.28", default-features = false }
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
+tokio = { version = "1", features = ["macros", "net", "rt", "time"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["json"], optional = true }
+anyhow = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["socket"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

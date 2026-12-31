@@ -17,11 +17,7 @@ pub const DEFAULT_STATE: &str = if cfg!(target_os = "macos") {
 } else {
     "/var/lib/abyssd"
 };
-pub const DEFAULT_SOCKET: &str = if cfg!(target_os = "macos") {
-    "/var/run/abyssd/abyssd.sock"
-} else {
-    "/run/abyssd/abyssd.sock"
-};
+pub use abyss_ipc::DEFAULT_SOCKET;
 
 pub struct Settings {
     pub state_dir: PathBuf,

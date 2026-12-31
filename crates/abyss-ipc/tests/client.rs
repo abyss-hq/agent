@@ -1,0 +1,95 @@
+#![cfg(unix)]
+use abyss_ipc::{Client, Error, MAX_REQUEST, MAX_RESPONSE, Status};
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixListener,
+};
+
+/// Independent of the server feature. Act like a deployed v1 agent.
+async fn agent(status: &str, body: String) -> (tempfile::TempDir, Client) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agent.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut input = [0; 4096];
+        let _ = socket.read(&mut input).await.unwrap();
+        // A client enforcing the size limit may close before the last byte.
+        let _ = socket.write_all(response.as_bytes()).await;
+    });
+    (dir, Client::at(socket).unwrap())
+}
+
+#[tokio::test]
+async fn accepts_v1_and_only_exports_desktop_fields() {
+    let data = json!({
+        "kind":"device", "version":"abyssd/0.2.0", "name":"laptop","address":"100.64.0.1",
+        "peers":[
+            {"name":"desktop", "address":"100.64.0.2", "path":"direct","delay_ms":0.3},
+            {"name":"phone", "address":"100.64.0.3", "path":"relay", "relay":"north"},
+            {"name":"sleeping", "address":"100.64.0.4", "path":"", "degraded":true, "delay_ms":0}
+        ],
+        "relays":[{"name":"north", "connected":true, "delay_ms":1.25, "extra":"hidden"}],
+        "map":{"ended":false, "private":"hidden"}, "mesh":{"public_key":"hidden"}, "device_id":"hidden",
+        "internet":{"automatic":true, "selected":"London", "running":false, "kill_switch":true,
+            "error":"suspended", "exits":["London"], "future_field":"hidden"}
+    });
+    let (_dir, client) = agent("200 OK", data.to_string()).await;
+    let status = client.status().await.unwrap();
+    assert!(!serde_json::to_string(&status).unwrap().contains("hidden"));
+    let projected = serde_json::to_value(status.clone().for_desktop()).unwrap();
+    assert_eq!(projected["internet"]["error"], "unavailable");
+    assert!(!projected.to_string().contains("suspended"));
+    let Status::Device(device) = status else {
+        panic!("expected device")
+    };
+    assert_eq!(device.peers[1].relay.as_deref(), Some("north"));
+    assert_eq!(device.peers[0].delay_ms, Some(0.3));
+    assert!(device.peers[2].degraded);
+    let exit = device.internet.unwrap();
+    assert!(exit.kill_switch && !exit.running);
+    assert_eq!(exit.error.as_deref(), Some("suspended"));
+    assert_eq!(exit.selected.as_deref(), Some("London"));
+}
+
+#[tokio::test]
+async fn supports_waiting_older_and_non_device_agents() {
+    let (_dir, client) = agent("200 OK", r#"{"kind":"device"}"#.to_owned()).await;
+    let Status::Device(waiting) = client.status().await.unwrap() else {
+        panic!("expected device")
+    };
+    assert!(waiting.peers.is_empty() && waiting.relays.is_empty() && waiting.internet.is_none());
+    for (kind, expected) in [("unregistered", Status::Unregistered), ("machine", Status::Machine)] {
+        let (_dir, client) = agent("200 OK", json!({"kind":kind, "node_id":"unknown"}).to_string()).await;
+        assert_eq!(client.status().await.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn errors_are_bounded_and_never_quote_input_or_response() {
+    for (http, expected) in [
+        ("200 OK", Error::InvalidResponse),
+        ("403 Forbidden", Error::Denied),
+        ("409 Conflict", Error::Refused),
+        ("404 Not Found", Error::Unsupported),
+        ("302 Found\r\nLocation: https://example.invalid/", Error::Refused),
+    ] {
+        let (_dir, client) = agent(http, "private-value".to_owned()).await;
+        let err = client.status().await.unwrap_err();
+        assert_eq!(err, expected);
+        assert!(!format!("{err} {err:?}").contains("private-value"));
+    }
+    let (dir, client) = agent("200 OK", "a".repeat(MAX_RESPONSE + 1)).await;
+    assert_eq!(client.status().await.unwrap_err(), Error::ResponseTooLarge);
+    drop(dir);
+    assert_eq!(
+        client.exit_import("x".repeat(MAX_REQUEST + 1)).await,
+        Err(Error::RequestTooLarge)
+    );
+    assert_eq!(client.health().await, Err(Error::Unavailable));
+}

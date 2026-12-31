@@ -529,6 +529,7 @@ fn unit_auto_detects_installed_devices_without_creating_state() -> Result<()> {
             String::from_utf8(device.stdout.clone())?,
             String::from_utf8(service.stdout)?
                 .replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
+                .replace("RuntimeDirectory=abyssd\n", "RuntimeDirectory=abyssd abyss-ipc\n")
                 .replacen("[Unit]\n", "[Unit]\nWants=abyssd-guard.service\n", 1)
         );
         let guard = cli(&path).args(["unit", "--guard"]).output()?;
@@ -815,5 +816,51 @@ async fn enrollment_errors_explain_spent_keys_and_older_panels_without_printing_
         assert!(message.contains(expected), "{message}");
         assert!(!message.contains(&key));
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn exit_import_rejects_oversize_input_instead_of_importing_a_prefix() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let input = temp.path().join("input");
+    std::fs::write(&input, "x".repeat(abyss_ipc::MAX_REQUEST + 1))?;
+    let result = cli(temp.path())
+        .args(["exit", "import"])
+        .stdin(std::fs::File::open(input)?)
+        .output()?;
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8(result.stderr)?.contains("exceeds 1 MiB"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_ipc_client_observes_the_running_computer_and_its_exit_controller() -> Result<()> {
+    use abyss_ipc::{Client, Error, ExitStatus, Status};
+
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("state");
+    let state = StateDir::open(&dir)?;
+    join_computer(&state)?;
+    let exit = abyssd::exit::Exit::start(&state).await;
+    let runtime = RuntimeStatus::default();
+    runtime.set_exit(Some(exit.handle.clone()));
+    let _server = Server::start(&state, &dir, runtime.clone())?;
+    let client = Client::at(dir.join("status.sock"))?;
+    client.health().await?;
+    assert_eq!(client.internet().await?, ExitStatus::default());
+    runtime.set_info(json!({"name":"test", "address":"100.64.0.1", "map":{"ended":false}}));
+    let Status::Device(device) = client.status().await? else {
+        panic!("Expected a Mesh computer")
+    };
+    assert_eq!(device.name, "test");
+    assert!(!device.map.unwrap().ended);
+    assert_eq!(client.users().await, Err(Error::Unsupported));
+    assert_eq!(client.exit_auto().await, Err(Error::NoExits));
+    assert_eq!(client.exit_use("absent").await, Err(Error::UnknownExit));
+    client.exit_off().await?;
+    assert_eq!(client.internet().await?, ExitStatus::default());
+    exit.stop().await;
     Ok(())
 }

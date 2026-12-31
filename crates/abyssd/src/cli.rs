@@ -1,4 +1,4 @@
-//! Human-readable commands and the read-only local status endpoint.
+//! Human-readable commands and the agent side of the local API.
 //! Machine-readable output is independent of terminal styling.
 use crate::exit::Handle;
 use abyss_core::StateDir;
@@ -489,6 +489,8 @@ use view::{DIM, HELP, Mark, Page};
 mod exit;
 mod prompt;
 pub use exit::exit;
+#[cfg(target_os = "linux")]
+mod desktop;
 #[cfg(unix)]
 mod endpoint;
 #[cfg(unix)]
@@ -596,11 +598,10 @@ pub fn unit(device: bool, guard: bool) -> Result<()> {
     } else {
         let server = include_str!("../../../deploy/abyssd.service");
         if device {
-            server.replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN").replacen(
-                "[Unit]\n",
-                "[Unit]\nWants=abyssd-guard.service\n",
-                1,
-            )
+            server
+                .replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
+                .replace("RuntimeDirectory=abyssd\n", "RuntimeDirectory=abyssd abyss-ipc\n")
+                .replacen("[Unit]\n", "[Unit]\nWants=abyssd-guard.service\n", 1)
         } else {
             server.to_owned()
         }
