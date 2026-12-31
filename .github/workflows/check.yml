@@ -1,0 +1,87 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUST: 1.101.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
+
+      - name: Rust and the native build dependencies
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST"
+          sudo apt-get update -q
+          sudo apt-get install -qy cmake clang libclang-dev perl pkg-config nftables
+
+      - run: cargo xtask check
+
+      # Root in namespaces of its own: two exit nodes, and a router that counts what gets around them.
+      - name: Kill switch
+        run: |
+          set -euo pipefail
+          test=$(cargo test --locked -p abyssd --test exit --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "exit").executable')
+          cd crates/abyssd
+          sudo unshare -n -m --propagation private "$test" --ignored --exact end_to_end --nocapture
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST"
+
+      - run: cargo xtask check
+
+      # As root: the network interface of the mesh.
+      - name: Interface
+        run: |
+          set -euo pipefail
+          test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "tun").executable')
+          sudo env ABYSS_TEST_UTUN=1 "$test" --ignored --exact kernel_udp_roundtrip
