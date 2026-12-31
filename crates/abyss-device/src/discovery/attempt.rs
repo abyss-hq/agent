@@ -90,8 +90,8 @@ impl Attempt {
     pub fn begin(&mut self, offer: &Offer, network: &Local, lower: bool, now: Instant) {
         self.answer = offer.attempt;
         self.targets = self.view.targets(offer, network, lower);
-        self.peer_closed =
-            self.targets.is_empty() && !offer.addresses.iter().any(|a| a.0 == super::super::rendezvous::SEEN);
+        // A peer that measured closed UDP offers its global IPv6 at most.
+        self.peer_closed = self.targets.is_empty() && !offer.addresses.iter().any(|(_, a)| a.is_ipv4());
         self.spacers = self.view.spacers(offer, lower, &self.targets);
         self.listen = self.view.listens_first(network);
         self.started = now;

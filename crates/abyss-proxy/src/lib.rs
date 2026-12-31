@@ -6,7 +6,7 @@ mod dns;
 mod egress;
 pub use abyss_protocol::Traffic;
 pub use access::{Access, Accounts, Entry, Route, User};
-pub use client::Client;
+pub use client::{Client, WebSocket};
 pub use egress::{Egress, Target};
 pub use meow_common::ProxyPacketConn;
 mod sites;
@@ -49,6 +49,7 @@ mod server;
 mod udp;
 pub use server::{EdgeHandler, Listener, Reality, RelayHandler, Server, Stream};
 mod http2;
+mod websocket;
 pub use http2::Transport;
 
 mod hysteria;

@@ -36,7 +36,7 @@ async fn congested() -> Result<Lane> {
     let Frame::Hello(hello) = read_frame(&mut relay).await? else {
         bail!("missing HELLO")
     };
-    let mut server = link::Server::new([33; 32], [44; 32], 0)?;
+    let mut server = link::Server::new(link::Transport::Reality, [33; 32], [44; 32], 0)?;
     let (session, welcome) = server.accept(&hello, now.as_millis() as i64, |k| *k == public_key([11; 32]))?;
     assert_eq!(session.keepalive, 5);
     write_frame(&mut relay, &Frame::Welcome(welcome)).await?;

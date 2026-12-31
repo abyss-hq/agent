@@ -16,10 +16,11 @@ sha2.workspace = true
 snow = { version = "0.10", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
 subtle = "2"
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { version = "1", features = ["io-util", "sync"] }
 x25519-dalek = { workspace = true, features = ["static_secrets"] }
 zeroize.workspace = true
 
 [dev-dependencies]
 hex.workspace = true
 serde_json.workspace = true
+tokio.workspace = true

@@ -33,7 +33,8 @@ const STEP: u8 = 3;
 const RANDOM: u8 = 4;
 
 pub(super) struct Watch {
-    addr: IpAddr,
+    /// None if the relay sees no UDP. There is nothing to measure then.
+    addr: Option<IpAddr>,
     ports: Vec<(u8, Option<Instant>)>,
     first: u16,
     registration: Option<(u32, Instant)>,
@@ -59,13 +60,19 @@ struct Probe {
 
 impl Watch {
     pub fn new(relay: &DeviceMapRelay) -> Result<Self> {
-        let first = relay.watch.from;
-        let delta = relay.watch.to.checked_sub(first);
-        ensure!(matches!(delta, Some(2..=63)) && first > 0, "invalid watch ports");
-        let mut ports: Vec<_> = (0..=delta.unwrap() as u8).map(|p| (p, None)).collect();
-        ports.shuffle(&mut OsRng.unwrap_err());
+        let mut addr = None;
+        let mut ports = Vec::new();
+        let mut first = 0;
+        if let Some((reality, watch)) = relay.reality.as_ref().zip(relay.watch.as_ref()) {
+            first = watch.from;
+            let delta = watch.to.checked_sub(first);
+            ensure!(matches!(delta, Some(2..=63)) && first > 0, "invalid watch ports");
+            ports.extend((0..=delta.unwrap() as u8).map(|p| (p, None)));
+            ports.shuffle(&mut OsRng.unwrap_err());
+            addr = Some(reality.address.parse()?);
+        }
         Ok(Self {
-            addr: relay.reality.address.parse()?,
+            addr,
             ports,
             first,
             registration: None,
@@ -74,6 +81,10 @@ impl Watch {
             used: false,
             old: Vec::new(),
         })
+    }
+
+    pub fn sees_udp(&self) -> bool {
+        self.addr.is_some()
     }
 
     pub fn reset(&mut self) {
@@ -95,7 +106,7 @@ impl Watch {
     }
 
     pub fn begin(&mut self, now: Instant, lane: &Lane) {
-        if self.look.is_some() || self.may_look(now) > now {
+        if self.addr.is_none() || self.look.is_some() || self.may_look(now) > now {
             return;
         }
         let request = if let Some((req, _)) = self
@@ -142,7 +153,9 @@ impl Watch {
         local: &Local,
         udp: &mut Vec<Datagram>,
     ) {
-        let Some(look) = &mut self.look else { return };
+        let (Some(look), Some(relay)) = (&mut self.look, self.addr) else {
+            return;
+        };
         let age = now.saturating_duration_since(look.started);
         if age >= LOOK_END || look.probes.iter().all(|p| p.seen.is_some()) {
             self.finish(now, start, local);
@@ -164,7 +177,7 @@ impl Watch {
                 if let Ok(b) = lane.probes.seal(s4, &Message::ping(0, seq, stamp)) {
                     probe.sent.push((seq, now));
                     self.ports[last + i].1 = Some(now);
-                    udp.push((SocketAddr::new(self.addr, self.first + u16::from(probe.port)), b));
+                    udp.push((SocketAddr::new(relay, self.first + u16::from(probe.port)), b));
                 }
             }
         }
@@ -174,12 +187,14 @@ impl Watch {
         let Ok(Control::Seen { req, port, addr, seq }) = Control::decode(b) else {
             return;
         };
-        let Some(look) = &mut self.look else { return };
+        let (Some(look), Some(relay)) = (&mut self.look, self.addr) else {
+            return;
+        };
         if req != look.request
             || now.saturating_duration_since(look.started) >= LOOK_END
             || addr.port() == 0
-            || addr.is_ipv4() != self.addr.is_ipv4()
-            || addr.ip().is_loopback() != self.addr.is_loopback()
+            || addr.is_ipv4() != relay.is_ipv4()
+            || addr.ip().is_loopback() != relay.is_loopback()
         {
             return;
         }
@@ -233,6 +248,12 @@ impl Watch {
 
     /// Sequential allocation advances once a single peer starts punching.
     pub fn take_view(&mut self, now: Instant) -> Option<View> {
+        if self.addr.is_none() {
+            return Some(View {
+                blind: true,
+                ..View::default()
+            });
+        }
         let (view, at) = self.view?;
         if self.used || now.saturating_duration_since(at) >= FRESH {
             return None;
@@ -279,6 +300,8 @@ fn unclear(old: &[SocketAddr]) -> bool {
 #[derive(Default, Clone, Copy)]
 pub(super) struct View {
     observed: Option<SocketAddr>,
+    /// Nobody has looked, which says nothing about UDP here.
+    blind: bool,
     kind: u8,
     step: i8,
     rtt: Duration,
@@ -329,8 +352,14 @@ impl View {
     }
 
     // A gateway behind another translator may report only its internal
-    // WAN address. Share a lease only for the IP the relay actually sees.
+    // WAN address. Share a lease only for the IP the relay actually sees, or
+    // for a public one if it sees none.
     pub fn mapping(&self, local: &Local) -> Option<SocketAddr> {
+        if self.blind {
+            let public = |a: &SocketAddr| matches!(a.ip(), IpAddr::V4(ip) if !ip.is_private());
+            let mut own = local.own.iter().map(|n| SocketAddr::new(n.addr(), local.port));
+            return local.mapped.filter(public).or_else(|| own.find(public));
+        }
         let observed = self.observed?;
         local.mapped.filter(|lease| lease.ip() == observed.ip())
     }
@@ -345,16 +374,18 @@ impl View {
         };
         if let Some(seen) = self.observed {
             add(SEEN, seen);
-            if let Some(mapped) = self.mapping(local) {
-                add(MAPPED, mapped);
-            }
+        }
+        if let Some(mapped) = self.mapping(local) {
+            add(MAPPED, mapped);
+        }
+        if let Some(seen) = self.observed {
             add(OWN_PORT, SocketAddr::new(seen.ip(), local.port));
         }
         let mut ipv6 = local.own.iter().map(|n| n.addr()).filter(|&ip| global_ipv6(ip));
         if let Some(six) = ipv6.next() {
             add(LOCAL, SocketAddr::new(six, local.port));
         }
-        if self.observed.is_some() {
+        if self.observed.is_some() || self.blind {
             for ip in local
                 .own
                 .iter()
@@ -404,12 +435,12 @@ impl View {
                 IpAddr::V4(v) if v.is_private() => local.neighbor(ip),
                 IpAddr::V6(v) if v.is_unique_local() => local.neighbor(ip),
                 IpAddr::V6(_) => local.has_ipv6(),
-                IpAddr::V4(_) => self.observed.is_some_and(|seen| seen.is_ipv4()),
+                IpAddr::V4(_) => self.blind || self.observed.is_some_and(|seen| seen.is_ipv4()),
             }
     }
 
     pub fn closed(&self, local: &Local) -> bool {
-        self.observed.is_none() && !local.has_ipv6()
+        !self.blind && self.observed.is_none() && !local.has_ipv6()
     }
     pub fn counts(&self) -> bool {
         self.kind == STEP
@@ -472,7 +503,7 @@ impl View {
                     .is_some_and(|s| matches!(s.ip(),IpAddr::V4(v) if v.is_private()))
                     && local.neighbor(ip.into())
             }
-            IpAddr::V4(_) => self.observed.is_some_and(|s| s.is_ipv4()),
+            IpAddr::V4(_) => self.blind || self.observed.is_some_and(|s| s.is_ipv4()),
             IpAddr::V6(ip) if ip.is_loopback() => self.observed.is_some_and(|s| s.ip().is_loopback()),
             IpAddr::V6(_) => global_ipv6(a.ip()) && local.has_ipv6(),
         };
@@ -503,7 +534,13 @@ impl View {
                 add(a, false);
             }
         }
-        let same_network = seen.zip(self.observed).is_some_and(|(a, b)| a.ip() == b.ip());
+        // Without two observations to compare, the address of a neighbor has
+        // to do. Whoever answers there still has to prove the key of the peer.
+        let same_network = match (seen, self.observed) {
+            (Some(theirs), Some(own)) => theirs.ip() == own.ip(),
+            (Some(_), None) => self.blind,
+            (None, _) => true,
+        };
         for &(tag, a) in &offer.addresses {
             if tag != LOCAL {
                 continue;

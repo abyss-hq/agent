@@ -33,12 +33,17 @@ pub enum Transport {
         path: String,
         mode: String,
     },
+    /// Behind a server that ends TLS, only for a relay so far.
+    WebSocket {
+        path: String,
+    },
 }
 
 impl Transport {
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
             Self::Tcp => {}
+            Self::WebSocket { path } => ensure!(path.starts_with('/'), "invalid WebSocket path"),
             Self::Grpc { service } => ensure!(!service.is_empty(), "missing gRPC service"),
             Self::Xhttp { path, mode } => {
                 ensure!(path.starts_with('/') && !path.contains('?'), "invalid XHTTP path");
@@ -282,7 +287,7 @@ async fn request(
     let path = parts.uri.path();
     let grpc = matches!(transport, Transport::Grpc { .. });
     match transport {
-        Transport::Tcp => bail!("not HTTP/2"),
+        Transport::Tcp | Transport::WebSocket { .. } => bail!("not HTTP/2"),
         Transport::Grpc { service } => {
             ensure!(
                 parts.method == Method::POST

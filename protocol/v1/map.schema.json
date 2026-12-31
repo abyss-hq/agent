@@ -161,18 +161,42 @@
     },
     "DeviceMapRelay": {
       "description": "A relay as its devices see it.",
+      "x-go-name": "DeviceMapRelay",
+      "oneOf": [{ "$ref": "#/$defs/DeviceMapRelayReality" }, { "$ref": "#/$defs/DeviceMapRelayWebSocket" }]
+    },
+    "RelayPath": {
+      "description": "The number of the way over this relay, the same on both of its ends. 1 is the direct way.",
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 250,
+      "x-go-type": "int"
+    },
+    "DeviceMapRelayWebSocket": {
+      "description": "A relay behind a server that ends TLS for it. It has no UDP ports and no other entrances.",
+      "type": "object",
+      "required": ["id", "name", "path", "key", "token", "url"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
+        "path": { "$ref": "#/$defs/RelayPath" },
+        "key": { "description": "The X25519 public key with which devices register.", "$ref": "common.schema.json#/$defs/Bytes32" },
+        "token": { "$ref": "common.schema.json#/$defs/Bytes32" },
+        "url": {
+          "description": "Where to open the WebSocket: `wss://`, a DNS name in lower case, a port unless it is 443, and the `uuid` of the relay as the path.",
+          "type": "string",
+          "maxLength": 320,
+          "pattern": "^wss://([a-z0-9-]+\\.)+[a-z][a-z0-9-]*(:[1-9][0-9]{0,4})?/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "DeviceMapRelayReality": {
+      "description": "A relay that is reached with VLESS + REALITY.",
       "type": "object",
       "required": ["id", "name", "path", "key", "token", "reality", "watch"],
       "properties": {
         "id": { "$ref": "common.schema.json#/$defs/NodeId" },
         "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
-        "path": {
-          "description": "The number of the way over this relay, the same on both of its ends. 1 is the direct way.",
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 250,
-          "x-go-type": "int"
-        },
+        "path": { "$ref": "#/$defs/RelayPath" },
         "key": {
           "description": "The X25519 public key with which devices register, not that of REALITY.",
           "$ref": "common.schema.json#/$defs/Bytes32"

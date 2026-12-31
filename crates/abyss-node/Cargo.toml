@@ -12,9 +12,7 @@ tokio.workspace = true
 tokio-util = { version = "0.7.20", features = ["io"] }
 bytes.workspace = true
 abyss-core = { path = "../abyss-core" }
-abyss-wire = { path = "../abyss-wire" }
 rand.workspace = true
-gcra.workspace = true
 zeroize.workspace = true
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "server-auto", "client-legacy"] }

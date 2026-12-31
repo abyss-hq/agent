@@ -197,7 +197,7 @@ fn resolve(query: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A registered computer with a signed map. Its panel and relay do not
+/// A registered computer with a signed map. Its panel and relays do not
 /// answer, but their names resolve, and Mesh has an interface.
 fn enroll(state: &Path) -> Result<()> {
     let signer = SigningKey::from_bytes(&[52; 32]);
@@ -208,6 +208,12 @@ fn enroll(state: &Path) -> Result<()> {
     map["self"]["key"] = json!(URL_SAFE_NO_PAD.encode(abyss_device::public_key([11; 32])));
     map["relays"][0]["reality"]["address"] = json!(EXITS[0]);
     map["relays"][0]["entrances"] = json!([{"address": "relay.exit.test", "port": 443}]);
+    let other: Value = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.websocket.json"))?;
+    map["relays"]
+        .as_array_mut()
+        .context("relays")?
+        .push(other["relays"][1].clone());
+    map["relays"][1]["url"] = json!("wss://web.exit.test/063a61c3-7635-4a78-af4a-64804a13d619");
     let id = map["self"]["id"].as_str().context("id")?;
     let credentials = json!({
         "url": "https://panel.exit.test", "device_id": id, "network_id": map["network"]["id"],
@@ -278,6 +284,10 @@ impl Drop for Agent {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn contains(all: &[u8], part: &[u8]) -> bool {
+    all.windows(part.len()).any(|w| w == part)
 }
 
 fn until(what: &str, secs: u64, mut done: impl FnMut() -> bool) -> Result<()> {
@@ -508,6 +518,11 @@ END",
         doc["nftables"][1]["counter"]["packets"].as_u64().context("no counter")
     }
 
+    /// The DNS queries that the resolver of the local network has seen.
+    fn asked(&self) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.dir.path().join("lan-dns"))?)
+    }
+
     fn state(&self) -> std::path::PathBuf {
         self.dir.path().join("state")
     }
@@ -670,6 +685,13 @@ fn end_to_end() -> Result<()> {
         ask(&socket, "192.168.1.1:53", &query(5, "a.test"))?.ends_with(&[93, 184, 216, 34]),
         "wrong answer"
     );
+    // The agent asks the system for its own servers. Only the local network
+    // may answer that, or a failed exit would take the relays with it.
+    for name in ["panel.exit.test", "relay.exit.test", "web.exit.test"] {
+        let packet = query(7, name);
+        ask(&socket, "192.168.1.1:53", &packet)?;
+        ensure!(contains(&net.asked()?, &packet), "{name} went through the exit");
+    }
     let mut conn = TcpStream::connect("8.8.8.8:53")?;
     conn.set_read_timeout(Some(PATIENCE))?;
     let packet = query(6, "tcp.test");
@@ -770,11 +792,9 @@ fn end_to_end() -> Result<()> {
     agent.signal("TERM")?;
     direct()?;
     // The agent asked the local network only for its own servers.
-    let asked = std::fs::read(net.dir.path().join("lan-dns"))?;
-    let has = |name: &[u8]| asked.windows(name.len()).any(|w| w == name);
-    for name in [&b"\x03one\x04exit"[..], b"\x05panel\x04exit", b"\x05relay\x04exit"] {
-        ensure!(has(name), "not looked up: {}", String::from_utf8_lossy(name));
-    }
+    let asked = net.asked()?;
+    let has = |name: &[u8]| contains(&asked, name);
+    ensure!(has(b"\x03one\x04exit"), "the exit was not looked up");
     ensure!(
         !has(b"origin") && !has(b"bella") && !has(b"\x01a\x04test"),
         "a name leaked to the local network"

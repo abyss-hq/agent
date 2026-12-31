@@ -26,7 +26,18 @@ const REFRESH_AFTER: Duration = Duration::from_secs(86_400);
 async fn reconnect(handle: DeviceHandle, path: u8) {
     let _ = handle
         .maintain_monitored(path, |relay: DeviceMapRelay, index| async move {
-            let reality = relay.reality;
+            if let Some((host, port, path)) = relay.websocket() {
+                let proxy = abyss_proxy::WebSocket {
+                    server: host.into(),
+                    port,
+                    name: host.into(),
+                    path: path.into(),
+                    uuid: path[1..].parse()?,
+                    roots: Vec::new(),
+                };
+                return proxy.relay_monitored().await;
+            }
+            let reality = relay.reality.context("unknown kind of relay")?;
             let (server, port) = if index == 0 {
                 (reality.address, reality.port)
             } else {
@@ -137,9 +148,10 @@ impl Runtime {
         self.ended = false;
         self.retry = None;
         if let Some(exit) = self.status.exit() {
-            // The relays themselves are always given by address.
             let entrances = map.relays.iter().flat_map(|relay| &relay.entrances);
-            exit.add_names(entrances.map(|entrance| &*entrance.address));
+            let entrances = entrances.map(|entrance| &*entrance.address);
+            let relays = map.relays.iter().filter_map(DeviceMapRelay::websocket);
+            exit.add_names(entrances.chain(relays.map(|(host, ..)| host)));
         }
         if let Some(handle) = &self.handle
             && self.update(handle, &map).await.is_err()

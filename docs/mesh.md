@@ -12,7 +12,8 @@ The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
 It leaves default routes and system DNS unchanged. A selected
 [internet exit](exit.md) takes over both. Each peer has one AmneziaWG
 tunnel across direct UDP and relay paths. A relay lane uses VLESS + REALITY
-with Vision, then the existing Noise registration. A relay transports sealed
+with Vision, or VLESS in a WebSocket at a relay with a `url`, then the
+Noise registration. A relay transports sealed
 datagrams. User-level traffic accounting for Exit nodes excludes relay bytes.
 
 If a signed map moves this computer to another Mesh address, the daemon
@@ -62,6 +63,12 @@ The Relay returns each observation over the registered stream. The device
 matches SEEN to the request, port and sequence. A measurement ends after
 1.5 seconds or when all three ports have answered. Another measurement
 within three seconds can use the same WATCH registration.
+
+A Relay behind a WebSocket has no UDP ports. The device prefers another one
+for WATCH if the peer shares it. Otherwise it offers what it knows without
+an observation: the addresses on its network cards, native global IPv6 and
+a UDP mapping of its router with a public IPv4 address. Two computers behind
+routers without such a mapping then stay on the Relay.
 
 Observations are fresh for 20 seconds from the first ping. Each port rests
 for 65 seconds after its last ping, including through reconnects. At startup
@@ -228,7 +235,7 @@ TUN queues, a real relay and the native REALITY client and server.
 
 ```sh
 cargo test --locked -p abyss-wire -p abyss-mesh -p abyss-device
-cargo test --locked -p abyss-node --test relay
+cargo test --locked -p abyss-relay
 cargo test --locked -p abyssd --test computer
 ```
 

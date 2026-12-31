@@ -1,7 +1,7 @@
 //! Constraints which cannot be expressed by the individual field schemas.
 use std::collections::HashSet;
 
-use crate::{Error, Inbound, Snapshot, SnapshotNode, User, WatchPorts};
+use crate::{Error, Inbound, Relay, Snapshot, SnapshotNode, User, WatchPorts};
 use Error::Invalid;
 
 pub(crate) fn noncanonical(id: &str) -> bool {
@@ -51,6 +51,7 @@ impl Snapshot {
             }
             inbound.check(users)?;
             if let Some(relay) = &node.relay
+                && !relay.has_websocket()
                 && (inbound.port != relay.port
                     || inbound.target != relay.target
                     || inbound.server_names != relay.server_names
@@ -103,6 +104,13 @@ impl Inbound {
     }
 }
 
+impl Relay {
+    /// Whether a server in front of it ends TLS, and devices open a WebSocket.
+    pub fn has_websocket(&self) -> bool {
+        self.transport == "websocket"
+    }
+}
+
 impl WatchPorts {
     pub(crate) fn valid(&self) -> bool {
         (2..=63).contains(&self.to.saturating_sub(self.from))
@@ -114,14 +122,17 @@ impl SnapshotNode {
         let mut ports = HashSet::new();
         let mut ids = HashSet::from(["primary"]);
         if let Some(r) = &self.relay {
-            if !r.watch.valid() || r.token.bytes().all(|b| b == b'A') {
+            if r.watch.as_ref().is_some_and(|w| !w.valid()) || r.token.bytes().all(|b| b == b'A') {
                 return Err(Invalid("relay watch or token"));
             }
             ports.insert(("tcp", r.port));
-            ports.extend((r.watch.from..=r.watch.to).map(|p| ("udp", p)));
+            ports.extend(r.watch.iter().flat_map(|w| w.from..=w.to).map(|p| ("udp", p)));
         }
         if let Some(inbound) = &self.inbound {
-            ports.insert(("tcp", inbound.port));
+            // Only a relay with REALITY shares the port.
+            if !ports.insert(("tcp", inbound.port)) && self.relay.as_ref().is_some_and(Relay::has_websocket) {
+                return Err(Invalid("relay port"));
+            }
             for profile in &inbound.profiles {
                 let proto = if profile.transport.kind == "hysteria2" {
                     "udp"

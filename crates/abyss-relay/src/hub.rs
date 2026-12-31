@@ -1,15 +1,20 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    io,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
-use abyss_wire::{Control, Frame, Key, PRIMARY, queue};
-use tokio::{sync::oneshot, time::Instant};
+#[cfg(not(target_arch = "wasm32"))]
+use abyss_wire::Control;
+use abyss_wire::{Frame, Key, PRIMARY, queue};
+use tokio::sync::oneshot;
 
-use super::{IDLE_TIMEOUT, LIMIT, REPLACED, REVOKED, Relay, SHUTDOWN, Stats, watch::Watch};
-use crate::Traffic;
+#[cfg(not(target_arch = "wasm32"))]
+use super::watch::Watch;
+use super::{
+    IDLE_TIMEOUT, LIMIT, REPLACED, REVOKED, Relay, SHUTDOWN, Stats, Traffic, Transport,
+    clock::{Instant, SystemTime},
+};
 
 const LANES_PER_DEVICE: usize = 8;
 const QUEUE_SIZE: usize = 1024;
@@ -30,6 +35,7 @@ pub(super) struct Hub {
     drops: Drops,
     gone: HashSet<Gone>,
     expiry: VecDeque<(Instant, Gone)>,
+    #[cfg(not(target_arch = "wasm32"))]
     watch: Option<Watch>,
 }
 
@@ -140,13 +146,15 @@ impl Hub {
             drops: Drops::default(),
             gone: HashSet::new(),
             expiry: VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             watch: None,
         }
     }
 
-    pub(super) fn install_watch(&mut self, w: Watch) -> io::Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn install_watch(&mut self, w: Watch) -> std::io::Result<()> {
         if self.stopped {
-            return Err(io::ErrorKind::NotConnected.into());
+            return Err(std::io::ErrorKind::NotConnected.into());
         }
         self.watch = Some(w);
         Ok(())
@@ -160,10 +168,10 @@ impl Hub {
         }
     }
 
-    pub(super) fn stats(&self, rejected: BTreeMap<&'static str, u64>) -> Stats {
+    pub(super) fn stats(&self, transport: Transport, rejected: BTreeMap<&'static str, u64>) -> Stats {
         let mut lanes = BTreeMap::new();
         if !self.clients.is_empty() {
-            lanes.insert("reality", self.connections());
+            lanes.insert(transport.name(), self.connections());
         }
         Stats {
             started_at: self.started_at,
@@ -206,6 +214,7 @@ impl Hub {
         self.authorized = devices.into_iter().collect();
         let revoked: Vec<_> = self.clients.keys().copied().filter(|k| !self.allowed(k)).collect();
         for key in revoked {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(watch) = &self.watch {
                 watch.revoke(&key);
             }
@@ -223,7 +232,10 @@ impl Hub {
         }
         self.gone.clear();
         self.expiry.clear();
-        self.watch = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.watch = None;
+        }
     }
 
     pub(super) fn register(&mut self, relay: Relay, key: Key, lane: u8) -> Result<Registered, u8> {
@@ -285,6 +297,7 @@ impl Hub {
             return;
         };
         if key == self.own {
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(watch) = &self.watch
                 && let Ok(Control::Watch { req }) = Control::decode(&payload)
             {

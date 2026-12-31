@@ -92,7 +92,7 @@ async fn check_client(
     forward: bool,
 ) -> Result<()> {
     let accounts = listener.accounts.clone();
-    let public = public_key(listener.reality.private);
+    let public = public_key(listener.reality.as_ref().unwrap().private);
     let server = listener.bind("127.0.0.1:0".parse()?).await?;
     let forwarder = if forward {
         let mut cfg = ForwardConfig::new(

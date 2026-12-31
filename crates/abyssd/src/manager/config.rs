@@ -14,26 +14,38 @@ pub(super) fn forwards(node: &SnapshotNode) -> impl Iterator<Item = ForwardPath>
         .chain(node.forwards.iter().cloned())
 }
 
-pub(super) fn primary(node: &SnapshotNode) -> bool {
-    node.relay.is_some() || node.inbound.as_ref().is_some_and(|i| !i.paused)
+/// The relay on the primary listener.
+pub(super) fn reality_relay(node: &SnapshotNode) -> Option<&Relay> {
+    node.relay.as_ref().filter(|r| !r.has_websocket())
 }
 
-pub(super) fn needs_keys(node: &SnapshotNode) -> bool {
-    node.has_role("exit_node") || node.has_role("relay")
+/// The relay with a listener of its own, as another server ends TLS for it.
+pub(super) fn websocket_relay(node: &SnapshotNode) -> Option<&Relay> {
+    node.relay.as_ref().filter(|r| r.has_websocket())
+}
+
+pub(super) fn primary(node: &SnapshotNode) -> bool {
+    reality_relay(node).is_some() || node.inbound.as_ref().is_some_and(|i| !i.paused)
+}
+
+pub(super) fn needs_reality(node: &SnapshotNode) -> bool {
+    node.has_role("exit_node") || reality_relay(node).is_some()
 }
 
 pub(super) fn uses_port(node: &SnapshotNode, port: u16, live: &super::Active) -> bool {
     if forwards(node).any(|f| f.network == "tcp" && f.port == port) {
         return true;
     }
+    let relay = |r: &Relay| live.link.is_some() && r.port == port;
+    if websocket_relay(node).is_some_and(relay) {
+        return true;
+    }
     if live.reality.is_none() {
         return false;
     }
-    node.relay
-        .as_ref()
-        .is_some_and(|r| live.link.is_some() && r.port == port)
+    reality_relay(node).is_some_and(relay)
         || node.inbound.as_ref().is_some_and(|i| {
-            (node.relay.is_none() && !i.paused && i.port == port)
+            (reality_relay(node).is_none() && !i.paused && i.port == port)
                 || i.profiles
                     .iter()
                     .any(|p| p.transport.kind != "hysteria2" && p.port == port)
@@ -62,7 +74,7 @@ pub(super) fn reality(node: &SnapshotNode, private: [u8; 32]) -> Option<Reality>
             max_time_diff_sec: i.max_time_diff_sec,
         });
     }
-    node.relay.as_ref().map(|r| Reality {
+    reality_relay(node).map(|r| Reality {
         private,
         short_ids: r.short_ids.clone(),
         names: r.server_names.clone(),
@@ -86,11 +98,16 @@ fn same_settings(old: &Inbound, new: &Inbound, quic: bool) -> bool {
                 && old.max_time_diff_sec == new.max_time_diff_sec)
 }
 
-fn relay(node: &SnapshotNode) -> Option<Relay> {
-    node.relay.clone().map(|r| Relay {
+fn same_relay(old: Option<&Relay>, new: Option<&Relay>) -> bool {
+    let settings = |r: &Relay| Relay {
         devices: Vec::new(),
-        ..r
-    })
+        ..r.clone()
+    };
+    old.map(settings) == new.map(settings)
+}
+
+pub(super) fn same_websocket(old: &SnapshotNode, new: &SnapshotNode) -> bool {
+    same_relay(websocket_relay(old), websocket_relay(new))
 }
 
 pub(super) fn same_primary(old: &SnapshotNode, new: &SnapshotNode) -> bool {
@@ -98,7 +115,7 @@ pub(super) fn same_primary(old: &SnapshotNode, new: &SnapshotNode) -> bool {
         (Some(a), Some(b)) => a.port == b.port && a.transport == b.transport && same_settings(a, b, false),
         (a, b) => a.is_none() && b.is_none(),
     };
-    primary(new) && same_inbound && relay(old) == relay(new)
+    primary(new) && same_inbound && same_relay(reality_relay(old), reality_relay(new))
 }
 
 pub(super) fn same_profile(old: &SnapshotNode, new: &SnapshotNode, p: &Profile) -> bool {

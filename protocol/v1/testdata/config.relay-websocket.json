@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "revision": "0c1d2e3f.8",
+  "generation": 8,
+  "node": {
+    "id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+    "role": "relay",
+    "status": "active",
+    "relay": {
+      "transport": "websocket",
+      "port": 8080,
+      "uuid": "063a61c3-7635-4a78-af4a-64804a13d619",
+      "token": "vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM",
+      "devices": [
+        {
+          "id": "63dfddd6-225b-4770-9b06-2b3a8a68ff7b",
+          "key": "TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc"
+        },
+        {
+          "id": "aeb6663f-b4d9-4aa9-b4b2-1167d00c3254",
+          "key": "Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8"
+        },
+        {
+          "id": "e1748aa7-84af-4533-bf78-44b4d1c9e967",
+          "key": "8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0"
+        }
+      ]
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

@@ -103,7 +103,7 @@
       }
     },
     "NodeConfigSeveral": {
-      "description": "Each role has the settings it has alone. The primary VPN listener and the relay share REALITY with the same `port`, `server_names`, `short_ids` and `target`. The VLESS UUID distinguishes a computer from a VPN app. Forwarding paths have ports of their own. An edge shares TCP port 443 with any other role.",
+      "description": "Each role has the settings it has alone. The primary VPN listener and a relay with REALITY share it with the same `port`, `server_names`, `short_ids` and `target`. The VLESS UUID distinguishes a computer from a VPN app. Forwarding paths have ports of their own. An edge shares TCP port 443 with any other role.",
       "type": "object",
       "required": ["id", "roles", "status"],
       "properties": {
@@ -435,8 +435,12 @@
       "anyOf": [{ "format": "ipv4", "pattern": "^[0-9.]+$" }, { "format": "ipv6", "pattern": "^[0-9a-f:]+$" }]
     },
     "NodeRelay": {
-      "description": "What a relay listens on and for whom. Devices reach it with VLESS + REALITY and prove their WireGuard key inside, so who may connect is `devices` alone; `uuid` and `token` are the same for the whole network.",
+      "description": "What a relay listens on and for whom. Devices prove their WireGuard key inside of the connection, so who may connect is `devices` alone; `uuid` and `token` are the same for the whole network.",
       "x-go-name": "Relay",
+      "oneOf": [{ "$ref": "#/$defs/NodeRelayReality" }, { "$ref": "#/$defs/NodeRelayWebSocket" }]
+    },
+    "NodeRelayReality": {
+      "description": "A relay that devices reach with VLESS + REALITY at its own address.",
       "type": "object",
       "required": ["port", "server_names", "short_ids", "target", "uuid", "token", "watch", "s4", "devices"],
       "properties": {
@@ -451,13 +455,32 @@
         },
         "watch": { "$ref": "common.schema.json#/$defs/WatchPorts" },
         "s4": { "$ref": "common.schema.json#/$defs/AwgS4" },
-        "devices": {
-          "description": "The devices that may use the relay, sorted by `id`: those of members in status `active` or `on_hold`. A change never restarts anything: who is gone loses the connection, the others keep theirs.",
-          "type": "array",
-          "items": { "$ref": "#/$defs/NodeRelayDevice" },
-          "maxItems": 1000
-        }
+        "devices": { "$ref": "#/$defs/NodeRelayDevices" }
       }
+    },
+    "NodeRelayWebSocket": {
+      "description": "A relay behind a server that ends TLS for it: a hosting platform, a reverse proxy or a Cloudflare Worker. Devices open a WebSocket at `/<uuid>` and send VLESS inside, without a flow. It sees no UDP, so it cannot help them to find a direct path.",
+      "type": "object",
+      "required": ["transport", "port", "uuid", "token", "devices"],
+      "properties": {
+        "transport": { "const": "websocket" },
+        "port": {
+          "description": "The TCP port for HTTP without TLS, no other role has it. A Worker has none and ignores it.",
+          "$ref": "common.schema.json#/$defs/Port"
+        },
+        "uuid": { "description": "The path of the WebSocket and the credential of VLESS inside.", "$ref": "#/$defs/VlessUuid" },
+        "token": {
+          "description": "What a device has to know to register, besides its key.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "devices": { "$ref": "#/$defs/NodeRelayDevices" }
+      }
+    },
+    "NodeRelayDevices": {
+      "description": "The devices that may use the relay, sorted by `id`: those of members in status `active` or `on_hold`. A change never restarts anything: who is gone loses the connection, the others keep theirs.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/NodeRelayDevice" },
+      "maxItems": 1000
     },
     "NodeRelayDevice": {
       "description": "One device that may use a relay.",

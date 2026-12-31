@@ -3,16 +3,36 @@
 use super::*;
 use std::collections::BTreeSet;
 
+fn serve(hub: &Relay) -> RelayHandler {
+    let hub = hub.clone();
+    Arc::new(move |stream| {
+        let hub = hub.clone();
+        Box::pin(async move { Ok(hub.serve(stream).await?) })
+    })
+}
+
 impl Manager {
     pub(super) async fn stop_primary(&mut self) {
-        if let Some(r) = self.live.relay.take() {
+        let relay = self.live.relay.take_if(|_| self.live.websocket.is_none());
+        let server = self.live.primary.take();
+        self.stop_listener(server, relay).await;
+    }
+
+    pub(super) async fn stop_websocket(&mut self) {
+        let server = self.live.websocket.take();
+        let relay = self.live.relay.take_if(|_| server.is_some());
+        self.stop_listener(server, relay).await;
+    }
+
+    async fn stop_listener(&mut self, server: Option<Server>, relay: Option<Relay>) {
+        if let Some(r) = &relay {
             r.shutdown();
-            if let Some(s) = self.live.primary.take() {
-                s.shutdown().await;
-            }
-            self.relay_bytes += r.take_usage();
-        } else if let Some(s) = self.live.primary.take() {
+        }
+        if let Some(s) = server {
             s.shutdown().await;
+        }
+        if let Some(r) = relay {
+            self.relay_bytes += r.take_usage();
         }
     }
 
@@ -22,6 +42,8 @@ impl Manager {
         };
         let keep_primary =
             config::same_primary(previous, node) && self.live.primary.as_ref().is_some_and(Server::is_running);
+        let keep_websocket =
+            config::same_websocket(previous, node) && self.live.websocket.as_ref().is_some_and(Server::is_running);
         let keep: BTreeSet<_> = node
             .inbound
             .iter()
@@ -37,6 +59,9 @@ impl Manager {
             self.stop_primary().await;
         } else if let Some(primary) = &self.live.primary {
             primary.set_exit(node.inbound.as_ref().is_some_and(|i| !i.paused));
+        }
+        if !keep_websocket {
+            self.stop_websocket().await;
         }
         let stopped = |id: &String, s: &mut Server| !keep.contains(id.as_str()) || !s.is_running();
         for (_, server) in self.live.profiles.extract_if(.., stopped) {
@@ -71,11 +96,11 @@ impl Manager {
         if !config::primary(node) {
             return Ok(());
         }
-        if let Some(relay) = &self.live.relay {
-            relay.set_devices(devices);
-            return Ok(());
-        }
+        let settings = config::reality_relay(node);
         if self.live.primary.is_some() {
+            if let Some(relay) = self.live.relay.as_ref().filter(|_| settings.is_some()) {
+                relay.set_devices(devices);
+            }
             return Ok(());
         }
         let mut listener = Listener::new(reality, self.accounts.clone());
@@ -86,29 +111,40 @@ impl Manager {
             inbound.port
         } else {
             listener.exit = false;
-            node.relay.as_ref().context("missing relay")?.port
+            settings.context("missing relay")?.port
         };
         let mut relay = None;
-        if let Some(r) = &node.relay {
-            let key = self.live.link.context("link.key")?;
-            let hub = Relay::new(key, decode_key(&r.token)?, devices)?;
-            hub.watch_or_retry(self.opts.listen, r.watch.from, r.watch.to, r.s4.try_into()?)
-                .await?;
-            relay = Some(hub.clone());
-            listener.relay = Some((
-                r.uuid.parse()?,
-                Arc::new(move |stream| {
-                    let hub = hub.clone();
-                    Box::pin(async move {
-                        hub.serve(stream).await?;
-                        Ok(())
-                    })
-                }),
-            ));
+        if let Some(r) = settings {
+            let hub = self.hub(abyss_relay::Transport::Reality, r, devices)?;
+            if let Some(w) = &r.watch {
+                hub.watch_or_retry(self.opts.listen, w.from, w.to, r.s4.try_into()?)
+                    .await?;
+            }
+            listener.relay = Some((r.uuid.parse()?, serve(&hub)));
+            relay = Some(hub);
         }
         let server = self.listen(listener, port).await?;
         self.live.primary = Some(server);
-        self.live.relay = relay;
+        if settings.is_some() {
+            self.live.relay = relay;
+        }
+        Ok(())
+    }
+
+    fn hub(&self, transport: abyss_relay::Transport, r: &api::Relay, devices: Vec<[u8; 32]>) -> Result<Relay> {
+        let key = self.live.link.context("link.key")?;
+        Ok(Relay::new(transport, key, decode_key(&r.token)?, devices)?)
+    }
+
+    async fn websocket(&mut self, r: &api::Relay, devices: Vec<[u8; 32]>) -> Result<()> {
+        if let Some(hub) = self.live.relay.as_ref().filter(|_| self.live.websocket.is_some()) {
+            hub.set_devices(devices);
+            return Ok(());
+        }
+        let hub = self.hub(abyss_relay::Transport::WebSocket, r, devices)?;
+        let listener = Listener::websocket(format!("/{}", r.uuid), r.uuid.parse()?, serve(&hub))?;
+        self.live.websocket = Some(self.listen(listener, r.port).await?);
+        self.live.relay = Some(hub);
         Ok(())
     }
 
@@ -172,6 +208,11 @@ impl Manager {
         let mut failed = vec![];
         if self.prepare_edge(node).await.is_err() {
             failed.push(self.opts.edge_port);
+        }
+        if let Some(r) = config::websocket_relay(node).filter(|_| self.live.link.is_some())
+            && self.websocket(r, devices.clone()).await.is_err()
+        {
+            failed.push(r.port);
         }
         if let Some(reality) = self.live.reality.clone() {
             if self.primary(node, reality.clone(), devices).await.is_err() {

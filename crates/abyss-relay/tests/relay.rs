@@ -3,7 +3,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use abyss_node::{Traffic, relay::Relay};
+use abyss_relay::{Relay, Traffic, Transport};
 use abyss_wire::stream::{read_frame, write_frame};
 use abyss_wire::{
     Control, Frame, Key, PRIMARY, link,
@@ -23,7 +23,7 @@ const TOKEN: Key = [0x45; 32];
 const WAIT: Duration = Duration::from_secs(3);
 
 fn relay() -> Relay {
-    Relay::new(RELAY, TOKEN, [public_key(A), public_key(B)]).unwrap()
+    Relay::new(Transport::Reality, RELAY, TOKEN, [public_key(A), public_key(B)]).unwrap()
 }
 
 fn now() -> i64 {
@@ -40,8 +40,12 @@ async fn socket(relay: &Relay) -> DuplexStream {
 }
 
 async fn connect(relay: &Relay, private: Key, lane: u8) -> DuplexStream {
+    connect_over(relay, Transport::Reality, private, lane).await
+}
+
+async fn connect_over(relay: &Relay, transport: Transport, private: Key, lane: u8) -> DuplexStream {
     let mut client = socket(relay).await;
-    let (pending, hello) = link::begin(private, public_key(RELAY), TOKEN, lane, now()).unwrap();
+    let (pending, hello) = link::begin(transport, private, public_key(RELAY), TOKEN, lane, now()).unwrap();
     write_frame(&mut client, &Frame::Hello(hello)).await.unwrap();
     let Frame::Welcome(welcome) = next(&mut client).await else {
         panic!("expected welcome")
@@ -165,7 +169,7 @@ async fn replacement_revocation_and_offline_throttling() {
 #[tokio::test]
 async fn unauthorized_and_replayed_hellos_never_register() {
     let r = relay();
-    let (pending, hello) = link::begin(A, public_key(RELAY), TOKEN, 1, now()).unwrap();
+    let (pending, hello) = link::begin(Transport::Reality, A, public_key(RELAY), TOKEN, 1, now()).unwrap();
     let mut a = socket(&r).await;
     let hello = Frame::Hello(hello);
     write_frame(&mut a, &hello).await.unwrap();
@@ -176,16 +180,16 @@ async fn unauthorized_and_replayed_hellos_never_register() {
     let mut repeat = socket(&r).await;
     write_frame(&mut repeat, &hello).await.unwrap();
     let mut unknown = socket(&r).await;
-    let (_, bad) = link::begin([0x71; 32], public_key(RELAY), TOKEN, 2, now()).unwrap();
+    let (_, bad) = link::begin(Transport::Reality, [0x71; 32], public_key(RELAY), TOKEN, 2, now()).unwrap();
     write_frame(&mut unknown, &Frame::Hello(bad)).await.unwrap();
     let mut stale = socket(&r).await;
-    let (_, old) = link::begin(A, public_key(RELAY), TOKEN, 2, now() - 30_000).unwrap();
+    let (_, old) = link::begin(Transport::Reality, A, public_key(RELAY), TOKEN, 2, now() - 30_000).unwrap();
     write_frame(&mut stale, &Frame::Hello(old)).await.unwrap();
     let mut future = socket(&r).await;
-    let (_, early) = link::begin(A, public_key(RELAY), TOKEN, 2, now() + 300_000).unwrap();
+    let (_, early) = link::begin(Transport::Reality, A, public_key(RELAY), TOKEN, 2, now() + 300_000).unwrap();
     write_frame(&mut future, &Frame::Hello(early)).await.unwrap();
     let mut wrong = socket(&r).await;
-    let (_, bad_token) = link::begin(A, public_key(RELAY), [55; 32], 2, now()).unwrap();
+    let (_, bad_token) = link::begin(Transport::Reality, A, public_key(RELAY), [55; 32], 2, now()).unwrap();
     write_frame(&mut wrong, &Frame::Hello(bad_token)).await.unwrap();
     let mut clients = [repeat, unknown, stale, future, wrong];
     for c in &mut clients {
@@ -457,4 +461,55 @@ async fn watch_ignores_unknown_probes_and_unauthorized_devices() {
     assert!(timeout(Duration::from_millis(60), read_frame(&mut a)).await.is_err());
     assert_eq!(seen(&mut a, &mut keys, port, 12).await, 1);
     relay.shutdown();
+}
+
+/// A platform keeps what a device has not read, so writing never blocks.
+#[tokio::test]
+async fn a_websocket_carries_only_what_the_device_has_acknowledged() {
+    let r = Relay::new(Transport::WebSocket, RELAY, TOKEN, [public_key(A), public_key(B)]).unwrap();
+    let mut a = connect_over(&r, Transport::WebSocket, A, 1).await;
+    let mut b = connect_over(&r, Transport::WebSocket, B, 1).await;
+    let frame = Frame::Send {
+        key: public_key(B),
+        flags: 0,
+        lane: 0,
+        payload: vec![1; 2048],
+    };
+    let flood = 1500;
+    let sender = tokio::spawn(async move {
+        for _ in 0..flood {
+            write_frame(&mut a, &frame).await.unwrap();
+        }
+        a
+    });
+    let mut tokens = Vec::new();
+    let mut received = 0;
+    while let Ok(frame) = timeout(Duration::from_millis(500), read_frame(&mut b)).await {
+        match frame.unwrap() {
+            Frame::Recv { payload, .. } => received += payload.len(),
+            Frame::Ping(token) => tokens.push(token),
+            _ => {}
+        }
+    }
+    assert!(received.abs_diff(1 << 20) < 65536, "{received}");
+    let _a = sender.await.unwrap();
+    // One acknowledgement of the last PING covers all before it.
+    write_frame(&mut b, &Frame::Pong(*tokens.last().unwrap()))
+        .await
+        .unwrap();
+    assert!(matches!(next(&mut b).await, Frame::Recv { .. }));
+    r.shutdown();
+}
+
+#[tokio::test]
+async fn a_registration_is_bound_to_what_carries_it() {
+    let r = Relay::new(Transport::WebSocket, RELAY, TOKEN, [public_key(A)]).unwrap();
+    let mut a = socket(&r).await;
+    let (_, hello) = link::begin(Transport::Reality, A, public_key(RELAY), TOKEN, 1, now()).unwrap();
+    write_frame(&mut a, &Frame::Hello(hello)).await.unwrap();
+    assert!(timeout(Duration::from_millis(100), read_frame(&mut a)).await.is_err());
+    assert_eq!(r.stats().rejected["noise"], 1);
+    connect_over(&r, Transport::WebSocket, A, 1).await;
+    assert_eq!(r.stats().lanes, [("websocket", 1)].into());
+    r.shutdown();
 }

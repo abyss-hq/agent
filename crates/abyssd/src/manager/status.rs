@@ -98,7 +98,7 @@ impl Manager {
         }
         let edge = node.edge.is_some()
             || self.opts.acme_directory.is_some() && self.live.quic.values().any(|q| !q.name.is_empty());
-        let active = primary || edge || profiles.iter().any(|p| p.ready);
+        let active = primary || edge || self.live.websocket.is_some() || profiles.iter().any(|p| p.ready);
         let listening = active
             && self.live.healthy()
             && self.live.error.is_empty()

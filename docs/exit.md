@@ -28,7 +28,7 @@ Only these packets leave the computer outside of the tunnel to the exit:
 
 The local network, including printers and the router, is not reachable. Neither are sockets bound to a network card, and connections from before the switch are cut off. ICMP does not pass an exit, so `ping` to the internet fails. QUIC on UDP port 443 is dropped and browsers use TCP instead. IPv6 works if the exit has it. Otherwise names resolve to IPv4 only.
 
-DNS queries of all applications go through the exit to 1.1.1.1, or to 9.9.9.9 if the first one is slow. The resolver of the local network sees only the names of the panel, of the exits and of the entrances to relays.
+DNS queries of all applications go through the exit to 1.1.1.1, or to 9.9.9.9 if the first one is slow. The resolver of the local network sees only the names of the panel, of the exits, of the relays with a WebSocket and of the entrances to the others.
 
 The block does not depend on the running agent. It stays when the exit fails, when the agent stops or crashes, when the panel removes this computer and after a reboot. On Linux the unit `abyssd-guard.service` restores it before the network starts. The agent repairs rules that another program has removed, a flushed firewall at once and policy routes within 10 seconds. A damaged choice on disk counts as protected.
 

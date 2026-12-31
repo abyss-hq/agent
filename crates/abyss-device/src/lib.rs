@@ -410,7 +410,7 @@ impl Device {
                 || !self.map.relays.iter().any(|old| {
                     old.path == relay.path
                         && old.key == relay.key
-                        && old.reality.address == relay.reality.address
+                        && old.reality.as_ref().map(|r| &r.address) == relay.reality.as_ref().map(|r| &r.address)
                         && old.watch == relay.watch
                 })
             {

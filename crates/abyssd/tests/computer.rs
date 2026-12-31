@@ -1,9 +1,9 @@
 use abyss_core::StateDir;
 use abyss_device::{Device, DeviceHandle, public_key};
-use abyss_node::relay::Relay;
 use abyss_panel::{Client, DeviceCredentials};
 use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay};
 use abyss_proxy::{Access, Accounts, Listener, Reality};
+use abyss_relay::{Relay, Transport};
 use abyssd::{cli::RuntimeStatus, computer};
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -25,7 +25,7 @@ fn now() -> u64 {
 }
 
 async fn attach(handle: DeviceHandle, relay: DeviceMapRelay) {
-    let settings = relay.reality;
+    let settings = relay.reality.unwrap();
     let client = abyss_proxy::Client {
         server: settings.address,
         port: settings.port,
@@ -48,7 +48,12 @@ struct Pair {
 
 impl Pair {
     async fn new() -> Result<Self> {
-        let hub = Relay::new([33; 32], [44; 32], [public_key([11; 32]), public_key([22; 32])])?;
+        let hub = Relay::new(
+            Transport::Reality,
+            [33; 32],
+            [44; 32],
+            [public_key([11; 32]), public_key([22; 32])],
+        )?;
         let secret = abyss_proxy::new_key();
         let uuid = Uuid::new_v4();
         let reality = Reality {
@@ -95,12 +100,13 @@ impl Pair {
         let relay = &mut map.relays[0];
         relay.key = URL_SAFE_NO_PAD.encode(public_key([33; 32]));
         relay.token = URL_SAFE_NO_PAD.encode([44; 32]);
-        relay.reality.server_name = "test.example".into();
-        relay.reality.short_id = "aabb".into();
-        relay.reality.public_key = abyss_proxy::public_key(self.secret);
-        relay.reality.uuid = self.uuid.to_string();
-        relay.reality.address = "127.0.0.1".into();
-        relay.reality.port = self.server.local_addr().port();
+        let reality = relay.reality.as_mut().unwrap();
+        reality.server_name = "test.example".into();
+        reality.short_id = "aabb".into();
+        reality.public_key = abyss_proxy::public_key(self.secret);
+        reality.uuid = self.uuid.to_string();
+        reality.address = "127.0.0.1".into();
+        reality.port = self.server.local_addr().port();
         Ok(map)
     }
 }
@@ -481,7 +487,7 @@ async fn kernel_tun_through_reality_and_relay() -> Result<()> {
             &map.peers[0].key,
             &map.relays[0].key,
             &map.relays[0].token,
-            &map.relays[0].reality.uuid,
+            &map.relays[0].reality.as_ref().unwrap().uuid,
         ] {
             assert!(!snapshot.to_string().contains(secret));
         }
@@ -509,7 +515,7 @@ async fn kernel_tun_through_reality_and_relay() -> Result<()> {
         );
         config.allow_private = true;
         let forwarder = Forwarder::start(config).await?;
-        map.relays[0].reality.address = "127.0.0.2".into();
+        map.relays[0].reality.as_mut().unwrap().address = "127.0.0.2".into();
         map.relays[0].entrances = serde_json::from_value(json!([{
             "address":"127.0.0.1","port":forwarder.local_addr().port(),
         }]))?;

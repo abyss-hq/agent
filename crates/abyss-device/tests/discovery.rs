@@ -73,20 +73,32 @@ impl Link {
                 watches.push(socket);
             }
             if watches.len() == usize::from(count) {
-                map.relays[0].watch.from = port;
-                map.relays[0].watch.to = last;
+                map.relays[0].watch.as_mut().unwrap().from = port;
+                map.relays[0].watch.as_mut().unwrap().to = last;
                 break;
             }
         }
         assert_eq!(watches.len(), usize::from(count));
-        map.relays[0].reality.address = relay.to_string();
+        map.relays[0].reality.as_mut().unwrap().address = relay.to_string();
+        Self::open(map, watches, addr).await
+    }
+    /// The relay is behind a server that passes on nothing but WebSockets.
+    async fn without_udp(addr: Ipv4Addr) -> Self {
+        let mut map = fixture();
+        let relay = &mut map.relays[0];
+        relay.reality = None;
+        relay.watch = None;
+        relay.url = "wss://relay.example.com/063a61c3-7635-4a78-af4a-64804a13d619".into();
+        Self::open(map, Vec::new(), addr).await
+    }
+    async fn open(map: DeviceMap, watches: Vec<UdpSocket>, addr: Ipv4Addr) -> Self {
         let device = Device::new([11; 32], &map).unwrap();
         let handle = device.handle();
         let (input, rx) = mpsc::channel(10);
         let (tx, output) = mpsc::channel(10);
         let socket = UdpSocket::bind((addr, 0)).await.unwrap();
         tokio::spawn(device.run(socket, rx, tx));
-        let stream = Self::attach(&handle).await;
+        let stream = Self::attach(&handle, &map).await;
         Self {
             map,
             handle,
@@ -98,7 +110,12 @@ impl Link {
             _output: output,
         }
     }
-    async fn attach(handle: &DeviceHandle) -> DuplexStream {
+    async fn attach(handle: &DeviceHandle, map: &DeviceMap) -> DuplexStream {
+        let transport = if map.relays[0].url.is_empty() {
+            link::Transport::Reality
+        } else {
+            link::Transport::WebSocket
+        };
         let (mut stream, client) = duplex(32768);
         let link = handle.clone();
         let started = now().as_millis() as i64;
@@ -106,7 +123,7 @@ impl Link {
         let Frame::Hello(hello) = read_frame(&mut stream).await.unwrap() else {
             panic!("HELLO")
         };
-        let mut server = link::Server::new([33; 32], [44; 32], started).unwrap();
+        let mut server = link::Server::new(transport, [33; 32], [44; 32], started).unwrap();
         let (_, welcome) = server
             .accept(&hello, now().as_millis() as i64, |k| *k == public_key([11; 32]))
             .unwrap();
@@ -119,7 +136,7 @@ impl Link {
         while self.handle.status().await.unwrap().relays != 0 {
             sleep(Duration::from_millis(20)).await;
         }
-        self.stream = Self::attach(&self.handle).await;
+        self.stream = Self::attach(&self.handle, &self.map).await;
         while self.handle.status().await.unwrap().relays == 0 {
             sleep(Duration::from_millis(20)).await;
         }
@@ -640,6 +657,32 @@ async fn ipv6_local_candidate_when_ipv4_watch_is_unavailable() {
     .unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "needs an isolated network namespace with a dual-stack test link, see docs/mesh.md"]
+async fn a_neighbor_is_found_over_a_relay_that_sees_no_udp() {
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net").unwrap(),
+        std::fs::read_link("/proc/1/ns/net").unwrap(),
+        "use unshare -n"
+    );
+    timeout(Duration::from_secs(6), async {
+        let mut lane = Link::without_udp(Ipv4Addr::UNSPECIFIED).await;
+        lane.wake().await;
+        let call = lane.call().await;
+        assert_eq!(call.nat, 0);
+        let lan = |a: &(u8, SocketAddr)| (a.0, a.1.ip()) == (4, "10.12.13.14".parse().unwrap());
+        assert!(call.addresses.iter().any(lan) && call.addresses.iter().all(|a| a.0 == 4));
+        let peer = UdpSocket::bind("10.12.13.15:0").await.unwrap();
+        let mut remote = response(&call, peer.local_addr().unwrap(), 0);
+        remote.addresses[0].0 = 4;
+        lane.answer(remote).await;
+        lane.prove(&peer).await;
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn unanswered_call_reports_retry_without_publishing_an_address() {
     timeout(Duration::from_secs(7), async {
@@ -727,7 +770,7 @@ async fn a_call_sent_over_one_relay_can_be_answered_on_another() {
         let Frame::Hello(hello) = read_frame(&mut stream).await.unwrap() else {
             panic!("HELLO")
         };
-        let mut server = link::Server::new([55; 32], [44; 32], 0).unwrap();
+        let mut server = link::Server::new(link::Transport::Reality, [55; 32], [44; 32], 0).unwrap();
         let (_, welcome) = server
             .accept(&hello, now().as_millis() as i64, |k| *k == public_key([11; 32]))
             .unwrap();

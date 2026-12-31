@@ -11,13 +11,14 @@ use abyss_core::StateDir;
 use abyss_node::{
     edge::{EdgeConfig, EdgeService},
     forwarder::{ForwardConfig, Forwarder, Protocol},
-    relay::Relay,
 };
 use abyss_panel::{Client, Credentials};
 use abyss_protocol::{self as api, Report, ReportProfile, ReportRole, Snapshot, SnapshotNode};
 use abyss_proxy::{
-    self as proxy, Access, Accounts, Egress, Hysteria, Listener, Reality, Server, Transport, decode_key, public_key,
+    self as proxy, Access, Accounts, Egress, Hysteria, Listener, Reality, RelayHandler, Server, Transport, decode_key,
+    public_key,
 };
+use abyss_relay::Relay;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -105,6 +106,7 @@ struct Active {
     shape: Option<SnapshotNode>,
     inbound: api::ReportInbound,
     primary: Option<Server>,
+    websocket: Option<Server>,
     profiles: BTreeMap<String, Server>,
     quic: BTreeMap<String, Quic>,
     forward: BTreeMap<String, Forwarder>,
@@ -120,7 +122,10 @@ struct Active {
 
 impl Active {
     fn healthy(&self) -> bool {
-        self.primary.as_ref().is_none_or(Server::is_running)
+        [&self.primary, &self.websocket]
+            .into_iter()
+            .flatten()
+            .all(Server::is_running)
             && self.profiles.values().all(Server::is_running)
             && self
                 .quic
@@ -190,6 +195,7 @@ impl Manager {
 
     async fn close_ports(&mut self) {
         self.retire_edge().await;
+        self.stop_websocket().await;
         self.stop_primary().await;
         let old = std::mem::take(&mut self.live);
         if let Some(shared) = old.shared {
@@ -247,35 +253,30 @@ impl Manager {
         if !node.has_role("relay") {
             self.live.link = None;
         }
-        if !config::needs_keys(node) {
-            self.live.reality = None;
-            return Ok(None);
-        }
-        let previous = self.live.reality.as_ref().map(|r| r.private);
+        let previous = self.live.reality.take().map(|r| r.private);
+        let previous = previous.filter(|_| config::needs_reality(node));
         let needs_link = node.has_role("relay") && self.live.link.is_none();
-        if let Some(key) = previous
-            && !needs_link
-        {
-            self.live.reality = config::reality(node, key);
+        let needs_reality = config::needs_reality(node) && previous.is_none();
+        self.live.reality = previous.and_then(|key| config::reality(node, key));
+        if !needs_link && !needs_reality {
             return Ok(None);
         }
         let _guard = self.state.lock()?;
         self.check_identity()?;
-        let key = if let Some(key) = previous {
-            key
-        } else if let Ok(key) = keys::get(&self.state, "reality.key", &node.id) {
-            key
-        } else {
-            return Ok(Some("cannot load reality.key"));
-        };
+        let mut key = previous;
+        if needs_reality {
+            let Ok(new) = keys::get(&self.state, "reality.key", &node.id) else {
+                return Ok(Some("cannot load reality.key"));
+            };
+            key = Some(new);
+        }
         if needs_link {
             let Ok(link) = keys::get(&self.state, "link.key", &node.id) else {
-                self.live.reality = previous.and_then(|key| config::reality(node, key));
                 return Ok(Some("cannot load link.key"));
             };
             self.live.link = Some(link);
         }
-        self.live.reality = config::reality(node, key);
+        self.live.reality = key.and_then(|key| config::reality(node, key));
         Ok(None)
     }
 
@@ -417,8 +418,11 @@ impl Runtime for Manager {
     }
 
     fn reportable(&self) -> bool {
-        self.applied
-            && (!self.live.inbound.public_key.is_empty() || !self.live.shape.as_ref().is_some_and(config::needs_keys))
+        let missing = |node: &SnapshotNode| {
+            config::needs_reality(node) && self.live.inbound.public_key.is_empty()
+                || config::websocket_relay(node).is_some() && self.live.inbound.link_key.is_empty()
+        };
+        self.applied && !self.live.shape.as_ref().is_some_and(missing)
     }
 
     fn health_changed(&self) -> bool {

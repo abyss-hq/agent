@@ -26,8 +26,9 @@ Devices of a mesh speak AmneziaWG to each other: WireGuard with random bytes in 
 numbers and hidden headers. A packet goes one of two ways:
 
 - **directly**, as a UDP datagram from device to device;
-- **through a relay**, in a frame of a **lane**: a connection of VLESS + REALITY from the device to the relay. A device
-  may have several at a relay, each with a number from 1 to 255. The first has the `path` of the relay in the map.
+- **through a relay**, in a frame of a **lane**: a connection of VLESS from the device to the relay, over REALITY or over
+  a WebSocket. A device may have several at a relay, each with a number from 1 to 255. The first has the `path` of the
+  relay in the map.
 
 The junk packets that AmneziaWG puts in front of a handshake go the direct way only.
 
@@ -36,8 +37,15 @@ whom.
 
 ## Frames
 
-A lane is the stream inside of one VLESS connection with the flow `xtls-rprx-vision`. The destination in the VLESS
-request means nothing: every stream leads to the relay. The stream is a row of frames.
+A lane is the stream inside of one VLESS connection. The destination in the VLESS request means nothing: every stream
+leads to the relay.
+
+- Over REALITY the connection has the flow `xtls-rprx-vision`.
+- A relay with a `url` has a server in front that ends TLS: a hosting platform, a reverse proxy or a Cloudflare Worker.
+  The device opens a WebSocket at the `url` with HTTP/1.1 and sends the VLESS request inside, without a flow. The `uuid`
+  in the path is that of the request too. The stream is in the binary messages; where one of them ends means nothing.
+
+The stream is a row of frames.
 
 ```
 len u16 | type u8 | body
@@ -78,6 +86,10 @@ to 10 seconds, longer each time.
 Each side sends a PING when it has sent nothing for the keepalive of the WELCOME, 5 seconds, and gives the connection up
 when nothing has come for three times that. Any frame counts as something. A PONG has the token of its PING.
 
+A server in front takes what a relay writes, whether the device reads it or not. So on a WebSocket the relay also sends
+a PING behind every 64 KiB, and stops while more than 1 MiB is without a PONG. What comes meanwhile waits in the queue
+of the lane.
+
 These end the connection, for a relay with CLOSE 3: a length of 0 or over 2083, a body shorter than its type wants, an
 empty payload, a type the receiver does not know, one that only the other side sends, and a second HELLO or WELCOME.
 Bytes behind the body of a CLOSE or a PEER_GONE are ignored.
@@ -95,7 +107,7 @@ responder the relay with its lane key.
 psk      = HKDF(token, relay key, "abyss/v1 psk", 32)
 mask     = HKDF(token, relay key, "abyss/v1 mask", 32)
 R        = 16 random bytes, new for every HELLO
-prologue = "abyss-link/1" ‖ 0x00 ‖ transport u8 ‖ R          the transport of REALITY is 2
+prologue = "abyss-link/1" ‖ 0x00 ‖ transport u8 ‖ R          the transport of REALITY is 2, of a WebSocket 3
 stream   = ChaCha20 with the key mask, the nonce R[0:12] and the counter 0, 64 bytes
 ```
 
@@ -171,7 +183,8 @@ and so is a type the receiver does not know. The types 1 to 7 are reserved.
 | `0x08` WATCH | device | none: "I am about to ping your watch ports"                                            |
 | `0x09` SEEN  | relay  | `port u8 \| address [19] \| sequence u32`: a ping came to this port, from this address |
 
-A relay has 3 to 64 **watch ports**, UDP, at the address of its lanes. They tell a device how the internet sees its
+A relay with REALITY has 3 to 64 **watch ports**, UDP, at the address of its lanes. One behind a WebSocket has none and
+drops a WATCH. They tell a device how the internet sees its
 socket: it sends a WATCH, then [pings](#probes) from the socket of its direct path to some of the ports, and the relay
 says on the lane what it saw. `port` counts from the first watch port, the sequence is that of the ping, the request
 that of the WATCH. Nothing ever leaves a watch port, whatever comes there. After a WATCH the relay listens for 5

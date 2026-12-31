@@ -3,10 +3,11 @@
 //! no user data until two independent replies arrive from that exact socket.
 mod attempt;
 use super::{
-    Device, Endpoint, Message, Path, monotonic,
-    rendezvous::{Target, View},
+    Device, Endpoint, Lane, Message, Path, monotonic,
+    rendezvous::{Target, View, Watch},
     unix,
 };
+use abyss_mesh::paths::Paths;
 use abyss_wire::{
     Key,
     probe::{Kind, Offer},
@@ -14,6 +15,7 @@ use abyss_wire::{
 use attempt::Attempt;
 use gcra::{GcraError, GcraState, RateLimit};
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     time::{Duration, Instant},
 };
@@ -329,7 +331,7 @@ impl Device {
                 && active < MAX_ACTIVE
                 && discovery.next_call.is_none_or(|t| now >= t)
                 && !paths.direct_up()
-                && let Some(relay) = paths.best_relay(now, |id| self.lanes.contains_key(&id))
+                && let Some(relay) = observer(paths, &self.lanes, &self.watches, now)
                 && discovery.may_attempt(now)
             {
                 discovery.looking = Some(relay);
@@ -637,7 +639,7 @@ impl Device {
                         if !discovery.active() && (active >= MAX_ACTIVE || !discovery.may_attempt(now)) {
                             return;
                         }
-                        let Some(relay) = p.peer.paths.best_relay(now, |id| self.lanes.contains_key(&id)) else {
+                        let Some(relay) = observer(&p.peer.paths, &self.lanes, &self.watches, now) else {
                             return;
                         };
                         p.peer.paths.called(now);
@@ -662,6 +664,14 @@ impl Device {
         }
     }
 }
+/// The relay to ask for our address: one that sees UDP, if the peer has any.
+fn observer(paths: &Paths, lanes: &HashMap<u8, Lane>, watches: &HashMap<u8, Watch>, now: Instant) -> Option<u8> {
+    let sees = |id: &u8| watches.get(id).is_some_and(Watch::sees_udp);
+    paths
+        .best_relay(now, |id| lanes.contains_key(&id) && sees(&id))
+        .or_else(|| paths.best_relay(now, |id| lanes.contains_key(&id)))
+}
+
 fn public_key_less(own: &str, other: Key) -> bool {
     super::key(own).is_ok_and(|k| k < other)
 }

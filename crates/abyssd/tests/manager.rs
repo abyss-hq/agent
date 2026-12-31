@@ -2,21 +2,27 @@
 mod panel;
 
 use abyss_core::StateDir;
-use abyss_protocol::{self as api, Snapshot};
+use abyss_device::{Device, DeviceHandle, public_key};
+use abyss_protocol::{self as api, DeviceMap, Snapshot};
 use abyss_proxy::{self as proxy, DomainList, decode_key};
 use abyssd::{
     control::Runtime,
     manager::{Manager, Options},
 };
 use anyhow::{Result, bail};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    time::{Duration, timeout},
+    sync::mpsc,
+    task::JoinSet,
+    time::{Duration, sleep, timeout},
 };
+use uuid::Uuid;
+
 const LOCAL: &str = "127.0.0.1:0";
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -155,6 +161,178 @@ async fn revoke_disable_and_release_exit_identity() -> Result<()> {
     Ok(())
 }
 
+/// End TLS for `relay.example.com` in front of a port of this node.
+async fn tls_server(origin: u16, tasks: &mut JoinSet<()>) -> Result<(u16, Vec<u8>)> {
+    use tokio_rustls::{TlsAcceptor, rustls};
+    let cert = rcgen::generate_simple_self_signed(["relay.example.com".to_owned()])?;
+    let root = cert.cert.der().to_vec();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.into()], key.into())?;
+    let tls = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind(LOCAL).await?;
+    let port = listener.local_addr()?.port();
+    tasks.spawn(async move {
+        let mut clients = JoinSet::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            let tls = tls.clone();
+            clients.spawn(async move {
+                let mut client = tls.accept(socket).await.unwrap();
+                let mut origin = TcpStream::connect(("127.0.0.1", origin)).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut origin).await;
+            });
+        }
+    });
+    Ok((port, root))
+}
+
+struct Computer {
+    handle: DeviceHandle,
+    input: mpsc::Sender<Vec<u8>>,
+    output: mpsc::Receiver<Vec<u8>>,
+}
+
+impl Computer {
+    async fn relays(&self, count: usize) -> Result<()> {
+        timeout(WAIT, async {
+            while self.handle.status().await?.relays != count {
+                sleep(Duration::from_millis(20)).await;
+            }
+            Ok(())
+        })
+        .await?
+    }
+}
+
+#[tokio::test]
+async fn a_relay_over_websocket_does_not_depend_on_the_exit() -> Result<()> {
+    let (_tmp, mut mgr) = manager()?;
+    let mut config = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.active.json"))?;
+    let websocket = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.relay-websocket.json"
+    ))?;
+    let mut relay = websocket.node.unwrap().relay.unwrap();
+    let port = TcpListener::bind(LOCAL).await?.local_addr()?.port();
+    relay.port = port;
+    relay.devices.truncate(2);
+    for (device, key) in relay.devices.iter_mut().zip([11, 22]) {
+        device.key = URL_SAFE_NO_PAD.encode(public_key([key; 32]));
+    }
+    let token = decode_key(&relay.token)?;
+    let id: Uuid = relay.uuid.parse()?;
+
+    // Alone it needs no REALITY key.
+    let node = config.node.as_mut().unwrap();
+    let mut inbound = node.inbound.take().unwrap();
+    inbound.port = TcpListener::bind(LOCAL).await?.local_addr()?.port();
+    let exit = inbound.port;
+    let users = std::mem::take(&mut config.users);
+    node.role = "relay".into();
+    node.relay = Some(relay);
+    mgr.apply(&config).await?;
+    let report = mgr.collect();
+    assert!(mgr.reportable() && report.inbound.listening && report.inbound.public_key.is_empty());
+    let relay_key = report.inbound.link_key;
+
+    let mut tasks = JoinSet::new();
+    let (tls, root) = tls_server(port, &mut tasks).await?;
+    let mut computers = Vec::new();
+    for (me, other) in [(11, 22), (22, 11)] {
+        let mut map: DeviceMap =
+            serde_json::from_slice(include_bytes!("../../../protocol/v1/testdata/map.plain.json"))?;
+        map.issued_at = abyss_core::now();
+        map.expires_at = map.issued_at + 3600;
+        map.this.ipv4 = format!("100.65.0.{me}");
+        map.this.key = URL_SAFE_NO_PAD.encode(public_key([me; 32]));
+        map.peers.truncate(1);
+        map.peers[0].ipv4 = format!("100.65.0.{other}");
+        map.peers[0].key = URL_SAFE_NO_PAD.encode(public_key([other; 32]));
+        map.peers[0].accepts = vec!["udp:443".into()];
+        map.relays[0] = api::DeviceMapRelay {
+            key: relay_key.clone(),
+            token: URL_SAFE_NO_PAD.encode(token),
+            url: format!("wss://relay.example.com:{tls}/{id}"),
+            reality: None,
+            watch: None,
+            ..map.relays[0].clone()
+        };
+        let device = Device::new([me; 32], &map)?;
+        let handle = device.handle();
+        let (input, from_host) = mpsc::channel(8);
+        let (to_host, output) = mpsc::channel(8);
+        let socket = UdpSocket::bind(LOCAL).await?;
+        tasks.spawn(async move { device.run(socket, from_host, to_host).await.unwrap() });
+        let (host, port, path) = map.relays[0].websocket().unwrap();
+        let client = proxy::WebSocket {
+            server: "127.0.0.1".into(),
+            port,
+            name: host.into(),
+            path: path.into(),
+            uuid: id,
+            roots: vec![root.clone()],
+        };
+        let (stream, _) = client.relay_monitored().await?;
+        let link = handle.clone();
+        tasks.spawn(async move { drop(link.attach(2, stream).await) });
+        computers.push(Computer { handle, input, output });
+    }
+    let [a, b] = &mut computers[..] else { unreachable!() };
+    a.relays(1).await?;
+    b.relays(1).await?;
+    let packet = [
+        &[0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0, 100, 65, 0, 11, 100, 65, 0, 22][..],
+        &[0xc3, 0x50, 1, 0xbb, 0, 12, 0, 0, b't', b'e', b's', b't'],
+    ]
+    .concat();
+    a.input.send(packet.clone()).await?;
+    assert_eq!(timeout(WAIT, b.output.recv()).await?, Some(packet.clone()));
+
+    // An exit appears, changes its settings and is paused next to the relay.
+    let node = config.node.as_mut().unwrap();
+    node.role.clear();
+    node.roles = vec!["exit_node".into(), "relay".into()];
+    node.inbound = Some(inbound);
+    config.users = users;
+    mgr.apply(&config).await?;
+    let report = mgr.collect();
+    assert!(report.inbound.listening && !report.inbound.public_key.is_empty());
+    assert_eq!(report.inbound.link_key, relay_key);
+    assert!(TcpStream::connect(("127.0.0.1", exit)).await.is_ok());
+    let roles = report.by_role.unwrap();
+    assert_eq!(roles.relay.as_ref().unwrap().online, 2);
+    assert!(roles.relay.unwrap().traffic.up > 0);
+    config.node.as_mut().unwrap().inbound.as_mut().unwrap().server_names = vec!["www.example.org".into()];
+    mgr.apply(&config).await?;
+    config.node.as_mut().unwrap().inbound.as_mut().unwrap().paused = true;
+    config.protected_users = std::mem::take(&mut config.users);
+    mgr.apply(&config).await?;
+    assert!(mgr.collect().inbound.listening);
+    assert!(TcpStream::connect(("127.0.0.1", exit)).await.is_err());
+    a.input.send(packet.clone()).await?;
+    assert_eq!(timeout(WAIT, b.output.recv()).await?, Some(packet));
+    assert_eq!(a.handle.details().await?.relays[0].connects, 1);
+
+    // Only the computer that is gone from the list loses its connection.
+    config.node.as_mut().unwrap().relay.as_mut().unwrap().devices.remove(1);
+    mgr.apply(&config).await?;
+    b.relays(0).await?;
+    a.relays(1).await?;
+    // The port closes together with the role.
+    let node = config.node.as_mut().unwrap();
+    node.relay = None;
+    node.roles.clear();
+    node.role = "exit_node".into();
+    mgr.apply(&config).await?;
+    a.relays(0).await?;
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    assert!(mgr.collect().inbound.link_key.is_empty());
+    mgr.shutdown().await;
+    Ok(())
+}
+
 async fn watch_range() -> Result<u16> {
     for _ in 0..128 {
         let udp = UdpSocket::bind(LOCAL).await?;
@@ -176,8 +354,9 @@ async fn busy_watch_keeps_relay_tcp_listening() -> Result<()> {
     let held = UdpSocket::bind(LOCAL).await?;
     let busy = held.local_addr()?.port();
     let relay = config.node.as_mut().unwrap().relay.as_mut().unwrap();
-    relay.watch.from = busy.saturating_sub(2).max(1);
-    relay.watch.to = relay.watch.from + 2;
+    let watch = relay.watch.as_mut().unwrap();
+    watch.from = busy.saturating_sub(2).max(1);
+    watch.to = watch.from + 2;
     let port = TcpListener::bind(LOCAL).await?.local_addr()?.port();
     relay.port = port;
     mgr.apply(&config).await?;
@@ -201,8 +380,9 @@ async fn failed_forwarder_keeps_exit_and_relay_then_recovers() -> Result<()> {
     node.inbound.as_mut().unwrap().port = primary;
     let relay = node.relay.as_mut().unwrap();
     relay.port = primary;
-    relay.watch.from = start;
-    relay.watch.to = start + 2;
+    let watch = relay.watch.as_mut().unwrap();
+    watch.from = start;
+    watch.to = watch.from + 2;
     let Some(Some(f)) = &mut node.forward else {
         bail!("missing primary forward")
     };
@@ -479,8 +659,9 @@ async fn forwarder_starts_without_relay_keys_and_survives_retries() -> Result<()
         node.inbound = None;
         let relay = node.relay.as_mut().unwrap();
         relay.port = primary;
-        relay.watch.from = watch_range().await?;
-        relay.watch.to = relay.watch.from + 2;
+        let watch = relay.watch.as_mut().unwrap();
+        watch.from = watch_range().await?;
+        watch.to = watch.from + 2;
         let forward = node.forward.as_mut().unwrap().as_mut().unwrap();
         forward.port = port;
         forward.upstream.address = "127.0.0.1".into();
@@ -533,8 +714,9 @@ async fn missing_relay_key_does_not_disconnect_an_existing_forwarder() -> Result
     forward.upstream.port = origin;
     let mut relay = node.relay.take().unwrap();
     relay.port = primary;
-    relay.watch.from = watch_range().await?;
-    relay.watch.to = relay.watch.from + 2;
+    let watch = relay.watch.as_mut().unwrap();
+    watch.from = watch_range().await?;
+    watch.to = watch.from + 2;
     node.roles.retain(|r| r != "relay");
     drop(guard);
     mgr.apply(&config).await?;

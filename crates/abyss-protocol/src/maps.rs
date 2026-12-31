@@ -6,7 +6,8 @@ use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use crate::{
     DeviceGone, DeviceMap, DeviceMapAWG, DeviceMapAnswer, DeviceMapPeer, DeviceMapRelay, Error, bytes32,
-    schema::valid_rule, snapshot::noncanonical,
+    schema::{valid_dns_name, valid_rule},
+    snapshot::noncanonical,
 };
 
 #[derive(Clone)]
@@ -167,15 +168,20 @@ impl DeviceMapAnswer {
                 omissions.skip("relays", i, "it has another form");
                 continue;
             };
-            if !relay.watch.valid() {
+            if relay.watch.as_ref().is_some_and(|w| !w.valid()) {
                 omissions.skip("relays", i, "its watch ports are out of range");
                 continue;
             }
-            if noncanonical(&relay.id) || noncanonical(&relay.reality.uuid) {
+            let reality = relay.reality.as_ref();
+            if reality.is_none() && relay.websocket().is_none() {
+                omissions.skip("relays", i, "its url is not usable");
+                continue;
+            }
+            if noncanonical(&relay.id) || reality.is_some_and(|r| noncanonical(&r.uuid)) {
                 omissions.skip("relays", i, "its id or uuid has another form");
                 continue;
             }
-            if !usable_key(&relay.key) || !usable_key(&relay.reality.public_key) {
+            if !usable_key(&relay.key) || reality.is_some_and(|r| !usable_key(&r.public_key)) {
                 omissions.skip("relays", i, "its key is not usable");
                 continue;
             }
@@ -189,7 +195,7 @@ impl DeviceMapAnswer {
                 );
                 continue;
             }
-            let mut seen = HashSet::from([(relay.reality.address.clone(), relay.reality.port)]);
+            let mut seen: HashSet<_> = reality.map(|r| (r.address.clone(), r.port)).into_iter().collect();
             relay.entrances.retain(|e| seen.insert((e.address.clone(), e.port)));
             map.relays.push(relay);
         }
@@ -230,6 +236,19 @@ impl DeviceMapAnswer {
             map.peers.push(peer);
         }
         Ok((VerifiedMap::Active(Box::new(map)), omissions))
+    }
+}
+
+impl DeviceMapRelay {
+    /// The host, the port and the path of a relay that is reached over WebSocket.
+    pub fn websocket(&self) -> Option<(&str, u16, &str)> {
+        let rest = self.url.strip_prefix("wss://")?;
+        let (authority, path) = rest.split_at(rest.find('/')?);
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, port.parse().ok().filter(|&port| port != 0)?),
+            None => (authority, 443),
+        };
+        valid_dns_name(host).then_some((host, port, path))
     }
 }
 

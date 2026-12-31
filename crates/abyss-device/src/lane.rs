@@ -35,6 +35,7 @@ pub(super) fn equivalent(a: &DeviceMapRelay, b: &DeviceMapRelay) -> bool {
         && a.key == b.key
         && a.token == b.token
         && a.reality == b.reality
+        && a.url == b.url
         && a.entrances == b.entrances
 }
 
@@ -323,7 +324,13 @@ impl DeviceHandle {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        let transport = if relay.url.is_empty() {
+            link::Transport::Reality
+        } else {
+            link::Transport::WebSocket
+        };
         let (pending, hello) = link::begin(
+            transport,
             **self.private,
             key(&relay.key)?,
             key(&relay.token)?,

@@ -16,15 +16,19 @@ base64.workspace = true
 hex.workspace = true
 uuid.workspace = true
 x25519-dalek = { workspace = true, features = ["static_secrets", "getrandom"] }
-meow-transport = { version = "=0.34.1", default-features = false, features = ["reality"] }
+meow-transport = { version = "=0.34.1", default-features = false, features = ["reality", "ws"] }
 meow-proxy = { version = "=0.34.1", default-features = false, features = ["vless-vision", "mux"] }
 meow-common = "=0.34.1"
 meow-dns = { version = "=0.34.1", default-features = false }
 getifaddrs = "0.6"
 h2 = "0.4"
 http = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 abyss-core = { path = "../abyss-core" }
 abyss-protocol = { path = "../abyss-protocol" }
+abyss-wire = { path = "../abyss-wire" }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 hickory-proto = "0.26"
 reqwest.workspace = true

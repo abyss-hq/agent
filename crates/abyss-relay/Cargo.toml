@@ -1,0 +1,25 @@
+[package]
+name = "abyss-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abyss-protocol = { path = "../abyss-protocol" }
+abyss-wire = { path = "../abyss-wire" }
+rand.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "sync"] }
+tokio-util = "0.7.20"
+zeroize.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gcra.workspace = true
+tokio = { version = "1", features = ["net", "rt", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1"
+worker = "0.10"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

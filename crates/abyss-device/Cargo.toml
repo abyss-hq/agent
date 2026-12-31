@@ -31,5 +31,5 @@ abyss-portmap = { path = "../abyss-portmap" }
 base64.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true
-abyss-node = { path = "../abyss-node" }
+abyss-relay = { path = "../abyss-relay" }
 hex.workspace = true

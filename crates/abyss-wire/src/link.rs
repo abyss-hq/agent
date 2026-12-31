@@ -1,4 +1,4 @@
-//! The Noise registration on a single authenticated VLESS + REALITY stream.
+//! The Noise registration on one stream to a relay.
 //! One initiator state can finish *one* handshake. A relay keeps its replay
 //! cache for the lifetime of its lane key, across connection replacements.
 use crate::{Key, MAX_PAYLOAD, public_key};
@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use zeroize::Zeroizing;
 
 const PATTERN: &str = "Noise_IKpsk1_25519_ChaChaPoly_BLAKE2s";
-const REALITY: u8 = 2;
 const CLOCK_SKEW: u64 = 120_000;
 const CACHE_LIMIT: usize = 100_000;
 
@@ -28,6 +27,22 @@ impl From<snow::Error> for Rejected {
     }
 }
 
+/// What carries the stream. Both ends bind the handshake to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Transport {
+    Reality = 2,
+    WebSocket = 3,
+}
+
+impl Transport {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Reality => "reality",
+            Self::WebSocket => "websocket",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Session {
     pub client: Key,
@@ -37,25 +52,26 @@ pub struct Session {
 }
 
 struct Secrets {
+    transport: Transport,
     psk: Zeroizing<Key>,
     mask: Zeroizing<Key>,
 }
 
 impl Secrets {
-    fn new(token: Key, relay: &Key) -> Self {
+    fn new(transport: Transport, token: Key, relay: &Key) -> Self {
         let hkdf = Hkdf::<Sha256>::new(Some(relay), &token);
         let mut psk = Zeroizing::new([0; 32]);
         let mut mask = Zeroizing::new([0; 32]);
         hkdf.expand(b"abyss/v1 psk", psk.as_mut()).expect("fixed output length");
         hkdf.expand(b"abyss/v1 mask", mask.as_mut())
             .expect("fixed output length");
-        Self { psk, mask }
+        Self { transport, psk, mask }
     }
     fn cipher(&self, nonce: &[u8]) -> ChaCha20 {
         ChaCha20::new((&*self.mask).into(), nonce[..12].into())
     }
     fn handshake(&self, nonce: &[u8], private: &Key, relay: Option<&Key>) -> Result<HandshakeState, Rejected> {
-        let prologue = [b"abyss-link/1\0\x02".as_slice(), nonce].concat();
+        let prologue = [b"abyss-link/1\0".as_slice(), &[self.transport as u8], nonce].concat();
         let builder = Builder::new(PATTERN.parse()?)
             .local_private_key(private)?
             .psk(1, &self.psk)?
@@ -81,17 +97,24 @@ fn payload(time: i64) -> Vec<u8> {
     payload
 }
 
-pub fn begin(private: Key, relay: Key, token: Key, lane: u8, now_unix_ms: i64) -> Result<(Pending, Vec<u8>), Rejected> {
+pub fn begin(
+    transport: Transport,
+    private: Key,
+    relay: Key,
+    token: Key,
+    lane: u8,
+    now_unix_ms: i64,
+) -> Result<(Pending, Vec<u8>), Rejected> {
     if lane == 0 || private == [0; 32] || relay == [0; 32] {
         return Err(Rejected);
     }
-    let secrets = Secrets::new(token, &relay);
+    let secrets = Secrets::new(transport, token, &relay);
     let mut hello = vec![0; 384];
     OsRng.unwrap_err().fill(&mut hello[..16]);
     let mut state = secrets.handshake(&hello[..16], &private, Some(&relay))?;
     let mut cipher = secrets.cipher(&hello[..16]);
     let mut data = payload(now_unix_ms);
-    data[9] = REALITY;
+    data[9] = transport as u8;
     data[10] = lane;
     let n = state.write_message(&data, &mut hello[16..])?;
     hello.truncate(16 + n);
@@ -141,13 +164,13 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(private: Key, token: Key, start_unix_ms: i64) -> Result<Self, Rejected> {
+    pub fn new(transport: Transport, private: Key, token: Key, start_unix_ms: i64) -> Result<Self, Rejected> {
         if private == [0; 32] {
             return Err(Rejected);
         }
         Ok(Self {
             private: Zeroizing::new(private),
-            secrets: Secrets::new(token, &public_key(private)),
+            secrets: Secrets::new(transport, token, &public_key(private)),
             start: start_unix_ms,
             seen: HashSet::new(),
             expiry: VecDeque::new(),
@@ -205,7 +228,7 @@ impl Server {
         if n < 16 {
             return Err(self.reject("noise"));
         }
-        if data[8] != 1 || data[9] != REALITY || data[10] == 0 {
+        if data[8] != 1 || data[9] != self.secrets.transport as u8 || data[10] == 0 {
             return Err(self.reject("version"));
         }
         if client_time.abs_diff(now_unix_ms) > CLOCK_SKEW {

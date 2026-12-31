@@ -89,6 +89,32 @@ if the remaining private files identify the role unambiguously. Startup
 and `join --if-changed` never initiate recovery. Preserve the original
 state for inspection if the role is uncertain or an existing key is corrupt.
 
+## A relay without an address of its own
+
+A relay with the transport `websocket` listens for plain HTTP on the port that the panel gives it, and needs neither a public IPv4 address nor UDP. A server in front ends TLS for its name: a reverse proxy, or the entry of a hosting platform that runs the agent in a container. For nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name relay.example.org;
+    ssl_certificate     /etc/ssl/relay.example.org.pem;
+    ssl_certificate_key /etc/ssl/relay.example.org.key;
+    access_log off;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+    }
+}
+```
+
+The path is a credential of the network, so keep it out of logs. Do not open the port of the relay itself to the internet. In a container keep the state directory on a volume, or the computers have to learn the new key of the relay after every start. `ABYSS_JOIN_TOKEN` joins without a terminal. Everything but the WebSocket gets a 404, so let the platform check the port and not a page.
+
+Such a relay cannot tell computers how the internet sees them. More of their traffic stays on the relay than with one that has an address and UDP.
+
 ## Commands
 
 - `abyss join --url https://panel.example.org` displays an approval link and code. On a terminal it asks for an address that it does not know.

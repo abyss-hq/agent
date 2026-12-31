@@ -1,8 +1,8 @@
 //! Two user-space TUNs and real loopback sockets. The relay stream is a
 //! duplex pipe at the VLESS boundary, with the actual v1 server behind it.
 use abyss_device::{Device, DeviceHandle, public_key};
-use abyss_node::relay::Relay;
 use abyss_protocol::{DeviceMap, DeviceMapPeer};
+use abyss_relay::{Relay, Transport};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -240,7 +240,13 @@ async fn watch_ports(relay: &Relay) -> u16 {
 
 #[tokio::test]
 async fn relay_to_direct_with_authenticated_discovery() {
-    let relay = Relay::new([33; 32], [44; 32], [public_key([11; 32]), public_key([22; 32])]).unwrap();
+    let relay = Relay::new(
+        Transport::Reality,
+        [33; 32],
+        [44; 32],
+        [public_key([11; 32]), public_key([22; 32])],
+    )
+    .unwrap();
     let port = watch_ports(&relay).await;
     let relay_map = |me, other| {
         let mut m = map(me, other);
@@ -250,9 +256,9 @@ async fn relay_to_direct_with_authenticated_discovery() {
         let r = &mut m.relays[0];
         r.key = URL_SAFE_NO_PAD.encode(public_key([33; 32]));
         r.token = URL_SAFE_NO_PAD.encode([44; 32]);
-        r.reality.address = LOCAL.to_string();
-        r.watch.from = port;
-        r.watch.to = port + 5;
+        r.reality.as_mut().unwrap().address = LOCAL.to_string();
+        r.watch.as_mut().unwrap().from = port;
+        r.watch.as_mut().unwrap().to = port + 5;
         m
     };
     let alice = Host::start(UdpSocket::bind((LOCAL, 0)).await.unwrap(), 11, &relay_map(11, 22), None).await;
@@ -332,7 +338,7 @@ async fn managed() -> (Host, DeviceMap, Offers) {
     let r = &mut m.relays[0];
     r.key = URL_SAFE_NO_PAD.encode(public_key([33; 32]));
     r.token = URL_SAFE_NO_PAD.encode([44; 32]);
-    r.reality.address = LOCAL.to_string();
+    r.reality.as_mut().unwrap().address = LOCAL.to_string();
     r.entrances = serde_json::from_value(serde_json::json!([{"address":"127.0.0.1","port":8443}])).unwrap();
     let host = Host::start(UdpSocket::bind((LOCAL, 0)).await.unwrap(), 11, &m, None).await;
     let (send, offers) = mpsc::channel(4);
@@ -360,7 +366,7 @@ async fn offered(offers: &mut Offers, index: usize, token: u8) -> (tokio::io::Du
     let Frame::Hello(hello) = abyss_wire::stream::read_frame(&mut conn).await.unwrap() else {
         panic!("HELLO")
     };
-    let mut server = link::Server::new([33; 32], [token; 32], 0).unwrap();
+    let mut server = link::Server::new(link::Transport::Reality, [33; 32], [token; 32], 0).unwrap();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
     let (session, welcome) = server.accept(&hello, now, |k| *k == public_key([11; 32])).unwrap();
     assert_eq!(session.lane, 2);
@@ -498,7 +504,7 @@ async fn rename_watch_and_peer_updates_preserve_stream_but_key_rotation_replaces
     let mut stream = registered(&mut offers).await;
     assert!(matches!(read_frame(&mut stream).await.unwrap(), Frame::Send { .. }));
     map.relays[0].name = "renamed".into();
-    map.relays[0].watch.from += 5;
+    map.relays[0].watch.as_mut().unwrap().from += 5;
     map.peers.clear();
     let mut extra = map.relays[0].clone();
     extra.path = 3;

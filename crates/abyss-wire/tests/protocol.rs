@@ -1,6 +1,6 @@
 use abyss_wire::{
     Control, Frame, MAX_PAYLOAD,
-    link::{Server, begin},
+    link::{Server, Transport, begin},
     probe::{Keys, Message, Window},
     public_key,
 };
@@ -70,15 +70,15 @@ fn control_messages_match_the_vectors() {
 #[test]
 fn registration_identity_token_time_and_replay() {
     let relay = public_key([11; 32]);
-    let mut server = Server::new([11; 32], [9; 32], 1000).unwrap();
-    let (pending, hello) = begin([21; 32], relay, [9; 32], 7, 1200).unwrap();
+    let mut server = Server::new(Transport::Reality, [11; 32], [9; 32], 1000).unwrap();
+    let (pending, hello) = begin(Transport::Reality, [21; 32], relay, [9; 32], 7, 1200).unwrap();
     assert!(server.accept(&hello, 1200, |_| false).is_err());
     let (session, welcome) = server.accept(&hello, 1200, |id| *id == public_key([21; 32])).unwrap();
     assert_eq!(session, pending.finish(&welcome).unwrap());
     assert_eq!(session.lane, 7);
     assert!(server.accept(&hello, 1201, |_| true).is_err());
     for (token, t) in [([8; 32], 1200), ([9; 32], 999), ([9; 32], 121201)] {
-        let (_, hello) = begin([21; 32], relay, token, 7, t).unwrap();
+        let (_, hello) = begin(Transport::Reality, [21; 32], relay, token, 7, t).unwrap();
         assert!(server.accept(&hello, 1200, |_| true).is_err());
     }
 }
@@ -110,9 +110,9 @@ fn probe_round_trip_replay_and_bad_tag() {
 #[test]
 fn a_recorded_initiator_registers() {
     let hello = hex::decode(include_str!("vectors/hello.hex").trim()).unwrap();
-    let mut server = Server::new([33; 32], [44; 32], 123456).unwrap();
+    let mut server = Server::new(Transport::Reality, [33; 32], [44; 32], 123456).unwrap();
     let (session, _) = server.accept(&hello, 123456, |k| *k == public_key([11; 32])).unwrap();
     assert_eq!(session.lane, 9);
-    let mut later = Server::new([33; 32], [44; 32], 123457).unwrap();
+    let mut later = Server::new(Transport::Reality, [33; 32], [44; 32], 123457).unwrap();
     assert!(later.accept(&hello, 123456, |_| true).is_err());
 }

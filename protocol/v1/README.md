@@ -63,6 +63,9 @@ Never log a key, bearer or snapshot.
   - A relay gets `users: []` and `relay`: the TCP `port` of its VLESS + REALITY inbound with one `uuid` for all, the `token`
     devices register with, the UDP ports `watch`, `s4`, which fixes the lengths of probes, and `devices`, the WireGuard keys
     that may use it. Another list of `devices` restarts nothing. What goes through it is in [docs/wire.md](../../docs/wire.md).
+  - With `transport: "websocket"` a relay has none of REALITY and `watch`. It listens for HTTP without TLS on `port`, which
+    no other role shares, and takes VLESS with the `uuid` in a WebSocket at `/<uuid>`. Somebody else ends TLS in front of it.
+    A Cloudflare Worker is one too and ignores `port`; with REALITY it reports `listening: false`.
   - An edge opens the links of its network at `https://<host>/s/…` for each of `edge.hosts`, on TCP port 443 beside whatever
     else the node has there: by the name in the ClientHello it tells its own connections, and leaves all others as they are.
     It has the certificates made itself (ACME, `tls-alpn-01`).
@@ -97,8 +100,8 @@ Never log a key, bearer or snapshot.
   of a member, who may have several; the node does not know which belong together. A user has one item in
   `users` per entrance (`via`, its `node_id`) and one without `via` for direct traffic; `(id, via)` is unique.
   More than 20 000 items go out in several reports, one right after the other. A forwarder reports its own `traffic` and
-  connection count; its traffic is never charged to a member. A relay reports `inbound.public_key` (REALITY) and
-  `inbound.link_key` (the key devices register with), the bytes it took from devices as `up` and those it delivered as
+  connection count; its traffic is never charged to a member. A relay reports `inbound.public_key` (REALITY,
+  absent with a WebSocket) and `inbound.link_key` (the key devices register with), the bytes it took from devices as `up` and those it delivered as
   `down`, and how many devices are connected as `online`.
   `roles` names the roles the agent can serve. A panel gives a machine no other; an agent that sends none knows
   `exit_node` and `forwarder`. `by_role` splits `online` and `traffic` by the roles of the node, `{}` without one. Send it
@@ -160,6 +163,10 @@ relay accepts the device. After a loss, try the next address. Use the last worki
 rounds. All entrances belong to the same relay, with its path number and keys. UDP probes always
 go to `reality.address` on the `watch` ports. A missing reply does not affect the connection over the relay.
 Devices that ignore `entrances` keep using the relay directly.
+
+A relay has either `reality` with `watch`, or a `url`: `wss://`, a DNS name in lower case, a port unless it is 443, and
+the `uuid` as the path. The certificate has to be valid for that name. Such a relay has no `entrances` and answers no
+WATCH, so a device measures its public address at another one.
 
 `{v, issued_at, network, self, gone: true}` in place of a map says that the device was removed. It is signed too, and 1 to 3
 hold for it without the key. `401` says only that the bearer is not known: the map goes on until it ends.

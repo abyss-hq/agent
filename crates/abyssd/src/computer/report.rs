@@ -228,6 +228,11 @@ impl Report {
                             .map_or_else(String::new, |r| format!("relay:{}", r.name))
                     }
                 };
+                let kind_of = |id: u8| match current.relays.iter().find(|r| r.path == id) {
+                    _ if id == 1 => "direct",
+                    Some(relay) if !relay.url.is_empty() => "websocket",
+                    _ => "reality",
+                };
                 let events = details
                     .events
                     .iter()
@@ -251,9 +256,18 @@ impl Report {
                 let mut lanes = Vec::new();
                 let mut counters = Vec::new();
                 for r in &details.relays {
+                    let delay = if kind_of(r.id) == "websocket" {
+                        r.delay.as_secs_f64() * 1000.0
+                    } else if current.relays.len() == 1 {
+                        router.rtt_ms
+                    } else {
+                        // WATCH describes one router observation. With several
+                        // Relays we cannot attribute it to a particular one.
+                        0.0
+                    };
                     let lane_since = instant(r.since);
                     let mut lane = json!({
-                        "name":name_of(r.id), "id":r.id,"kind":"reality","relay":r.name,
+                        "name":name_of(r.id), "id":r.id,"kind":kind_of(r.id),"relay":r.name,
                         "state":r.state,
                         "since":lane_since,"primary":true,"connects":r.connects,"failures":r.failures,
                         "tx_frames":r.tx_frames,"rx_frames":r.rx_frames,
@@ -266,9 +280,7 @@ impl Report {
                     let mut value = json!({
                         "name":r.name,"connected":r.entrance.is_some(),
                         "since":lane_since,
-                        // WATCH describes one router observation. With several
-                        // Relays we cannot attribute it to a particular one.
-                        "delay_ms":if r.entrance.is_some() && current.relays.len() == 1 { router.rtt_ms } else { 0.0 },
+                        "delay_ms":if r.entrance.is_some() { delay } else { 0.0 },
                     });
                     if let Some(index) = r.entrance {
                         value["entrance_index"] = json!(index);
@@ -290,7 +302,7 @@ impl Report {
                         .map(|m| {
                             let mut info = json!({
                                 "id":m.id,"name":name_of(m.id),"state":m.state,"selectable":m.selectable,
-                                "kind":if m.id == 1 {"direct"}else{"reality"},
+                                "kind":kind_of(m.id),
                                 "probes_sent":m.probes_sent,"probes_lost":m.probes_lost,
                                 "tx_packets":m.tx_packets,"rx_packets":m.rx_packets,"blocked_until":ZERO,
                                 "srtt_ms":m.delay.as_secs_f64()*1000.0,"rttvar_ms":m.variance.as_secs_f64()*1000.0,

@@ -11,6 +11,7 @@ use meow_proxy::{
 use meow_transport::{
     Stream,
     tls::{RealityConfig, TlsConfig, TlsLayer},
+    ws::{WsConfig, WsLayer},
 };
 use std::{
     net::SocketAddr,
@@ -90,17 +91,7 @@ impl Client {
     }
 
     async fn dial(&self, target: Target, dialer: Arc<dyn TcpDialer>) -> Result<Box<dyn ProxyConn>> {
-        let adapter = self.adapter(dialer)?;
-        let mut meta = Metadata {
-            dst_port: target.port,
-            ..Default::default()
-        };
-        if let Ok(ip) = target.host.parse() {
-            meta.dst_ip = Some(ip);
-        } else {
-            meta.host = target.host.into();
-        }
-        Ok(tokio::time::timeout(DIAL, adapter.dial_tcp(&meta)).await??)
+        dial(self.adapter(dialer)?, target).await
     }
 
     pub async fn relay(&self) -> Result<Box<dyn ProxyConn>> {
@@ -108,16 +99,80 @@ impl Client {
     }
 
     pub async fn relay_monitored(&self) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
-        let dialer = Arc::new(RelayDialer::default());
-        let stream = self
-            .dial(
-                Target {
-                    host: "127.0.0.1".into(),
-                    port: 1,
-                },
-                dialer.clone(),
-            )
-            .await?;
-        Ok((stream, dialer.0.get().cloned().unwrap_or_default()))
+        relay(|dialer| self.adapter(dialer)).await
     }
+}
+
+/// A relay behind a server with a certificate for its name.
+pub struct WebSocket {
+    /// The address to connect to, usually the name itself.
+    pub server: String,
+    pub port: u16,
+    pub name: String,
+    pub path: String,
+    pub uuid: Uuid,
+    /// Certificate authorities in DER to trust besides those of the system.
+    pub roots: Vec<Vec<u8>>,
+}
+
+impl WebSocket {
+    fn adapter(&self, dialer: Arc<dyn TcpDialer>) -> Result<VlessAdapter> {
+        let mut tls = TlsConfig::new(&self.name);
+        tls.fingerprint = Some("chrome".into());
+        // A server that prefers HTTP/2 would refuse the upgrade.
+        tls.alpn = vec!["http/1.1".into()];
+        tls.additional_roots.clone_from(&self.roots);
+        let host = if self.port == 443 {
+            self.name.clone()
+        } else {
+            format!("{}:{}", self.name, self.port)
+        };
+        let mut chain = TransportChain::empty();
+        chain.push(Box::new(TlsLayer::with_system_roots(&tls)?));
+        chain.push(Box::new(WsLayer::new(WsConfig {
+            path: self.path.clone(),
+            host_header: Some(host),
+            ..Default::default()
+        })?));
+        Ok(VlessAdapter::new(
+            "abyss",
+            &self.server,
+            self.port,
+            *self.uuid.as_bytes(),
+            None,
+            false,
+            chain,
+            dialer,
+        ))
+    }
+
+    pub async fn relay_monitored(&self) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
+        relay(|dialer| self.adapter(dialer)).await
+    }
+}
+
+async fn dial(adapter: VlessAdapter, target: Target) -> Result<Box<dyn ProxyConn>> {
+    let mut meta = Metadata {
+        dst_port: target.port,
+        ..Default::default()
+    };
+    if let Ok(ip) = target.host.parse() {
+        meta.dst_ip = Some(ip);
+    } else {
+        meta.host = target.host.into();
+    }
+    Ok(tokio::time::timeout(DIAL, adapter.dial_tcp(&meta)).await??)
+}
+
+/// The destination is ignored, the credential leads to the relay alone.
+async fn relay(
+    adapter: impl FnOnce(Arc<dyn TcpDialer>) -> Result<VlessAdapter>,
+) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
+    let dialer = Arc::new(RelayDialer::default());
+    let target = Target {
+        host: "127.0.0.1".into(),
+        port: 1,
+    };
+    let stream = dial(adapter(dialer.clone())?, target).await?;
+    Ok((stream, dialer.0.get().cloned().unwrap_or_default()))
 }

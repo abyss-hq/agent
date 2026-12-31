@@ -41,7 +41,7 @@ fn rejects_missing_keys_and_conflicting_relay_identity() -> Result<()> {
     l.accounts.replace(Access::default())?;
     l.exit = false;
     l.validate()?;
-    l.reality.private = [0; 32];
+    l.reality.as_mut().unwrap().private = [0; 32];
     assert!(l.validate().is_err());
     Ok(())
 }
@@ -206,14 +206,14 @@ fn key_encodings_are_read_without_printing_secret_data() -> Result<()> {
 fn listener_checks_server_names_and_requires_an_unambiguous_port() -> Result<()> {
     let mut l = listener()?;
     for target in ["127.0.0.1:443", "[::1]:443", "server.example:443"] {
-        l.reality.target = target.into();
+        l.reality.as_mut().unwrap().target = target.into();
         l.validate()?;
     }
-    l.reality.names.push(String::new());
+    l.reality.as_mut().unwrap().names.push(String::new());
     assert!(l.validate().is_err());
-    l.reality.names.pop();
+    l.reality.as_mut().unwrap().names.pop();
     for target in ["::1:443", ":443", "host:other:443", "server.example:0", "[::1]:65536"] {
-        l.reality.target = target.into();
+        l.reality.as_mut().unwrap().target = target.into();
         assert!(l.validate().is_err(), "{target}");
     }
     Ok(())

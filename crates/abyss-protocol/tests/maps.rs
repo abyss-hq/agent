@@ -160,3 +160,28 @@ fn mapped_and_expanded_forwarder_addresses_are_compared_by_ip() {
     assert_eq!(entrances[0].address, "2001:db8::1");
     assert_eq!(entrances[1].port, 444);
 }
+
+#[test]
+fn a_relay_with_an_unusable_url_is_left_out() {
+    let mut plain: Value =
+        serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.websocket.json")).unwrap();
+    let path = "/063a61c3-7635-4a78-af4a-64804a13d619";
+    for (host, port) in [
+        ("relay.example.com", Some(443)),
+        ("relay.example.com:8443", Some(8443)),
+        ("relay.example.com:65536", None),
+        ("-relay.example.com", None),
+        ("relay..example.com", None),
+        ("203.0.113.5", None),
+    ] {
+        plain["relays"][1]["url"] = json!(format!("wss://{host}{path}"));
+        let (a, id) = signed(plain.to_string());
+        let (VerifiedMap::Active(map), info) = a.verify_with_omissions(&id, 1798441201, 0).unwrap() else {
+            panic!()
+        };
+        let got = map.relays.get(1).map(|r| r.websocket().unwrap());
+        assert_eq!(got, port.map(|port| ("relay.example.com", port, path)), "{host}");
+        assert_eq!(info.count, usize::from(port.is_none()), "{host}");
+        assert!(map.relays[0].websocket().is_none());
+    }
+}

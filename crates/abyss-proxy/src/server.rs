@@ -1,5 +1,5 @@
 use crate::{Accounts, Target, decode_short, egress, udp};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use meow_proxy::vless_inbound::{
     VisionServerConn, VisionServerMode, VlessAddr, VlessRequestCommand, read_vless_request,
 };
@@ -301,7 +301,8 @@ impl Exit {
 
 #[derive(Clone)]
 pub struct Listener {
-    pub reality: Reality,
+    /// Every transport has it, except for a WebSocket.
+    pub reality: Option<Reality>,
     pub accounts: Accounts,
     /// This credential can enter the relay only. The requested destination is ignored.
     pub relay: Option<(Uuid, RelayHandler)>,
@@ -314,7 +315,7 @@ pub struct Listener {
 impl Listener {
     pub fn new(reality: Reality, accounts: Accounts) -> Self {
         Self {
-            reality,
+            reality: Some(reality),
             accounts,
             relay: None,
             edge: None,
@@ -324,16 +325,33 @@ impl Listener {
         }
     }
 
+    /// A relay behind a server that ends TLS for it. There is no exit, as the
+    /// address of a client is not known here.
+    pub fn websocket(path: String, id: Uuid, handler: RelayHandler) -> Result<Self> {
+        Ok(Self {
+            reality: None,
+            accounts: Accounts::new(Default::default())?,
+            relay: Some((id, handler)),
+            edge: None,
+            exit: false,
+            transport: crate::Transport::WebSocket { path },
+            enabled: Default::default(),
+        })
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.acceptor().map(drop)
     }
 
-    fn acceptor(&self) -> Result<RealityServer> {
+    fn acceptor(&self) -> Result<Option<RealityServer>> {
         if let Some((id, _)) = &self.relay {
             ensure!(!self.accounts.contains(*id), "relay identity conflicts with a device");
         }
         self.transport.validate()?;
-        self.reality.acceptor()
+        let websocket = matches!(self.transport, crate::Transport::WebSocket { .. });
+        ensure!(websocket == self.reality.is_none(), "invalid transport security");
+        ensure!(!websocket || !self.exit, "no exit over WebSocket");
+        self.reality.as_ref().map(Reality::acceptor).transpose()
     }
 
     pub async fn bind(self, addr: SocketAddr) -> Result<Server> {
@@ -430,7 +448,7 @@ impl Listener {
         &self,
         socket: TcpStream,
         peer: IpAddr,
-        receiver: RealityServer,
+        receiver: Option<RealityServer>,
         mut verified: Option<oneshot::Sender<()>>,
     ) -> Result<()> {
         socket.set_nodelay(true)?;
@@ -451,10 +469,13 @@ impl Listener {
                 .with_retries(9);
             let _ = socket2::SockRef::from(&socket).set_tcp_keepalive(&keepalive);
         }
+        let Some((receiver, reality)) = receiver.zip(self.reality.as_ref()) else {
+            return self.websocket_connection(socket, verified).await;
+        };
         let mut stream = match timeout(HANDSHAKE, receiver.accept(Box::new(socket))).await?? {
             RealityServerAccept::Authenticated(s) => s,
             RealityServerAccept::Cover(cover) => {
-                let origin = timeout(HANDSHAKE, TcpStream::connect(&self.reality.target)).await??;
+                let origin = timeout(HANDSHAKE, TcpStream::connect(&reality.target)).await??;
                 cover.relay(Box::new(origin)).await?;
                 return Ok(());
             }
@@ -516,6 +537,26 @@ impl Listener {
             }
         };
         tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), _=lease.revoked()=>Ok(()), res=run=>res}
+    }
+
+    async fn websocket_connection(&self, socket: TcpStream, verified: Option<oneshot::Sender<()>>) -> Result<()> {
+        let (crate::Transport::WebSocket { path }, Some((id, handler))) = (&self.transport, &self.relay) else {
+            bail!("no relay over WebSocket");
+        };
+        let accept = async {
+            let mut stream = crate::websocket::accept(socket, path).await?;
+            if let Some(stream) = &mut stream {
+                abyss_wire::vless::accept(stream, id.as_bytes()).await?;
+            }
+            anyhow::Ok(stream)
+        };
+        let Some(stream) = timeout(HANDSHAKE, accept).await?? else {
+            return Ok(());
+        };
+        if let Some(tx) = verified {
+            let _ = tx.send(());
+        }
+        handler(stream).await
     }
 }
 
