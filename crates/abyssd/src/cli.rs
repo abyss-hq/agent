@@ -3,42 +3,99 @@
 use crate::exit::Handle;
 use abyss_core::StateDir;
 use abyss_device::DeviceHandle;
-use abyss_panel::{Code, Credentials, DeviceCredentials};
+use abyss_panel::{Credentials, DeviceCredentials};
 use anyhow::{Context as _, Result, bail};
-use clap::{
-    CommandFactory, Parser, Subcommand,
-    builder::styling::{AnsiColor, Style},
-    error::ErrorKind,
-};
+use clap::{CommandFactory, Parser, Subcommand, builder::StyledStr, error::ErrorKind};
 use clap_complete::Shell;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
     net::{IpAddr, Ipv4Addr},
     path::PathBuf,
     time::Instant,
 };
 use tokio::sync::watch;
 
-const EXAMPLES: &str = "Examples
-  abyssd join --if-changed -
-  abyssd unit --device
-  abyssd join --panel https://panel.example.org --device --hostname \"Work laptop\"
-  abyssd device
-  abyssd --config ./config.toml run
-  abyssd status --json
-  abyssd exit import
-  abyssd exit use Germany
-  abyssd completions zsh
+type Examples = &'static [(&'static str, &'static [(&'static str, &'static str)])];
 
-The service reads /etc/abyssd/config.toml when present.
+const SHORT: Examples = &[(
+    "Examples",
+    &[
+        ("join", "join this server with a code"),
+        ("join --device", "join this computer to a private network"),
+        ("status", "see what the agent does"),
+        ("exit use Germany", "send the internet traffic through an exit"),
+    ],
+)];
+
+const LONG: Examples = &[
+    (
+        "Join",
+        &[
+            ("join", "this server, with a code to approve"),
+            ("join --device", "this computer, to a private network"),
+            ("join --if-changed -", "with a key from stdin, for scripts"),
+        ],
+    ),
+    (
+        "Look",
+        &[
+            ("status", "what the agent does"),
+            ("status --users", "the devices that this server serves"),
+            ("status --json", "for a program to read"),
+        ],
+    ),
+    (
+        "Internet exit",
+        &[
+            ("exit import", "vless:// links or a subscription from stdin"),
+            ("exit use Germany", "through this exit, with the kill switch"),
+            ("exit auto", "through any exit that works"),
+            ("exit off", "directly again"),
+        ],
+    ),
+    (
+        "Set up",
+        &[
+            ("unit --device", "the service of a computer"),
+            ("completions zsh", "completions for the shell"),
+            ("--config ./config.toml run", "with another configuration"),
+        ],
+    ),
+];
+
+const NOTES: &str = "The service reads /etc/abyssd/config.toml when present.
 Without a command the agent runs as the registered machine or computer.
-Use join - to keep the key out of the process list.
-exit import reads vless:// links or a subscription from stdin.";
+A key on the command line is visible to other processes, join - is not.";
+
+/// Commands with what they are for, under the name that the program was
+/// called by: the installer links it as `abyss`.
+fn examples(groups: Examples, notes: &str) -> StyledStr {
+    let called = std::env::args_os().next().map(PathBuf::from);
+    let name = match called.as_deref().and_then(|path| path.file_name()) {
+        Some(name) if name == "abyss" => "abyss",
+        _ => "abyssd",
+    };
+    let mut text = String::new();
+    for (title, commands) in groups {
+        text += &format!("{HEAD}{title}:{HEAD:#}\n");
+        for (command, purpose) in *commands {
+            text += &format!("  {CODE}{name} {command:<26}{CODE:#}  {DIM}# {purpose}{DIM:#}\n");
+        }
+        text.push('\n');
+    }
+    (text + notes).trim_end().to_owned().into()
+}
 
 #[derive(Parser)]
-#[command(version, about = "Abyss · VPN and Mesh agent", after_help = EXAMPLES)]
+#[command(
+    version,
+    about = "Abyss · VPN and Mesh agent",
+    styles = HELP,
+    after_help = examples(SHORT, ""),
+    after_long_help = examples(LONG, NOTES)
+)]
 pub struct Options {
     /// Enable debug logging for the agent
     #[arg(short = 'v', long, global = true)]
@@ -47,10 +104,10 @@ pub struct Options {
     #[arg(short = 'c', long, global = true, value_name = "FILE")]
     pub config: Option<PathBuf>,
     /// Override the private state directory (0700)
-    #[arg(long, global = true, value_name = "DIR")]
+    #[arg(long, global = true, hide_short_help = true, value_name = "DIR")]
     pub state_dir: Option<PathBuf>,
     /// Trust only this PEM bundle for the panel, replacing the system roots
-    #[arg(long, global = true, value_name = "FILE")]
+    #[arg(long, global = true, hide_short_help = true, value_name = "FILE")]
     pub ca: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -58,7 +115,8 @@ pub struct Options {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Register with an approval code or a join key
+    /// Join this server or computer, with a code or a key
+    #[command(display_order = 1)]
     Join {
         /// Read the key from stdin with "-" or pass it as an argument
         #[arg(value_name = "KEY", conflicts_with_all = ["device", "panel"])]
@@ -81,13 +139,15 @@ pub enum Command {
         #[arg(long)]
         hostname: Option<String>,
     },
-    /// Register a machine with a join key from stdin
+    /// Join this server with a key from stdin
+    #[command(display_order = 6)]
     Enroll {
         /// Name shown in the panel
         #[arg(long)]
         hostname: Option<String>,
     },
-    /// Print the systemd unit or macOS launchd job for the installed service
+    /// Print the systemd unit or the launchd job of the service
+    #[command(display_order = 7)]
     Unit {
         /// Request permission to create the Mesh interface on this computer
         #[arg(long)]
@@ -96,9 +156,11 @@ pub enum Command {
         #[arg(long, conflicts_with = "device")]
         guard: bool,
     },
-    /// Validate a Node API snapshot offline
+    /// Check a Node API snapshot offline
+    #[command(display_order = 8)]
     Check { snapshot: PathBuf },
-    /// Show registration and local daemon state
+    /// Show what the agent does
+    #[command(display_order = 2)]
     Status {
         /// Query another Unix socket
         #[arg(short = 's', long, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
@@ -110,9 +172,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Start Mesh with a signed device map
+    /// Run as a computer of a private network
+    #[command(display_order = 5)]
     Device,
-    /// Serve the machine's assigned roles
+    /// Run as a server with the roles from the panel
+    #[command(display_order = 4)]
     Run {
         /// Load an offline snapshot for local testing
         #[arg(long)]
@@ -130,11 +194,12 @@ pub enum Command {
         #[arg(long, value_name = "URL")]
         acme_directory: Option<String>,
     },
-    /// Send all internet traffic of this computer through an Exit node
+    /// Send the internet traffic of this computer through an exit
     ///
     /// Selecting an exit also enables a persistent kill switch. When the
     /// exit does not work, nothing reaches the internet around it, also
     /// after a restart. Only "exit off" and "exit recover" lift the block.
+    #[command(display_order = 3)]
     Exit {
         #[command(subcommand)]
         action: ExitAction,
@@ -142,7 +207,8 @@ pub enum Command {
         #[arg(short = 's', long, global = true, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         socket: Option<String>,
     },
-    /// Print a completion script to stdout, detecting the shell when omitted
+    /// Print completions for the shell
+    #[command(display_order = 9)]
     Completions {
         #[arg(value_enum)]
         shell: Option<Shell>,
@@ -159,8 +225,8 @@ pub enum ExitAction {
     },
     /// Replace the list of exits with vless:// links or a subscription from stdin
     Import,
-    /// Use one exit, given by its name or number
-    Use { name: String },
+    /// Use one exit, given by its name or number, or chosen from a list
+    Use { name: Option<String> },
     /// Use any exit and change to another one when it fails
     Auto,
     /// Disable the kill switch and connect directly
@@ -216,62 +282,11 @@ pub fn completions(shell: Option<Shell>) -> Result<()> {
     Ok(())
 }
 
-fn rich(terminal: bool) -> bool {
-    terminal && std::env::var_os("NO_COLOR").is_none() && !std::env::var("TERM").is_ok_and(|t| t == "dumb")
-}
-
-fn notice(title: &str, color: AnsiColor, body: &str, stderr: bool) -> Result<()> {
-    let terminal = if stderr {
-        io::stderr().is_terminal()
-    } else {
-        io::stdout().is_terminal()
-    };
-    let style = if rich(terminal) {
-        color.on_default().bold()
-    } else {
-        Style::new()
-    };
-    if stderr {
-        writeln!(io::stderr().lock(), "{style}{title}{style:#}  {body}")?;
-    } else {
-        writeln!(io::stdout().lock(), "{style}{title}{style:#}\n{body}")?;
-    }
-    Ok(())
-}
-
-pub fn error(message: &str) {
-    let _ = notice("Error", AnsiColor::Red, message, true);
-}
-
-pub fn success(title: &str, message: &str) -> Result<()> {
-    notice(title, AnsiColor::Green, message, false)
-}
-
-fn approve(code: &Code, device: bool) -> Result<(), abyss_panel::Error> {
-    let label = if device {
-        "Approve this computer"
-    } else {
-        "Approve this server"
-    };
-    let (n, unit) = if code.expires_in >= 60 {
-        (code.expires_in / 60, "minute")
-    } else {
-        (code.expires_in, "second")
-    };
-    let plural = if n == 1 { "" } else { "s" };
-    let Some((first, last)) = code.user_code.split_at_checked(4) else {
-        return Err(abyss_panel::Error::Enrollment);
-    };
-    notice(
-        label,
-        AnsiColor::Cyan,
-        &format!(
-            "Open     {}\nCode     {first}-{last}\nExpires  in {n} {unit}{plural}",
-            code.verification_uri
-        ),
-        false,
-    )
-    .map_err(|_| abyss_panel::Error::Prompt)
+/// Something works as it should, with one fact about it.
+pub fn ready(title: &str, label: &str, value: impl std::fmt::Display) -> Result<()> {
+    let mut page = Page::new(Mark::Good, title);
+    page.row(label, value);
+    page.print()
 }
 
 #[derive(Default, Clone)]
@@ -468,7 +483,11 @@ enum Details {
     },
 }
 
+mod view;
+pub use view::error;
+use view::{CODE, DIM, HEAD, HELP, Mark, Page};
 mod exit;
+mod prompt;
 pub use exit::exit;
 #[cfg(unix)]
 mod endpoint;
@@ -522,60 +541,50 @@ impl Registration {
 }
 
 impl Status {
-    fn lines(&self) -> String {
-        let mut rows = vec![];
-        match &self.registration {
-            Registration::Computer { device_id, network_id } => {
-                rows.push(format!("Computer    {device_id}"));
-                rows.push(format!("Network     {network_id}"));
+    fn page(&self) -> Page {
+        let (title, ids, next, command) = match &self.registration {
+            Registration::Computer { device_id, network_id } => (
+                "This computer is in a private network",
+                vec![("Computer", device_id), ("Network", network_id)],
+                "Start",
+                "abyssd device",
+            ),
+            Registration::Machine { machine_id } => (
+                "This server has joined an account",
+                vec![("Machine", machine_id)],
+                "Start",
+                "abyssd run",
+            ),
+            Registration::Unregistered => ("Not joined yet", vec![], "Join", "abyssd join --help"),
+        };
+        let mark = if self.runtime.is_some() { Mark::Good } else { Mark::Off };
+        let mut page = Page::new(mark, title);
+        for (label, id) in ids {
+            page.row(label, id);
+        }
+        let Some(Runtime { uptime_secs, details }) = &self.runtime else {
+            page.row("Agent", "does not run");
+            page.row(next, format_args!("{CODE}{command}{CODE:#}"));
+            return page;
+        };
+        page.row("Agent", format_args!("runs for {}", span(*uptime_secs as i64)));
+        match details {
+            Details::Node { roles, online } => {
+                let roles: Vec<_> = roles.iter().map(|r| status::role(r)).collect();
+                page.row(
+                    "Roles",
+                    if roles.is_empty() {
+                        "none".into()
+                    } else {
+                        roles.join("  ·  ")
+                    },
+                );
+                page.row("Online", online);
             }
-            Registration::Machine { machine_id } => rows.push(format!("Machine     {machine_id}")),
-            Registration::Unregistered => rows.push("Account     Unregistered".into()),
+            // render_device shows a computer's Mesh.
+            Details::Waiting | Details::Mesh { .. } => page.row("Roles", "waiting for an assignment"),
         }
-        match &self.runtime {
-            None => rows.push("Daemon      Unavailable".into()),
-            Some(Runtime {
-                uptime_secs: s,
-                details,
-            }) => {
-                rows.push(format!("Uptime      {}h {:02}m {:02}s", s / 3600, s / 60 % 60, s % 60));
-                match details {
-                    // render_device shows a computer's Mesh.
-                    Details::Waiting | Details::Mesh { .. } => {
-                        rows.push("Daemon      Waiting for assignment".into());
-                    }
-                    Details::Node { roles, online } => {
-                        let roles = roles
-                            .iter()
-                            .filter_map(|v| match v.as_str() {
-                                "exit_node" => Some("Exit node"),
-                                "relay" => Some("Relay"),
-                                "forwarder" => Some("Forwarder"),
-                                "edge" => Some("Edge"),
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>()
-                            .join("  ·  ");
-                        rows.push(format!(
-                            "Roles       {}",
-                            if roles.is_empty() { "None" } else { &roles }
-                        ));
-                        rows.push(format!("Online      {online}"));
-                    }
-                }
-            }
-        }
-        if self.runtime.is_none() {
-            rows.push(
-                match self.registration {
-                    Registration::Computer { .. } => "Start       abyssd device",
-                    Registration::Machine { .. } => "Start       abyssd run",
-                    Registration::Unregistered => "Join        abyssd join --help",
-                }
-                .into(),
-            );
-        }
-        rows.join("\n")
+        page
     }
 }
 

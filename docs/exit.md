@@ -14,7 +14,7 @@ sudo abyss exit auto
 sudo abyss exit off
 ```
 
-`use` takes a name or a number from the list and stays with that exit. `auto` keeps the current exit while it works. After two failed checks in a row it moves to the first other exit that answers. A failure takes 10 to 15 seconds to notice. An application has to open its connections again after a change of the exit. The choice survives a restart. `abyss status` shows it in one line, `abyss exit list --json` is meant for scripts.
+`use` takes a name or a number from the list and stays with that exit. Without one it lets you choose. `auto` keeps the current exit while it works. After two failed checks in a row it moves to the first other exit that answers. A failure takes 10 to 15 seconds to notice. An application has to open its connections again after a change of the exit. The choice survives a restart. `abyss status` shows it in one line, `abyss exit list --json` is meant for scripts.
 
 On a remote computer arrange console access first. SSH from the internet or from the local network stops as soon as an exit is selected. SSH over Mesh continues.
 

@@ -75,10 +75,7 @@ pub async fn run(opts: Options) -> Result<()> {
     match &opts.command {
         Some(Command::Check { snapshot: path }) => {
             let config = snapshot(path)?;
-            return cli::success(
-                "Valid Node API v1 snapshot",
-                &format!("Devices  {}", config.users_in_force().len()),
-            );
+            return cli::ready("Valid Node API v1 snapshot", "Devices", config.users_in_force().len());
         }
         Some(Command::Unit { .. }) => {
             let device = settings.state_dir.is_dir()
@@ -190,7 +187,7 @@ async fn serve(
             .apply(&snapshot(path)?)
             .await
             .context("Cannot apply the local snapshot")?;
-        cli::success("Local snapshot active", &format!("Listener  {listen}"))?;
+        cli::ready("Local snapshot active", "Listener", listen)?;
         let mut maintain = tokio::time::interval(Duration::from_secs(2));
         maintain.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         tokio::pin!(stop);

@@ -91,11 +91,13 @@ state for inspection if the role is uncertain or an existing key is corrupt.
 
 ## Commands
 
-- `abyss join --url https://panel.example.org` displays an approval link and code.
+- `abyss join --url https://panel.example.org` displays an approval link and code. On a terminal it asks for an address that it does not know.
 - `abyss join --device --url https://panel.example.org` joins a private network.
 - `abyss join --if-changed -` reads a single machine join key from standard input. The daemon also understands `ABYSS_JOIN_TOKEN` at startup.
 - `abyss unit` prints the unit for the current enrollment. `abyss unit --device` requests a Mesh unit explicitly.
 - `sudo abyss exit list` shows the [internet exits](exit.md) and the kill switch of a Mesh computer.
 - `sudo abyss status --json` queries the local socket. Use `--users` on a server for counters by device ID or `-s /path/to/socket` to select a socket. The HTTP routes are `GET /v1/healthz`, `GET /v1/status` and, on servers, `GET /v1/users`.
+
+Colors and movement appear on a terminal only. `NO_COLOR=1` turns the colors off, `CLICOLOR_FORCE=1` keeps them in a pipe. Scripts should read `--json`, the text may change.
 
 To remove the service and preserve its identity, use `sudo sh deploy/install.sh --uninstall`. This also releases the kill switch of a selected exit. Adding `--purge` deletes the default state directory. Removing the panel record is a separate action.

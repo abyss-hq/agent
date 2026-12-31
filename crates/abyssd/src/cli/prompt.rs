@@ -1,0 +1,161 @@
+//! What moves or asks. All of it needs a person at a terminal: a service, a
+//! pipe and the installer get plain lines and no question.
+use super::view::{BOLD, Mark, Page};
+use abyss_panel::{Code, Error, HttpPolicy};
+use anstream::{AutoStream, ColorChoice};
+use anyhow::{Context, Result, bail};
+use clap::builder::styling::Style;
+use cliclack::ProgressBar;
+use std::io::{self, IsTerminal};
+
+fn moves() -> bool {
+    io::stdout().is_terminal() && io::stderr().is_terminal() && !std::env::var("TERM").is_ok_and(|t| t == "dumb")
+}
+
+fn asks() -> bool {
+    moves() && io::stdin().is_terminal()
+}
+
+fn answer<T>(result: io::Result<T>) -> Result<T> {
+    match result {
+        Err(err) if err.kind() == io::ErrorKind::Interrupted => bail!("interrupted"),
+        result => result.context("Cannot read the answer"),
+    }
+}
+
+/// Turns while something is awaited, and leaves no trace.
+pub(super) struct Spinner(Option<ProgressBar>);
+
+impl Spinner {
+    pub fn start(text: &str) -> Self {
+        Self(moves().then(|| {
+            let bar = cliclack::spinner();
+            bar.start(text);
+            bar
+        }))
+    }
+}
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        if let Some(bar) = &self.0 {
+            bar.clear();
+        }
+    }
+}
+
+/// Joining, from the question for the panel to the approval there.
+pub(super) struct Dialogue {
+    title: Option<&'static str>,
+    waiting: Option<ProgressBar>,
+}
+
+impl Dialogue {
+    pub fn start(title: &'static str) -> Self {
+        Self {
+            title: moves().then_some(title),
+            waiting: None,
+        }
+    }
+
+    /// The heading comes with the first thing to say under it.
+    fn open(&mut self) -> io::Result<()> {
+        self.title.take().map_or(Ok(()), cliclack::intro)
+    }
+
+    /// Asks for the address of the panel, when nothing else names it.
+    pub fn panel(&mut self, http: HttpPolicy) -> Result<Option<String>> {
+        if !asks() {
+            return Ok(None);
+        }
+        self.open()?;
+        answer(
+            cliclack::input("The address of your panel")
+                .placeholder("https://panel.example.org")
+                .validate(move |url: &String| http.normalize(url).map(drop).map_err(|err| err.to_string()))
+                .interact(),
+        )
+        .map(Some)
+    }
+
+    pub fn show(&mut self, code: &Code, device: bool) -> Result<(), Error> {
+        let title = if device {
+            "Approve this computer"
+        } else {
+            "Approve this server"
+        };
+        let (n, unit) = if code.expires_in >= 60 {
+            (code.expires_in / 60, "minute")
+        } else {
+            (code.expires_in, "second")
+        };
+        let plural = if n == 1 { "" } else { "s" };
+        let (first, last) = code.user_code.split_at_checked(4).ok_or(Error::Enrollment)?;
+        let open = &code.verification_uri;
+        if !moves() {
+            let mut page = Page::new(Mark::Off, title);
+            page.row("Open", open);
+            page.row("Code", format_args!("{BOLD}{first}-{last}{BOLD:#}"));
+            page.row("Expires", format_args!("in {n} {unit}{plural}"));
+            return page.print().map_err(|_| Error::Prompt);
+        }
+        self.open().map_err(|_| Error::Prompt)?;
+        let bold = if AutoStream::choice(&io::stderr()) == ColorChoice::Never {
+            Style::new()
+        } else {
+            BOLD
+        };
+        cliclack::log::step(format!("{title}\nOpen  {open}\nCode  {bold}{first}-{last}{bold:#}"))
+            .map_err(|_| Error::Prompt)?;
+        let bar = cliclack::spinner();
+        bar.start(format!("Waiting for you, the code works for {n} {unit}{plural}"));
+        self.waiting = Some(bar);
+        Ok(())
+    }
+
+    /// `restart` is the command that a running agent needs now.
+    pub fn end(mut self, text: &str, restart: Option<&str>) -> Result<()> {
+        let restart = restart.map(|command| format!("If the agent runs, restart it: {command}"));
+        if let Some(bar) = self.waiting.take() {
+            bar.stop("Approved");
+            if let Some(restart) = restart {
+                cliclack::log::success(text)?;
+                cliclack::outro(restart)?;
+            } else {
+                cliclack::outro(text)?;
+            }
+            return Ok(());
+        }
+        let mut page = Page::new(Mark::Good, text);
+        if let Some(restart) = restart {
+            page.line(restart);
+        }
+        page.print()
+    }
+}
+
+impl Drop for Dialogue {
+    fn drop(&mut self) {
+        if let Some(bar) = &self.waiting {
+            bar.cancel("Not approved");
+        }
+    }
+}
+
+/// One of the exits, chosen from the list.
+pub(super) fn exit(names: &[String], selected: Option<&String>) -> Result<Option<String>> {
+    if !asks() || names.is_empty() {
+        return Ok(None);
+    }
+    let mut list = cliclack::select("Send the internet traffic of this computer through")
+        .max_rows(12)
+        .initial_value(selected.unwrap_or(&names[0]).clone());
+    for name in names {
+        let hint = if Some(name) == selected { "now" } else { "" };
+        list = list.item(name.clone(), super::view::clean(name), hint);
+    }
+    if names.len() > 12 {
+        list = list.filter_mode();
+    }
+    answer(list.interact()).map(Some)
+}

@@ -27,16 +27,11 @@ async fn main() -> ExitCode {
     trim_launchd_log();
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let options = Options::read();
-    let status = matches!(options.command, Some(cli::Command::Status { .. }));
     match run(options).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             // No debug formatting, error chains or input snippets in the journal.
-            if status {
-                eprintln!("abyss status: {err}");
-            } else {
-                cli::error(&err.to_string());
-            }
+            cli::error(&err.to_string());
             match err.downcast_ref::<abyss_panel::Error>() {
                 Some(abyss_panel::Error::Deleted | abyss_panel::Error::DeviceRemoved) => {
                     if cfg!(target_os = "macos") {

@@ -1,3 +1,7 @@
+use super::{
+    prompt::Dialogue,
+    view::{Mark, Page},
+};
 use crate::{VERSION, settings::Settings};
 use abyss_core::StateDir;
 use abyss_panel::{Client, Credentials, DeviceCredentials, JoinState, Wireguard};
@@ -42,8 +46,7 @@ pub async fn join_key(state: &StateDir, settings: &Settings, key: &str, if_chang
     if if_changed
         && Credentials::load(state).is_ok_and(|c| c.joined_by(token) && settings.http.normalize(&c.url).is_ok())
     {
-        println!("machine already joined with this key");
-        return Ok(());
+        return Page::new(Mark::Good, "This server has already joined with this key").print();
     }
     let url = Client::join_key_url(token, settings.http)?;
     let join = if if_changed {
@@ -59,8 +62,7 @@ pub async fn join_key(state: &StateDir, settings: &Settings, key: &str, if_chang
             Some(403) => anyhow::anyhow!("enrollment refused (http 403): unknown, expired or spent join key"),
             _ => err.into(),
         })?;
-    println!("machine joined");
-    Ok(())
+    Page::new(Mark::Good, "This server has joined your account").print()
 }
 
 pub async fn join(
@@ -86,16 +88,22 @@ pub async fn join(
     } else {
         old_machine.as_ref().map(|c| c.url.as_str())
     };
-    let url = settings
-        .panel
-        .as_deref()
-        .or(old)
-        .context("The panel address is not known. Add --url <panel>")?;
-    let url = settings.http.normalize(url)?;
+    let known = settings.panel.as_deref().or(old).map(str::to_owned);
+    let mut dialogue = Dialogue::start(if device {
+        "Join a private network"
+    } else {
+        "Join your account"
+    });
+    let url = match known {
+        Some(url) => url,
+        None => dialogue
+            .panel(settings.http)?
+            .context("The panel address is not known. Add --url <panel>")?,
+    };
+    let url = settings.http.normalize(&url)?;
     let same = old == Some(url.as_str());
     if same && if_changed && !device {
-        println!("This server has already joined this panel.");
-        return Ok(());
+        return dialogue.end("This server has already joined this panel", None);
     }
     let client = settings.client(&url)?;
     let hostname = settings.hostname();
@@ -104,31 +112,25 @@ pub async fn join(
     } else {
         state.into()
     };
+    let restart = (!if_changed).then_some(RESTART);
     if device {
         if same && let Some(old) = old_device {
             client.learn_removal(state, &old, VERSION).await;
             if if_changed && !old.removed(state) {
                 Wireguard::load(state)
                     .context("Cannot load the saved computer key. Run abyss join --device --url <panel>")?;
-                println!("This computer is in a network of this panel already.");
-                return Ok(());
+                return dialogue.end("This computer is in a network of this panel already", None);
             }
         }
         let (_, info) = client
-            .try_join_device(join, &hostname, VERSION, |c| super::approve(c, true))
+            .try_join_device(join, &hostname, VERSION, |c| dialogue.show(c, true))
             .await?;
-        super::success(
-            "Registered computer",
-            &format!("{} is in the network {}: {}", info.name, info.network, info.ipv4),
-        )?;
+        let text = format!("{} is in the network {}: {}", info.name, info.network, info.ipv4);
+        dialogue.end(&text, restart)
     } else {
         client
-            .try_join(join, &hostname, VERSION, |c| super::approve(c, false))
+            .try_join(join, &hostname, VERSION, |c| dialogue.show(c, false))
             .await?;
-        println!("Approved: this server has joined your account.");
+        dialogue.end("This server has joined your account", restart)
     }
-    if !if_changed {
-        println!("If the agent is running, restart it: {RESTART}");
-    }
-    Ok(())
 }

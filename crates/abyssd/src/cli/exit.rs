@@ -1,9 +1,11 @@
 //! Commands for the internet exit. The running agent owns the choice, so
 //! most of them only talk to its socket.
-use super::{ExitAction, Options, notice};
+use super::{
+    ExitAction, Options, prompt,
+    view::{Mark, Page, clean},
+};
 use crate::{exit, settings::Settings};
 use anyhow::{Context, Result, ensure};
-use clap::builder::styling::AnsiColor;
 use std::{
     io::{self, Read, Write},
     path::Path,
@@ -21,12 +23,16 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
         }
         ExitAction::Recover => {
             let released = exit::recover(&Settings::state_dir(options)).await?;
-            let text = if released {
-                "The kill switch is released. This computer connects directly"
-            } else {
-                "No exit was selected"
-            };
-            return super::success("Internet exit off", text);
+            let mut page = Page::new(Mark::Good, "This computer connects directly");
+            page.row(
+                "Kill switch",
+                if released {
+                    "released"
+                } else {
+                    "off, no exit was selected"
+                },
+            );
+            return page.print();
         }
         _ => {}
     }
@@ -43,7 +49,13 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
     };
     let mut skipped = 0;
     let (path, body) = match action {
-        ExitAction::Use { name } => ("/v1/exit/use", name.clone()),
+        ExitAction::Use { name: Some(name) } => ("/v1/exit/use", name.clone()),
+        ExitAction::Use { name: None } => {
+            let known = status(socket).await?;
+            let name = prompt::exit(&known.exits, known.selected.as_ref())?
+                .context("Name one of the exits that abyssd exit list shows, or its number")?;
+            ("/v1/exit/use", name)
+        }
         ExitAction::Auto => ("/v1/exit/auto", String::new()),
         ExitAction::Off => ("/v1/exit/off", String::new()),
         ExitAction::Import => {
@@ -69,6 +81,7 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
     // The exit is checked before the prompt returns. An answer comes within
     // a second, and the second failed check after at most eleven.
     let deadline = Instant::now() + Duration::from_secs(12);
+    let checking = (!path.is_empty() && status.selected.is_some()).then(|| prompt::Spinner::start("Checking the exit"));
     while !path.is_empty()
         && status.selected.is_some()
         && !status.running
@@ -78,20 +91,18 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
         sleep(Duration::from_millis(200)).await;
         status = self::status(socket).await?;
     }
+    drop(checking);
     if matches!(action, ExitAction::List { json: true }) {
         writeln!(io::stdout().lock(), "{}", serde_json::to_string_pretty(&status)?)?;
         return Ok(());
     }
-    let color = if status.selected.is_some() && !status.running {
-        AnsiColor::Yellow
-    } else {
-        AnsiColor::Green
-    };
-    let mut text = render(&status);
+    let mut page = render(&status);
     if skipped > 0 {
-        text += &format!("\nSkipped      {skipped}, only VLESS over TCP with REALITY and Vision works here");
+        page.gap();
+        page.row("Skipped", skipped);
+        page.note("only VLESS over TCP with REALITY and Vision works here");
     }
-    notice("Internet exit", color, &text, false)
+    page.print()
 }
 
 #[cfg(unix)]
@@ -112,38 +123,46 @@ async fn status(_: &Path) -> Result<exit::Status> {
     anyhow::bail!("The status socket requires Unix")
 }
 
-/// One line for `abyssd status`, more for `abyssd exit`.
+/// Where the internet traffic goes, in one line.
 pub(super) fn summary(status: &exit::Status) -> String {
     match &status.selected {
         None => "direct, no exit selected".into(),
         Some(name) => {
             let mode = if status.automatic { ", automatic" } else { "" };
             let state = if status.running { "via" } else { "suspended," };
-            format!("{state} {name}{mode}")
+            format!("{state} {}{mode}", clean(name))
         }
     }
 }
 
-fn render(status: &exit::Status) -> String {
-    let mut rows = vec![format!("Traffic      {}", summary(status))];
-    rows.push(match (&status.selected, status.kill_switch) {
-        (_, true) => "Kill switch  on".into(),
-        (None, false) => "Kill switch  off".into(),
-        (Some(_), false) => "Kill switch  NOT VERIFIED, see the problem below".into(),
-    });
+fn render(status: &exit::Status) -> Page {
+    let mark = match status.selected {
+        None => Mark::Off,
+        Some(_) => Mark::good(status.running),
+    };
+    let mut page = Page::new(mark, format_args!("Internet {}", summary(status)));
+    page.row(
+        "Kill switch",
+        match (&status.selected, status.kill_switch) {
+            (_, true) => "on",
+            (None, false) => "off",
+            (Some(_), false) => "NOT VERIFIED, see the problem below",
+        },
+    );
     if let Some(error) = &status.error {
-        rows.push(format!("Problem      {error}"));
+        page.problem(clean(error));
     }
+    page.section("Exits");
     if status.exits.is_empty() {
-        rows.push("Exits        none, add them with abyssd exit import".into());
+        page.item(Mark::Off, "none, add them with abyssd exit import");
     }
     for (at, name) in status.exits.iter().enumerate() {
         let mark = if Some(name) == status.selected.as_ref() {
-            "*"
+            mark
         } else {
-            " "
+            Mark::Off
         };
-        rows.push(format!("{mark} {:>3}  {name}", at + 1));
+        page.item(mark, format_args!("{:>2}  {}", at + 1, clean(name)));
     }
-    rows.join("\n")
+    page
 }

@@ -1,12 +1,13 @@
-use super::{Registration, Status, User, notice};
+use super::{
+    Registration, Status, User,
+    view::{CODE, DIM, Mark, Page, clean},
+};
 use crate::settings::Settings;
 use abyss_core::StateDir;
 use abyss_panel::DeviceCredentials;
 use anyhow::{Context, Result, bail};
-use clap::builder::styling::AnsiColor;
 use serde_json::Value;
 use std::{
-    fmt::Write as _,
     io::{self, Write as _},
     path::Path,
 };
@@ -89,13 +90,13 @@ pub async fn show(settings: Option<&Settings>, socket: Option<&Path>, users: boo
                 runtime: None,
             };
             if !json {
-                return notice("Abyss  /  Status", AnsiColor::Cyan, &offline.lines(), false);
+                return offline.page().print();
             }
             serde_json::to_value(&offline)?
         }
     };
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let text = if users {
+    let page = if users {
         let list: Vec<User> = serde_json::from_value(data).context("Invalid list of served devices")?;
         if json {
             writeln!(io::stdout().lock(), "{}", serde_json::to_string_pretty(&list)?)?;
@@ -115,23 +116,24 @@ pub async fn show(settings: Option<&Settings>, socket: Option<&Path>, users: boo
         let state = StateDir::open(&settings.state_dir)?;
         let registration = Registration::read(&state)?;
         let runtime = serde_json::from_value(data["runtime"].clone()).ok();
-        Status { registration, runtime }.lines()
+        Status { registration, runtime }.page()
     } else {
         render_node(&data, now)
     };
-    notice("Abyss  /  Status", AnsiColor::Green, text.trim_end(), false)
+    page.print()
+}
+
+/// The text of a field, unless it is missing or empty.
+fn given(value: &Value) -> Option<String> {
+    value.as_str().filter(|s| !s.is_empty()).map(clean)
 }
 
 fn field(value: &Value) -> String {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            s.chars()
-                .filter(|c| !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-                .collect()
-        })
-        .unwrap_or_else(|| "-".into())
+    given(value).unwrap_or_else(|| "-".into())
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
 fn number(v: &Value) -> u64 {
@@ -147,11 +149,13 @@ pub(crate) fn span(secs: i64) -> String {
     }
 }
 
+fn lasted(v: &Value, now: i64) -> Option<String> {
+    let start = OffsetDateTime::parse(v.as_str()?, &Rfc3339).ok()?.unix_timestamp();
+    (start > 0).then(|| span(now - start))
+}
+
 fn age(v: &Value, now: i64) -> String {
-    match v.as_str().and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok()) {
-        Some(t) if t.unix_timestamp() > 0 => format!("{} ago", span(now - t.unix_timestamp())),
-        _ => "never".into(),
-    }
+    lasted(v, now).map_or_else(|| "never".into(), |time| format!("{time} ago"))
 }
 
 fn bytes(n: u64) -> String {
@@ -168,136 +172,191 @@ fn bytes(n: u64) -> String {
     format!("{n} B")
 }
 
-fn yes(v: &Value) -> &'static str {
-    if v == true { "yes" } else { "no" }
+fn count(n: u64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-fn render_users(users: Vec<User>, now: i64) -> String {
-    let mut s = String::from("ID                                    CONNS         UP        DOWN  EXPIRES\n");
+fn traffic(doc: &Value) -> String {
+    format!("↑ {}  ↓ {}", bytes(number(&doc["up"])), bytes(number(&doc["down"])))
+}
+
+pub(super) fn role(name: &str) -> String {
+    match name {
+        "exit_node" => "Exit node".into(),
+        "relay" => "Relay".into(),
+        "forwarder" => "Forwarder".into(),
+        "edge" => "Edge".into(),
+        other => clean(other),
+    }
+}
+
+fn render_users(users: Vec<User>, now: i64) -> Page {
+    let online = users.iter().filter(|u| u.connections > 0).count();
+    let mut page = Page::new(
+        if online > 0 { Mark::Good } else { Mark::Off },
+        format_args!("{}, {online} connected", count(users.len() as u64, "device")),
+    );
+    if users.is_empty() {
+        return page;
+    }
+    page.gap();
+    page.line(format_args!(
+        "{DIM}  {:<36}  {:>5}  {:>10}  {:>10}  EXPIRES{DIM:#}",
+        "ID", "CONNS", "UP", "DOWN"
+    ));
     for user in users {
         let expires = match i64::try_from(user.expires_at) {
             Ok(0) | Err(_) => "never".into(),
             Ok(end) if end <= now => format!("passed {} ago", span(now - end)),
             Ok(end) => format!("in {}", span(end - now)),
         };
-        let _ = writeln!(
-            s,
-            "{:<36}  {:>5}  {:>9}  {:>10}  {}",
-            field(&Value::String(user.id)),
-            user.connections,
-            bytes(user.up),
-            bytes(user.down),
-            expires
+        page.item(
+            if user.connections > 0 { Mark::Good } else { Mark::Off },
+            format_args!(
+                "{:<36}  {:>5}  {:>10}  {:>10}  {expires}",
+                clean(&user.id),
+                user.connections,
+                bytes(user.up),
+                bytes(user.down),
+            ),
         );
     }
-    s
+    page
 }
 
-fn render_node(doc: &Value, now: i64) -> String {
-    let mut s = format!(
-        "{}  started {}  boot {}\nmachine {}\n",
-        field(&doc["version"]),
-        age(&doc["started_at"], now),
-        field(&doc["boot_id"]),
-        field(&doc["machine_id"])
-    );
-    if doc["idle"] == true {
-        let _ = writeln!(
-            s,
-            "joined, waiting for a network: add this machine to one in the panel  source {}  applied {}",
-            field(&doc["source"]),
-            age(&doc["applied_at"], now)
-        );
-    } else if field(&doc["node_id"]) == "-" {
-        s.push_str("joined, no answer from the controller yet: nobody is served\n");
+fn render_node(doc: &Value, now: i64) -> Page {
+    let mut page = if doc["idle"] == true {
+        let mut page = Page::new(Mark::Off, "Joined, waiting for a network");
+        page.line("Add this machine to a network in the panel.");
+        page.gap();
+        page
+    } else if given(&doc["node_id"]).is_none() {
+        let mut page = Page::new(Mark::Warn, "Joined, no answer from the controller yet");
+        page.line("Nobody is served before the first answer.");
+        page.gap();
+        page
     } else {
-        let roles = doc["roles"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let role = if field(&doc["role"]) != "-" {
-            field(&doc["role"])
-        } else {
-            roles.iter().map(|r| field(&r["role"])).collect::<Vec<_>>().join(", ")
-        };
-        let _ = writeln!(
-            s,
-            "node {}  role {role}  status {}  generation {}  source {}  applied {}",
-            field(&doc["node_id"]),
-            field(&doc["status"]),
-            number(&doc["generation"]),
-            field(&doc["source"]),
+        render_roles(doc)
+    };
+    let applied = match (doc["idle"] == true, doc["generation"].as_u64()) {
+        (false, Some(n)) if given(&doc["node_id"]).is_some() => format!(", generation {n}"),
+        _ => String::new(),
+    };
+    page.row(
+        "Config",
+        format_args!("last ok {}{applied}", age(&doc["last_config_ok"], now)),
+    );
+    if let Some(source) = given(&doc["source"]) {
+        page.note(format_args!(
+            "applied {}, source {source}",
             age(&doc["applied_at"], now)
-        );
-        for (key, label) in [("public_key", "reality public key"), ("upstream", "upstream")] {
-            if field(&doc[key]) != "-" {
-                let _ = writeln!(s, "{label} {}", field(&doc[key]));
-            }
+        ));
+    }
+    if let Some(error) = given(&doc["last_config_error"]) {
+        page.problem(format_args!("last error: {error}"));
+    }
+    let mut report = format!("last ok {}", age(&doc["last_report_ok"], now));
+    if doc["report_in_flight"] == true {
+        report += ", one is on its way";
+    }
+    page.row("Report", report);
+    page.note(format_args!(
+        "number {}, {} accepted, {} dropped, {} waiting",
+        number(&doc["report_seq"]),
+        number(&doc["reports_accepted"]),
+        number(&doc["reports_dropped"]),
+        count(number(&doc["pending_users"]), "user"),
+    ));
+    if let Some(error) = given(&doc["last_report_error"]) {
+        page.problem(format_args!("last error: {error}"));
+    }
+    page.row(
+        "Agent",
+        format_args!("{}, started {}", field(&doc["version"]), age(&doc["started_at"], now)),
+    );
+    for (label, key) in [("Machine", "machine_id"), ("Node", "node_id"), ("Boot", "boot_id")] {
+        if let Some(id) = given(&doc[key]) {
+            page.row(label, id);
         }
-        let _ = writeln!(
-            s,
-            "inbound listening {}  {}  users {}  online {}  connections {}",
-            yes(&doc["listening"]),
-            field(&doc["listen"]),
+    }
+    page
+}
+
+fn render_roles(doc: &Value) -> Page {
+    let roles = list(&doc["roles"]);
+    let title = match given(&doc["role"]) {
+        Some(name) => role(&name),
+        None => roles
+            .iter()
+            .map(|r| role(&field(&r["role"])))
+            .collect::<Vec<_>>()
+            .join("  ·  "),
+    };
+    let (active, listening) = (doc["status"] == "active", doc["listening"] == true);
+    let mut page = Page::new(
+        Mark::good(active && listening && given(&doc["start_error"]).is_none()),
+        if title.is_empty() { "No role" } else { &title },
+    );
+    if !active {
+        page.row("Status", field(&doc["status"]));
+    }
+    page.row(
+        "Inbound",
+        format_args!(
+            "{} {}",
+            if listening { "listening on" } else { "not listening on" },
+            field(&doc["listen"])
+        ),
+    );
+    if let Some(error) = given(&doc["start_error"]) {
+        page.problem(format_args!("start error: {error}"));
+    }
+    page.row(
+        "Users",
+        format_args!(
+            "{}, {} online, {}",
             number(&doc["users"]),
             number(&doc["online"]),
-            number(&doc["connections"])
-        );
-        if roles.len() > 1 {
-            for r in roles {
-                let _ = writeln!(
-                    s,
-                    "  {}  {}  users {}  online {}  connections {}  up {}  down {}",
-                    field(&r["role"]),
-                    field(&r["listen"]),
-                    number(&r["users"]),
-                    number(&r["online"]),
-                    number(&r["connections"]),
-                    bytes(number(&r["up"])),
-                    bytes(number(&r["down"]))
-                );
-            }
-        }
-        let _ = writeln!(
-            s,
-            "traffic up {}  down {}",
-            bytes(number(&doc["up"])),
-            bytes(number(&doc["down"]))
-        );
-        if let Some(hosts) = doc["edge"].as_array() {
-            for h in hosts {
-                let until = h["until"]
-                    .as_i64()
-                    .filter(|n| *n > 0)
-                    .and_then(|n| OffsetDateTime::from_unix_timestamp(n).ok())
-                    .map(|d| format!("certificate until {}", d.date()))
-                    .unwrap_or_else(|| "no certificate".into());
-                let _ = write!(s, "edge at {}  {until}", field(&h["host"]));
-                if field(&h["problem"]) != "-" {
-                    let _ = write!(s, "  last request: {}", field(&h["problem"]));
-                }
-                s.push('\n');
-            }
-        }
-        if field(&doc["start_error"]) != "-" {
-            let _ = writeln!(s, "  start error: {}", field(&doc["start_error"]));
-        }
-    }
-    let _ = writeln!(s, "config last ok {}", age(&doc["last_config_ok"], now));
-    if field(&doc["last_config_error"]) != "-" {
-        let _ = writeln!(s, "  last error: {}", field(&doc["last_config_error"]));
-    }
-    let _ = writeln!(
-        s,
-        "report last ok {}  seq {}  in_flight {}  pending_users {}  accepted {}  dropped {}",
-        age(&doc["last_report_ok"], now),
-        number(&doc["report_seq"]),
-        yes(&doc["report_in_flight"]),
-        number(&doc["pending_users"]),
-        number(&doc["reports_accepted"]),
-        number(&doc["reports_dropped"])
+            count(number(&doc["connections"]), "connection")
+        ),
     );
-    if field(&doc["last_report_error"]) != "-" {
-        let _ = writeln!(s, "  last error: {}", field(&doc["last_report_error"]));
+    page.row("Traffic", traffic(doc));
+    for (key, label) in [("upstream", "Upstream"), ("public_key", "REALITY key")] {
+        if let Some(value) = given(&doc[key]) {
+            page.row(label, value);
+        }
     }
-    s
+    for host in list(&doc["edge"]) {
+        let until = host["until"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .and_then(|n| OffsetDateTime::from_unix_timestamp(n).ok())
+            .map(|d| format!("certificate until {}", d.date()))
+            .unwrap_or_else(|| "no certificate".into());
+        page.row("Edge", format_args!("{}, {until}", field(&host["host"])));
+        if let Some(problem) = given(&host["problem"]) {
+            page.problem(format_args!("last request: {problem}"));
+        }
+    }
+    if roles.len() > 1 {
+        page.section("Roles");
+        for r in roles {
+            page.item(
+                Mark::Good,
+                format_args!(
+                    "{:<9}  {}  {}, {} online, {}  {}",
+                    role(&field(&r["role"])),
+                    field(&r["listen"]),
+                    count(number(&r["users"]), "user"),
+                    number(&r["online"]),
+                    count(number(&r["connections"]), "connection"),
+                    traffic(r)
+                ),
+            );
+        }
+    }
+    page.gap();
+    page
 }
 
 fn delay(v: &Value) -> String {
@@ -308,117 +367,131 @@ fn delay(v: &Value) -> String {
     }
 }
 
-fn render_device(doc: &Value, now: i64) -> String {
-    let waiting = field(&doc["name"]) == "-";
-    let mut s = if waiting {
-        "joined, no map of the network yet\n".to_owned()
-    } else {
-        format!("{}  {}\n", field(&doc["name"]), field(&doc["address"]))
+fn render_device(doc: &Value, now: i64) -> Page {
+    let name = given(&doc["name"]);
+    let ended = doc["map"]["ended"] == true;
+    let notes = list(&doc["notes"]);
+    let mut page = match &name {
+        Some(name) => Page::new(
+            Mark::good(!ended && notes.is_empty()),
+            format_args!("{name}  {CODE}{}{CODE:#}", field(&doc["address"])),
+        ),
+        None => Page::new(Mark::Warn, "Joined, no map of the network yet"),
     };
+    for note in notes {
+        page.item(Mark::Warn, field(note));
+    }
     if let Ok(exit) = serde_json::from_value::<crate::exit::Status>(doc["internet"].clone())
         && (exit.selected.is_some() || !exit.exits.is_empty())
     {
-        let _ = writeln!(s, "internet {}", super::exit::summary(&exit));
+        page.row("Internet", super::exit::summary(&exit));
         if let Some(error) = &exit.error {
-            let _ = writeln!(s, "  {error}");
+            page.problem(clean(error));
         }
     }
-    for note in doc["notes"].as_array().into_iter().flatten() {
-        let _ = writeln!(s, "{}", field(note));
-    }
-    if waiting || doc["map"]["ended"] == true {
-        return s;
-    }
-    let relays = doc["relays"].as_array().map(Vec::as_slice).unwrap_or_default();
-    for relay in relays {
-        let _ = write!(s, "relay {}  ", field(&relay["name"]));
-        if relay["connected"] == true {
-            s.push_str("connected");
-            match relay["entrance_index"].as_u64() {
-                Some(0) => s.push_str(" directly"),
-                Some(n) => {
-                    let _ = write!(s, " via Forwarder #{n}");
-                }
-                None => {}
-            }
-            if relay["delay_ms"].as_f64().is_some_and(|m| m > 0.) {
-                let _ = write!(s, "  {}", delay(&relay["delay_ms"]));
-            }
-        } else {
-            s.push_str("not connected");
-            if field(&relay["last_error"]) != "-" {
-                let _ = write!(s, ": {}", field(&relay["last_error"]));
-            }
-        }
-        s.push('\n');
-    }
-    if relays.is_empty() {
-        s.push_str("no relay in this network yet\n");
+    if name.is_none() || ended {
+        return page;
     }
     let router = &doc["mesh"]["router"];
-    if router["udp"] == "closed" {
-        s.push_str("UDP is closed here\n");
-    }
-    if router["udp"] == "open" {
-        let suffix = if router["mapped"] == true {
-            ", router opened a port"
-        } else {
+    match router["udp"].as_str() {
+        Some("open") => page.row(
+            "UDP",
             match router["kind"].as_str() {
-                Some("public") => ", no router in front",
-                Some("easy") => ", router keeps its port",
-                Some("step") => ", router counts its ports up",
-                Some("random") => ", router takes any port",
-                _ => "",
-            }
-        };
-        let _ = writeln!(s, "UDP open{suffix}");
+                _ if router["mapped"] == true => "open, the router opened a port",
+                Some("public") => "open, no router in front",
+                Some("easy") => "open, the router keeps its port",
+                Some("step") => "open, the router counts its ports up",
+                Some("random") => "open, the router takes any port",
+                _ => "open",
+            },
+        ),
+        Some("closed") => page.row("UDP", "closed here"),
+        _ => {}
     }
-    let peers = doc["peers"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if peers.is_empty() {
-        s.push_str("no other computer that this one reaches\n");
-        return s;
-    }
-    s.push_str("DEVICE              ADDRESS           PATH          DELAY     SINCE\n");
-    for p in peers {
-        let mut path = field(&p["path"]);
-        if field(&p["relay"]) != "-" {
-            let _ = write!(path, " {}", field(&p["relay"]));
+    page.section("Relays");
+    let relays = list(&doc["relays"]);
+    let width = relays.iter().map(|r| field(&r["name"]).chars().count()).max();
+    for relay in relays {
+        let connected = relay["connected"] == true;
+        let mut text = if connected { "connected" } else { "not connected" }.to_owned();
+        match relay["entrance_index"].as_u64() {
+            Some(0) if connected => text += " directly",
+            Some(n) if connected => text += &format!(" through Forwarder {n}"),
+            _ => {}
         }
-        let _ = writeln!(
-            s,
-            "{:<18}  {:<16}  {path:<12}  {:<8}  {}",
-            field(&p["name"]),
-            field(&p["address"]),
-            delay(&p["delay_ms"]),
-            age(&p["since"], now)
+        if let Some(error) = given(&relay["last_error"]).filter(|_| !connected) {
+            text += &format!(": {error}");
+        }
+        if connected && relay["delay_ms"].as_f64().is_some_and(|m| m > 0.) {
+            text += &format!("  {}", delay(&relay["delay_ms"]));
+        }
+        page.item(
+            Mark::good(connected),
+            format_args!("{:<1$}  {text}", field(&relay["name"]), width.unwrap_or_default()),
         );
-        if p["degraded"] == true {
-            let _ = writeln!(s, "  degraded, {}", field(&p["reason"]));
-            if field(&p["block_reason"]) != "-" {
-                let until = p["blocked_until"]
-                    .as_str()
-                    .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
-                    .map_or(0, |d| d.unix_timestamp() - now);
-                let _ = writeln!(
-                    s,
-                    "  {} blocked for {} more ({})",
-                    field(&p["blocked_path"]),
-                    span(until),
-                    field(&p["block_reason"])
-                );
+    }
+    if relays.is_empty() {
+        page.item(Mark::Off, "no relay in this network yet");
+    }
+    page.section("Computers");
+    let peers = list(&doc["peers"]);
+    if peers.is_empty() {
+        page.item(Mark::Off, "no other computer that this one reaches");
+    }
+    let rows: Vec<_> = peers
+        .iter()
+        .map(|p| {
+            let path = match (given(&p["path"]), given(&p["relay"])) {
+                (Some(path), Some(relay)) => format!("{path} {relay}"),
+                (Some(path), None) => path,
+                (None, _) => "not reached".into(),
+            };
+            [field(&p["name"]), field(&p["address"]), path, delay(&p["delay_ms"])]
+        })
+        .collect();
+    let width = |at: usize| rows.iter().map(|r| r[at].chars().count()).max().unwrap_or_default();
+    let widths: [usize; 4] = std::array::from_fn(width);
+    for (p, [name, address, path, delay]) in peers.iter().zip(&rows) {
+        let degraded = p["degraded"] == true;
+        let mark = match given(&p["path"]) {
+            None => Mark::Off,
+            Some(_) => Mark::good(!degraded),
+        };
+        let since = given(&p["path"])
+            .and_then(|_| lasted(&p["since"], now))
+            .map_or_else(String::new, |time| format!("for {time}"));
+        let text = format!(
+            "{name:<0$}  {CODE}{address:<1$}{CODE:#}  {path:<2$}  {delay:>3$}  {DIM}{since}{DIM:#}",
+            widths[0], widths[1], widths[2], widths[3]
+        );
+        page.item(mark, text);
+        if !degraded {
+            if let Some(reason) = given(&p["reason"]) {
+                page.about(reason);
             }
-            for (key, label) in [
-                ("wg_rx_age_ms", "WG RX increased"),
-                ("peer_reported_rx_age_ms", "peer reports receiving"),
-            ] {
-                if let Some(ms) = p[key].as_i64() {
-                    let elapsed = if ms < 1000 { format!("{ms} ms") } else { span(ms / 1000) };
-                    let _ = writeln!(s, "  {label} {elapsed} ago");
-                }
+            continue;
+        }
+        page.about(format_args!("degraded, {}", field(&p["reason"])));
+        if let Some(reason) = given(&p["block_reason"]) {
+            let until = p["blocked_until"]
+                .as_str()
+                .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
+                .map_or(0, |d| d.unix_timestamp() - now);
+            page.about(format_args!(
+                "{} blocked for {} more ({reason})",
+                field(&p["blocked_path"]),
+                span(until),
+            ));
+        }
+        for (key, label) in [
+            ("wg_rx_age_ms", "WG RX increased"),
+            ("peer_reported_rx_age_ms", "peer reports receiving"),
+        ] {
+            if let Some(ms) = p[key].as_i64() {
+                let elapsed = if ms < 1000 { format!("{ms} ms") } else { span(ms / 1000) };
+                page.about(format_args!("{label} {elapsed} ago"));
             }
-        } else if field(&p["reason"]) != "-" {
-            let _ = writeln!(s, "  {}", field(&p["reason"]));
         }
     }
-    s
+    page
 }

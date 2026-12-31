@@ -84,13 +84,16 @@ fn piped_output_is_plain_and_the_shell_comes_from_the_environment() -> Result<()
     let tmp = tempfile::tempdir()?;
     let run = |shell: &str, args: &[&str]| {
         cli(tmp.path())
-            .env("CLICOLOR_FORCE", "1")
+            .env_remove("CLICOLOR_FORCE")
             .env("SHELL", shell)
             .args(args)
             .output()
     };
     let check = run("", &["check", "../../protocol/v1/testdata/config.idle.json"])?;
-    assert_eq!(check.stdout, b"Valid Node API v1 snapshot\nDevices  0\n");
+    assert_eq!(
+        check.stdout,
+        "● Valid Node API v1 snapshot\n  Devices      0\n".as_bytes()
+    );
     let failed = run("", &["check", "missing.json"])?;
     assert_eq!(failed.stderr, b"Error  Cannot read the snapshot\n");
     for (path, shell) in [("/bin/zsh", "zsh"), ("/usr/bin/pwsh", "powershell")] {
@@ -104,6 +107,157 @@ fn piped_output_is_plain_and_the_shell_comes_from_the_environment() -> Result<()
         b"Error  Choose a shell with abyssd completions --help\n"
     );
     Ok(())
+}
+
+#[test]
+fn colors_follow_the_environment_and_never_reach_a_program() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let run = |env: &[(&str, &str)], args: &[&str]| -> Result<String> {
+        let mut cmd = cli(&tmp.path().join("state"));
+        cmd.env_remove("NO_COLOR").envs(env.iter().copied()).args(args);
+        Ok(String::from_utf8(cmd.output()?.stdout)?)
+    };
+    let forced = [("CLICOLOR_FORCE", "1")];
+    assert!(run(&forced, &["status"])?.contains("\u{1b}["));
+    assert!(run(&forced, &["--help"])?.contains("\u{1b}["));
+    for args in [
+        &["status", "--json"][..],
+        &["unit", "--device"],
+        &["unit", "--guard"],
+        &["completions", "bash"],
+    ] {
+        assert!(!run(&forced, args)?.contains('\u{1b}'), "{args:?}");
+    }
+    assert!(!run(&[("NO_COLOR", "1"), ("CLICOLOR_FORCE", "0")], &["status"])?.contains('\u{1b}'));
+    Ok(())
+}
+
+/// Names and errors come from other people. Only the page moves the cursor.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("state");
+    let state = StateDir::open(&path)?;
+    let status = RuntimeStatus::default();
+    let _server = Server::start(&state, &path, status.clone())?;
+    status.set_info(json!({
+        "machine_id":"m-1", "node_id":"n-1", "generation":7, "status":"active", "listening":false,
+        "listen":"0.0.0.0:443", "start_error":"port\u{1b}[2J is\u{202e} taken", "users":2, "online":1,
+        "connections":1, "up":2048, "down":0, "last_config_error":"",
+        "roles":[{"role":"exit_node"},{"role":"relay"}],
+    }));
+    let text = read_status(&path, false).await?;
+    for line in [
+        "▲ Exit node  ·  Relay",
+        "  Inbound      not listening on 0.0.0.0:443",
+        "             ▲ start error: port[2J is taken",
+        "  Users        2, 1 online, 1 connection",
+        "  Traffic      ↑ 2.0 KiB  ↓ 0 B",
+        "  Config       last ok never, generation 7",
+        "  Machine      m-1",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+    }
+    assert!(!text.contains("last error"));
+    Ok(())
+}
+
+/// On a terminal the command asks for what it does not know and waits in
+/// sight. The same words stand in a pipe, see the tests of the panel.
+#[cfg(target_os = "linux")]
+#[test]
+fn joining_on_a_terminal_asks_for_the_panel_and_shows_the_code() -> Result<()> {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let mut code: Value = serde_json::from_slice(include_bytes!(
+        "../../../protocol/v1/testdata/device-join-code.laptop.json"
+    ))?;
+    code["interval"] = json!(1);
+    let joined = include_str!("../../../protocol/v1/testdata/device-enrolled.laptop.json");
+    let panel = std::thread::spawn(move || -> Result<()> {
+        for (status, body) in [
+            (200, code.to_string()),
+            (400, json!({"error":"authorization_pending"}).to_string()),
+            (200, joined.to_owned()),
+        ] {
+            let mut conn = BufReader::new(listener.accept()?.0);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                conn.read_line(&mut line)?;
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
+                    length = n.trim().parse()?;
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            conn.read_exact(&mut vec![0; length])?;
+            write!(
+                conn.get_mut(),
+                "HTTP/1.1 {status} Answer\r\nConnection: close\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Ok(())
+    });
+
+    let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+    grantpt(&main)?;
+    unlockpt(&main)?;
+    let name = ptsname(&main, Vec::new())?;
+    let terminal = File::options().read(true).write(true).open(name.to_str()?)?;
+    let tmp = tempfile::tempdir()?;
+    let mut child = cli(&tmp.path().join("state"))
+        .env("TERM", "xterm")
+        .args(["join", "--device"])
+        .stdin(terminal.try_clone()?)
+        .stdout(terminal.try_clone()?)
+        .stderr(terminal)
+        .spawn()?;
+    let mut main = File::from(main);
+    let mut keys = main.try_clone()?;
+    let (send, receive) = std::sync::mpsc::channel();
+    // The terminal reports an error once the command has closed it.
+    std::thread::spawn(move || {
+        let mut part = [0; 4096];
+        while let Ok(n @ 1..) = main.read(&mut part) {
+            let _ = send.send(part[..n].to_vec());
+        }
+    });
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut asked = false;
+    while let Ok(part) = receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        seen.extend(part);
+        if !asked && String::from_utf8_lossy(&seen).contains("The address of your panel") {
+            asked = true;
+            keys.write_all(format!("{url}\r").as_bytes())?;
+        }
+    }
+    let seen = String::from_utf8_lossy(&seen).into_owned();
+    if child.try_wait()?.is_none() && Instant::now() >= deadline {
+        child.kill()?;
+    }
+    assert!(child.wait()?.success(), "{seen}");
+    for text in [
+        "WDJB-MJHT",
+        "Waiting for you",
+        "Approved",
+        "laptop is in the network home: 100.71.18.40",
+    ] {
+        assert!(seen.contains(text), "{text} is missing in {seen}");
+    }
+    panel.join().unwrap()
 }
 
 #[cfg(unix)]
@@ -176,7 +330,7 @@ async fn a_config_file_runs_a_local_snapshot() -> Result<()> {
     let mut child = run("")?.spawn()?;
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let first = tokio::time::timeout(limit, lines.next_line()).await??;
-    assert_eq!(first.as_deref(), Some("Local snapshot active"));
+    assert_eq!(first.as_deref(), Some("● Local snapshot active"));
     child.kill().await?;
     let refused = run("acme_directory = 'https://ca.example.org/directory'")?.output();
     let refused = tokio::time::timeout(limit, refused).await??;
@@ -561,10 +715,7 @@ fn offline_status_explains_a_signed_removal_even_with_an_explicit_socket() -> Re
         let response = command.output()?;
         assert_eq!(response.status.code(), Some(1));
         assert!(response.stdout.is_empty());
-        assert_eq!(
-            response.stderr,
-            b"abyss status: this computer was removed from the network\n"
-        );
+        assert_eq!(response.stderr, b"Error  this computer was removed from the network\n");
     }
     state.remove("map.json")?;
     let response = Command::new(env!("CARGO_BIN_EXE_abyssd"))

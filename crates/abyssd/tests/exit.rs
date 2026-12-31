@@ -653,7 +653,7 @@ fn end_to_end() -> Result<()> {
     through()?;
     mesh()?;
     let status = cli(&["status", "-s", state.join("status.sock").to_str().unwrap()])?;
-    ensure!(status.contains("\ninternet via First\n"), "{status}");
+    ensure!(status.contains("\n  Internet     via First\n"), "{status}");
     // Names, also through a socket bound like that of systemd-resolved.
     let host = ("origin.test", 80)
         .to_socket_addrs()?
@@ -721,7 +721,7 @@ fn end_to_end() -> Result<()> {
     eprintln!("{}", net.exit(&["auto"])?);
     until("the second exit works", 40, || net.running())?;
     through()?;
-    ensure!(net.exit(&["list"])?.contains("*   2  Second"), "wrong exit");
+    ensure!(net.exit(&["list"])?.contains("●  2  Second"), "wrong exit");
     ensure!(net.leaks()? == before, "leaked with a failed exit");
 
     // A crash and a restart, with the first exit still down.
