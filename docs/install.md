@@ -71,14 +71,14 @@ The installer checks the selected binary and joins before replacing the running 
 
 ## Settings and state
 
-The service uses `/etc/abyssd/config.json` if present. To start the daemon by hand with a different JSON file, run `abyssd -c /path/to/config.json`. The optional `-v` selects debug logging. An explicit TOML profile such as `deploy/agent.example.toml` keeps the local development defaults.
+The service needs no settings. It reads `/etc/abyssd/config.toml` if present, and [deploy/config.toml](../deploy/config.toml) shows every key with its default. An unknown key or a wrong value stops the agent and names the line. `abyssd -c /path/to/config.toml` uses another file, and flags override it. The optional `-v` selects debug logging.
 
 | Default | Linux | macOS |
 | --- | --- | --- |
 | State | `/var/lib/abyssd` | `/var/db/abyssd` |
 | Status | `/run/abyssd/abyssd.sock` | `/var/run/abyssd/abyssd.sock` |
 
-A JSON config must set `state_dir`. Set `status_socket` to enable the local status API when providing a config file. The listener defaults to `0.0.0.0`. `controller.ca_file` selects a replacement PEM trust bundle. Use HTTPS for enrollment and operation. The lab option `controller.allow_insecure_http` allows HTTP only for private and loopback IP literals. Keep `allow_private_destinations` disabled on public servers.
+With a `state_dir` of its own an agent has its status socket there, as `status.sock`. The listener defaults to `0.0.0.0`. `panel.ca_file` selects a replacement PEM trust bundle. Use HTTPS for enrollment and operation. The lab option `panel.allow_insecure_http` allows HTTP only for private and loopback IP literals. Keep `allow_private_destinations` disabled on public servers.
 
 The state directory is private (0700). Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
 

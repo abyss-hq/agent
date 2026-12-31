@@ -22,22 +22,17 @@ use std::{
 use tokio::sync::watch;
 
 const EXAMPLES: &str = "Examples
-  abyssd -c /etc/abyssd/config.json -v
   abyssd join --if-changed -
   abyssd unit --device
   abyssd join --panel https://panel.example.org --device --hostname \"Work laptop\"
   abyssd device
-  abyssd --config /etc/abyss/agent.toml run
+  abyssd --config ./config.toml run
   abyssd status --json
   abyssd exit import
   abyssd exit use Germany
   abyssd completions zsh
 
-TOML keys
-  state_dir, ca, panel, hostname
-  [run] listen, edge_port, acme_directory
-
-The installed service reads /etc/abyssd/config.json when present.
+The service reads /etc/abyssd/config.toml when present.
 Without a command the agent runs as the registered machine or computer.
 Use join - to keep the key out of the process list.
 exit import reads vless:// links or a subscription from stdin.";
@@ -48,7 +43,7 @@ pub struct Options {
     /// Enable debug logging for the agent
     #[arg(short = 'v', long, global = true)]
     pub verbose: bool,
-    /// Load installed JSON or local TOML settings from this file
+    /// Read this TOML file instead of /etc/abyssd/config.toml
     #[arg(short = 'c', long, global = true, value_name = "FILE")]
     pub config: Option<PathBuf>,
     /// Override the private state directory (0700)

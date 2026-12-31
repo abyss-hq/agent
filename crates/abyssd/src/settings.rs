@@ -1,4 +1,4 @@
-//! Settings of an installed agent (JSON) and explicit local profiles (TOML).
+//! One TOML file, and flags for what a person starts by hand.
 //! Credentials, panel snapshots and keys stay in the private state directory.
 use crate::cli::{Command, Options};
 use abyss_panel::{Client, HttpPolicy};
@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const DEFAULT_CONFIG: &str = "/etc/abyssd/config.json";
+pub const DEFAULT_CONFIG: &str = "/etc/abyssd/config.toml";
 pub const DEFAULT_STATE: &str = if cfg!(target_os = "macos") {
     "/var/db/abyssd"
 } else {
@@ -36,69 +36,58 @@ pub struct Settings {
     pub installed: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct Profile {
-    state_dir: PathBuf,
-    ca: Option<PathBuf>,
-    panel: Option<String>,
-    hostname: Option<String>,
-    run: Run,
-}
-
-impl Default for Profile {
-    fn default() -> Self {
-        Self {
-            state_dir: DEFAULT_STATE.into(),
-            ca: None,
-            panel: None,
-            hostname: None,
-            run: Run::default(),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, default)]
 pub struct Run {
-    pub listen: Option<IpAddr>,
+    pub listen: IpAddr,
     pub edge_port: u16,
+    /// None turns ACME off, an empty address stands for the default CA.
     pub acme_directory: Option<String>,
 }
 
-impl Default for Run {
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Panel {
+    ca_file: Option<PathBuf>,
+    allow_insecure_http: bool,
+}
+
+/// The file. Every key is optional.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct File {
+    state_dir: PathBuf,
+    status_socket: Option<PathBuf>,
+    listen: IpAddr,
+    edge_port: u16,
+    acme_directory: String,
+    log_level: String,
+    allow_private_destinations: bool,
+    panel: Panel,
+}
+
+impl Default for File {
     fn default() -> Self {
         Self {
-            listen: None,
+            state_dir: DEFAULT_STATE.into(),
+            status_socket: None,
+            listen: Ipv4Addr::UNSPECIFIED.into(),
             edge_port: 443,
-            acme_directory: None,
+            acme_directory: String::new(),
+            log_level: "info".into(),
+            allow_private_destinations: false,
+            panel: Panel::default(),
         }
     }
 }
 
-impl Run {
-    pub fn address(&self) -> IpAddr {
-        self.listen.unwrap_or(Ipv4Addr::LOCALHOST.into())
-    }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct Controller {
-    ca_file: PathBuf,
-    allow_insecure_http: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-struct Installed {
-    controller: Controller,
-    state_dir: PathBuf,
-    listen: String,
-    status_socket: PathBuf,
-    log_level: String,
-    allow_private_destinations: bool,
-    acme_directory: String,
+/// The parser quotes the file in its errors, which may hold a secret. Name
+/// the line instead.
+fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T> {
+    toml::from_str(text).map_err(|err| {
+        let line = err
+            .span()
+            .map_or(1, |span| 1 + text[..span.start].matches('\n').count());
+        anyhow!("{}, line {line}: unknown key or invalid value", path.display())
+    })
 }
 
 fn read(path: &Path, optional: bool) -> Result<Option<String>> {
@@ -117,27 +106,19 @@ fn read(path: &Path, optional: bool) -> Result<Option<String>> {
 
 impl Settings {
     pub fn load(args: &Options) -> Result<Self> {
-        let local = args.config.as_deref().map_or_else(
-            || {
-                args.state_dir.is_some()
-                    || matches!(
-                        args.command,
-                        Some(Command::Run { snapshot: Some(_), .. } | Command::Check { .. })
-                    )
-            },
-            |p| p.extension().is_some_and(|ext| ext == "toml"),
-        );
-        let mut settings = if local {
-            Self::profile(args.config.as_deref())?
+        // A state directory or a snapshot of one's own is a run by hand. It
+        // takes no settings of the installed service.
+        let by_hand = args.config.is_none()
+            && (args.state_dir.is_some()
+                || matches!(
+                    args.command,
+                    Some(Command::Run { snapshot: Some(_), .. } | Command::Check { .. })
+                ));
+        let mut settings = if by_hand {
+            Self::by_hand(args.state_dir.as_deref())
         } else {
-            Self::installed(args.config.as_deref())?
+            Self::installed(args.config.as_deref(), args.state_dir.as_deref())?
         };
-        if let Some(dir) = &args.state_dir {
-            settings.state_dir.clone_from(dir);
-            if !settings.installed {
-                settings.status_socket = Some(dir.join("status.sock"));
-            }
-        }
         if let Some(path) = &args.ca {
             settings.ca = Some(path.clone());
         }
@@ -162,7 +143,7 @@ impl Settings {
                 ..
             }) => {
                 if let Some(ip) = listen {
-                    settings.run.listen = Some(*ip);
+                    settings.run.listen = *ip;
                 }
                 if let Some(port) = edge_port {
                     settings.run.edge_port = *port;
@@ -172,7 +153,7 @@ impl Settings {
                 }
                 if *lab_private {
                     ensure!(
-                        settings.run.address().is_loopback(),
+                        settings.run.listen.is_loopback(),
                         "--lab-private requires a loopback listener"
                     );
                     settings.allow_private_destinations = true;
@@ -216,77 +197,71 @@ impl Settings {
         }
         let path = args.config.as_deref().unwrap_or(Path::new(DEFAULT_CONFIG));
         let text = read(path, true).ok().flatten().unwrap_or_default();
-        let value = if path.extension().is_some_and(|ext| ext == "toml") {
-            toml::from_str::<serde_json::Value>(&text).ok()
-        } else {
-            serde_json::from_str::<serde_json::Value>(&text).ok()
-        };
-        value
+        toml::from_str::<serde_json::Value>(&text)
+            .ok()
             .and_then(|value| value["state_dir"].as_str().map(PathBuf::from))
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or_else(|| DEFAULT_STATE.into())
     }
 
-    fn profile(path: Option<&Path>) -> Result<Self> {
-        let profile = match path {
-            Some(path) => {
-                let text = read(path, false)?.context("Missing TOML configuration")?;
-                // The parser error quotes the file, so it is dropped.
-                toml::from_str(text.trim_start_matches('\u{feff}'))
-                    .map_err(|_| anyhow!("Invalid TOML configuration. Check field names and types with --help"))?
-            }
-            None => Profile::default(),
-        };
-        Ok(Self {
-            status_socket: Some(profile.state_dir.join("status.sock")),
-            state_dir: profile.state_dir,
-            ca: profile.ca,
-            panel: profile.panel,
-            hostname: profile.hostname,
-            run: profile.run,
+    /// Nothing is open to others until a flag says so.
+    fn by_hand(state_dir: Option<&Path>) -> Self {
+        let state_dir = state_dir.unwrap_or(Path::new(DEFAULT_STATE)).to_owned();
+        Self {
+            status_socket: Some(state_dir.join("status.sock")),
+            state_dir,
+            ca: None,
+            panel: None,
+            hostname: None,
+            run: Run {
+                listen: Ipv4Addr::LOCALHOST.into(),
+                edge_port: 443,
+                acme_directory: None,
+            },
             log_level: "info".into(),
             allow_private_destinations: false,
             http: HttpPolicy::Loopback,
             installed: false,
-        })
+        }
     }
 
-    fn installed(path: Option<&Path>) -> Result<Self> {
-        let file = path.unwrap_or(Path::new(DEFAULT_CONFIG));
-        let cfg: Installed = match read(file, path.is_none())? {
-            Some(text) => serde_json::from_str(&text).map_err(|_| anyhow!("config: invalid JSON or unknown field"))?,
-            None => Installed {
-                state_dir: DEFAULT_STATE.into(),
-                status_socket: DEFAULT_SOCKET.into(),
-                ..Default::default()
-            },
+    fn installed(path: Option<&Path>, state_dir: Option<&Path>) -> Result<Self> {
+        let name = path.unwrap_or(Path::new(DEFAULT_CONFIG));
+        let file = match read(name, path.is_none())? {
+            Some(text) => parse(name, &text)?,
+            None => {
+                let json = name.with_extension("json");
+                ensure!(
+                    !json.exists(),
+                    "{} is not read. Move it to {DEFAULT_CONFIG}",
+                    json.display()
+                );
+                File::default()
+            }
         };
-        let listen = if cfg.listen.is_empty() {
-            Ipv4Addr::UNSPECIFIED.into()
-        } else {
-            cfg.listen
-                .parse::<IpAddr>()
-                .context("config: listen must be an IP address without a port")?
-        };
-        let ca = cfg.controller.ca_file;
+        let state_dir = state_dir.map_or(file.state_dir, Path::to_owned);
+        // Two agents on one machine must not share a socket.
+        let socket = file.status_socket.unwrap_or_else(|| {
+            if state_dir == Path::new(DEFAULT_STATE) {
+                DEFAULT_SOCKET.into()
+            } else {
+                state_dir.join("status.sock")
+            }
+        });
         Ok(Self {
-            state_dir: cfg.state_dir,
-            ca: (!ca.as_os_str().is_empty()).then_some(ca),
+            state_dir,
+            ca: file.panel.ca_file,
             panel: None,
             hostname: None,
             run: Run {
-                listen: Some(listen),
-                edge_port: 443,
-                acme_directory: Some(cfg.acme_directory),
+                listen: file.listen,
+                edge_port: file.edge_port,
+                acme_directory: Some(file.acme_directory),
             },
-            status_socket: (!cfg.status_socket.as_os_str().is_empty()).then_some(cfg.status_socket),
-            log_level: if cfg.log_level.is_empty() {
-                "info".into()
-            } else {
-                cfg.log_level
-            },
-            allow_private_destinations: cfg.allow_private_destinations,
-            http: if cfg.controller.allow_insecure_http {
+            status_socket: (!socket.as_os_str().is_empty()).then_some(socket),
+            log_level: file.log_level,
+            allow_private_destinations: file.allow_private_destinations,
+            http: if file.panel.allow_insecure_http {
                 HttpPolicy::Private
             } else {
                 HttpPolicy::HttpsOnly

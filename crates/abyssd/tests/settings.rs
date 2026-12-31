@@ -1,156 +1,160 @@
 use abyssd::{
     cli::Options,
-    settings::{DEFAULT_STATE, Settings},
+    settings::{DEFAULT_SOCKET, DEFAULT_STATE, Settings},
 };
 use anyhow::Result;
 use clap::Parser;
-use std::{fs, net::Ipv4Addr, path::PathBuf};
+use std::{
+    fs,
+    net::{Ipv4Addr, Ipv6Addr},
+    path::{Path, PathBuf},
+};
 
 fn load(text: &str, flags: &[&str]) -> Result<Settings> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("agent.toml");
+    let path = dir.path().join("config.toml");
     fs::write(&path, text)?;
-    let options = Options::try_parse_from(
-        ["abyssd", "--config", path.to_str().unwrap()]
-            .into_iter()
-            .chain(flags.iter().copied()),
-    )?;
-    Settings::load(&options)
+    let file = ["abyssd", "--config", path.to_str().unwrap()];
+    Settings::load(&Options::try_parse_from(file.iter().chain(flags))?)
 }
 
 #[test]
-fn defaults_and_cli_overrides() -> Result<()> {
-    let args = Options::try_parse_from(["abyssd", "run"])?;
-    let defaults = Settings::load(&args)?;
-    assert_eq!(defaults.state_dir, PathBuf::from(abyssd::settings::DEFAULT_STATE));
-    assert_eq!(
-        defaults.status_socket,
-        Some(PathBuf::from(abyssd::settings::DEFAULT_SOCKET))
-    );
-    assert_eq!(defaults.run.address(), Ipv4Addr::UNSPECIFIED);
-    assert_eq!(defaults.run.acme_directory.as_deref(), Some(""));
-    let local = load("", &["run"])?;
-    assert_eq!(local.state_dir, PathBuf::from(DEFAULT_STATE));
-    assert_eq!(local.run.address(), Ipv4Addr::LOCALHOST);
-    assert_eq!(defaults.run.edge_port, 443);
-    let toml = r#"
+fn an_empty_file_has_the_defaults_of_the_service() -> Result<()> {
+    let example = include_str!("../../../deploy/config.toml");
+    for conf in [load("", &[])?, load("\u{feff}", &["run"])?, load(example, &[])?] {
+        assert!(conf.installed);
+        assert_eq!(conf.log_level, "info");
+        assert_eq!(
+            (conf.run.listen, conf.run.edge_port),
+            (Ipv4Addr::UNSPECIFIED.into(), 443)
+        );
+        assert_eq!(conf.run.acme_directory.as_deref(), Some(""));
+        assert!(conf.ca.is_none() && !conf.allow_private_destinations);
+        assert!(conf.http.normalize("http://127.0.0.1").is_err());
+        if cfg!(target_os = "linux") {
+            assert_eq!(conf.state_dir, Path::new(DEFAULT_STATE));
+            assert_eq!(conf.status_socket.as_deref(), Some(Path::new(DEFAULT_SOCKET)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_example_in_the_file_is_a_real_key() -> Result<()> {
+    let example = include_str!("../../../deploy/config.toml");
+    let all: String = example
+        .lines()
+        .map(|line| match line.strip_prefix('#') {
+            Some(key) if !key.starts_with(' ') => format!("{key}\n"),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    let conf = load(&all, &[])?;
+    assert!(conf.ca.is_some() && conf.run.acme_directory.is_some_and(|url| !url.is_empty()));
+    Ok(())
+}
+
+#[test]
+fn the_file_and_the_flags_over_it() -> Result<()> {
+    let text = r#"
         state_dir = "/var/lib/other"
-        ca = "/etc/abyss/panel.pem"
-        panel = "https://example.org"
-        hostname = "workstation"
-        [run]
         listen = "::1"
         edge_port = 7000
+        log_level = "warn"
+        allow_private_destinations = true
         acme_directory = "https://ca.example.org/directory"
+        [panel]
+        ca_file = "ca.pem"
+        allow_insecure_http = true
     "#;
-    let conf = load(toml, &["run", "--edge-port", "8443", "--state-dir", "/tmp/test"])?;
-    assert_eq!(conf.state_dir, PathBuf::from("/tmp/test"));
-    assert_eq!(conf.ca, Some(PathBuf::from("/etc/abyss/panel.pem")));
-    assert_eq!(conf.run.edge_port, 8443);
-    assert_eq!(conf.run.address(), std::net::Ipv6Addr::LOCALHOST);
+    let conf = load(text, &["run"])?;
+    assert_eq!(conf.state_dir, Path::new("/var/lib/other"));
+    assert_eq!(conf.status_socket, Some(PathBuf::from("/var/lib/other/status.sock")));
     assert_eq!(
-        conf.run.acme_directory.as_deref(),
-        Some("https://ca.example.org/directory")
+        (conf.run.listen, conf.run.edge_port),
+        (Ipv6Addr::LOCALHOST.into(), 7000)
     );
-    let conf = load(toml, &["join", "--panel", "https://localhost", "--device"])?;
+    let ca = conf.run.acme_directory.as_deref();
+    assert_eq!(ca, Some("https://ca.example.org/directory"));
+    assert_eq!(
+        (conf.log_level.as_str(), conf.allow_private_destinations),
+        ("warn", true)
+    );
+    assert_eq!(conf.ca, Some(PathBuf::from("ca.pem")));
+    assert_eq!(conf.http.normalize("http://10.0.0.202:80/")?, "http://10.0.0.202");
+    assert!(conf.http.normalize("http://169.254.169.254").is_err());
+    let flags = [
+        "-v",
+        "--ca",
+        "own.pem",
+        "--state-dir",
+        "/tmp/test",
+        "run",
+        "--edge-port",
+        "8443",
+    ];
+    let conf = load(text, &flags)?;
+    assert_eq!((conf.log_level.as_str(), conf.run.edge_port), ("debug", 8443));
+    assert_eq!(conf.ca, Some(PathBuf::from("own.pem")));
+    assert_eq!(conf.status_socket, Some(PathBuf::from("/tmp/test/status.sock")));
+    let join = [
+        "join",
+        "--panel",
+        "https://localhost",
+        "--device",
+        "--hostname",
+        "workstation",
+    ];
+    let conf = load(text, &join)?;
     assert_eq!(conf.panel.as_deref(), Some("https://localhost"));
     assert_eq!(conf.hostname(), "workstation");
+    assert!(load("status_socket = ''", &[])?.status_socket.is_none());
     Ok(())
 }
 
 #[test]
-fn rejects_lab_exposure_unknown_fields_and_invalid_values() {
-    let args = ["run", "--snapshot", "snapshot.json", "--lab-private"];
-    assert!(load("[run]\nlisten='0.0.0.0'", &args).is_err());
-    for input in [
-        "secret='sensitive'",
-        "[run]\nlab_private=true",
-        "[run]\nedge_port=0",
-        "[run]\nlisten='sensitive'",
-        "[run]\nedge_port=99999",
-        "panel='sensitive",
-        "stateDir='sensitive'",
-        "run='sensitive'",
-        "[[run]]\nedge_port=1",
-        "hostname='sensitive'\nhostname='sensitive'",
+fn a_run_by_hand_opens_nothing_to_others() -> Result<()> {
+    let options = Options::try_parse_from(["abyssd", "--state-dir", "/tmp/own", "run"])?;
+    let conf = Settings::load(&options)?;
+    assert!(!conf.installed && conf.run.acme_directory.is_none());
+    assert_eq!(conf.run.listen, Ipv4Addr::LOCALHOST);
+    assert_eq!(conf.status_socket, Some(PathBuf::from("/tmp/own/status.sock")));
+    assert!(conf.http.normalize("http://127.0.0.1").is_ok());
+    assert!(conf.http.normalize("http://10.0.0.1").is_err());
+    Ok(())
+}
+
+#[test]
+fn a_mistake_is_named_by_its_line_and_never_quoted() {
+    for (line, text) in [
+        (1, "secret = 'sensitive'"),
+        (2, "edge_port = 443\nedge_port = 'sensitive'"),
+        (3, "\n[panel]\nurl = 'sensitive'"),
+        (2, "log_level = 'info'\nlisten = 'sensitive'"),
+        (1, "listen = '127.0.0.1:443'"),
+        (1, "listen = 'fe80::1%eth0'"),
+        (1, "edge_port = 99999"),
+        (2, "\nca_file = 'sensitive"),
+        (1, "sensitive"),
+        (1, "{\"state_dir\": \"sensitive\"}"),
     ] {
-        let error = load(input, &["run"]).err().expect("invalid configuration accepted");
-        assert!(!format!("{error:#}").contains("sensitive"));
+        let error = format!("{:#}", load(text, &["run"]).err().expect(text));
+        assert!(error.contains(&format!("config.toml, line {line}:")), "{text}: {error}");
+        assert!(!error.contains("sensitive"), "{error}");
     }
-}
-
-#[test]
-fn accepts_partial_tables_dotted_keys_and_byte_order_marks() -> Result<()> {
-    for input in ["[run]", "run={}", "\u{feff}", "\u{feff}\u{feff}[run]"] {
-        assert_eq!(load(input, &["run"])?.run.edge_port, 443);
-    }
-    for input in ["run.edge_port=8443", "run={edge_port=8443}", "[run]\nedge_port=0x20fb"] {
-        let conf = load(input, &["run"])?;
-        assert_eq!(conf.run.edge_port, 8443);
-        assert_eq!(conf.state_dir, PathBuf::from(DEFAULT_STATE));
-        assert!(conf.run.listen.is_none() && conf.run.acme_directory.is_none());
-    }
-    Ok(())
-}
-
-fn installed(raw: &str, flags: &[&str]) -> Result<Settings> {
-    let temp = tempfile::tempdir()?;
-    let file = temp.path().join("config.json");
-    fs::write(&file, raw)?;
-    let opts = Options::try_parse_from(
-        ["abyssd", "-c", file.to_str().unwrap()]
-            .into_iter()
-            .chain(flags.iter().copied()),
-    )?;
-    Settings::load(&opts)
-}
-
-#[test]
-fn service_config_defaults_lab_isolation_and_ca() -> Result<()> {
-    let minimal = installed(r#"{"state_dir":"/var/lib/service"}"#, &[])?;
-    assert!(minimal.installed);
-    assert!(minimal.status_socket.is_none());
-    assert_eq!(minimal.log_level, "info");
-    assert_eq!(minimal.run.address(), Ipv4Addr::UNSPECIFIED);
-    assert!(minimal.http.normalize("http://127.0.0.1").is_err());
-    let lab = installed(
-        r#"{
-        "state_dir":"unit",
-        "listen":"::1",
-        "status_socket":"run/agent.sock",
-        "log_level":"warn",
-        "allow_private_destinations": true,
-        "controller":{"allow_insecure_http":true,"ca_file":"ca.pem"},
-        "acme_directory":"https://127.0.0.1:14000/dir"
-    }"#,
-        &["-v"],
-    )?;
-    assert_eq!(lab.status_socket, Some(PathBuf::from("run/agent.sock")));
-    assert_eq!(lab.run.address(), std::net::Ipv6Addr::LOCALHOST);
-    assert!(lab.allow_private_destinations);
-    assert_eq!(lab.log_level, "debug");
-    assert_eq!(lab.ca, Some(PathBuf::from("ca.pem")));
-    assert_eq!(lab.http.normalize("http://10.0.0.202:80/")?, "http://10.0.0.202");
-    assert!(lab.http.normalize("http://169.254.169.254").is_err());
-    Ok(())
-}
-
-#[test]
-fn strict_json_rejects_unknown_fields_and_bad_values_without_echoing() {
-    for raw in [
-        "{}",
-        r#"{"state_dir":"/x","listen":"127.0.0.1:443"}"#,
-        r#"{"state_dir":"/x","listen":"fe80::1%eth0"}"#,
-        r#"{"state_dir":"/x","controller":{"url":"secret"}}"#,
-        r#"{"state_dir":"/x","log_level":"secret"}"#,
-        r#"{"state_dir":"/x","secret":"secret"}"#,
-        r#"{"state_dir":"/x","acme_directory":"http://secret"}"#,
-        r#"{"state_dir":"/x"} {}"#,
+    for text in [
+        "state_dir = ''",
+        "edge_port = 0",
+        "log_level = 'sensitive'",
+        "acme_directory = 'http://sensitive'",
+        "panel.ca_file = ''",
     ] {
-        let error = installed(raw, &[]).err().expect("bad JSON accepted");
-        assert!(!format!("{error:#}").contains("secret"));
+        let error = format!("{:#}", load(text, &["run"]).err().expect(text));
+        assert!(!error.contains("sensitive"), "{error}");
     }
-    assert!(installed(&" ".repeat((4 << 20) + 1), &[]).is_err());
+    assert!(load(&" ".repeat((4 << 20) + 1), &[]).is_err());
+    let lab = ["run", "--snapshot", "snapshot.json", "--lab-private"];
+    assert!(load("listen = '0.0.0.0'", &lab).is_err());
 }
 
 #[test]
@@ -163,9 +167,7 @@ fn a_computer_is_no_gateway_and_an_exit_is_no_setting() {
     ] {
         assert!(Options::try_parse_from(command).is_err());
     }
-    for field in ["mesh_gateway", "kill_switch"] {
-        let json = format!(r#"{{"state_dir":"unit","{field}":true}}"#);
-        assert!(installed(&json, &[]).is_err());
-        assert!(load(&format!("{field}=true"), &["device"]).is_err());
+    for key in ["mesh_gateway", "kill_switch"] {
+        assert!(load(&format!("{key} = true"), &["device"]).is_err());
     }
 }

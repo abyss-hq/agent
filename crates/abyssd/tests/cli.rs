@@ -155,14 +155,13 @@ async fn a_computer_is_a_device_whether_or_not_the_daemon_runs() -> Result<()> {
 /// The default ACME directory of an installed config is not a request for ACME.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_json_config_runs_a_local_snapshot() -> Result<()> {
+async fn a_config_file_runs_a_local_snapshot() -> Result<()> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let temp = tempfile::tempdir()?;
-    let config = temp.path().join("config.json");
-    let run = |extra: Value| -> Result<tokio::process::Command> {
-        let mut json = json!({"state_dir":temp.path().join("state")});
-        json.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-        std::fs::write(&config, json.to_string())?;
+    let config = temp.path().join("config.toml");
+    let run = |extra: &str| -> Result<tokio::process::Command> {
+        let state = temp.path().join("state");
+        std::fs::write(&config, format!("state_dir = {state:?}\n{extra}"))?;
         let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_abyssd"));
         cmd.current_dir(env!("CARGO_MANIFEST_DIR"))
             .arg("-c")
@@ -174,12 +173,12 @@ async fn a_json_config_runs_a_local_snapshot() -> Result<()> {
         Ok(cmd)
     };
     let limit = std::time::Duration::from_secs(5);
-    let mut child = run(json!({}))?.spawn()?;
+    let mut child = run("")?.spawn()?;
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let first = tokio::time::timeout(limit, lines.next_line()).await??;
     assert_eq!(first.as_deref(), Some("Local snapshot active"));
     child.kill().await?;
-    let refused = run(json!({"acme_directory":"https://ca.example.org/directory"}))?.output();
+    let refused = run("acme_directory = 'https://ca.example.org/directory'")?.output();
     let refused = tokio::time::timeout(limit, refused).await??;
     assert_eq!(refused.status.code(), Some(1));
     assert!(String::from_utf8(refused.stderr)?.contains("ACME requires an enrolled machine"));
@@ -416,7 +415,7 @@ async fn installed_join_is_idempotent_and_default_daemon_runs_until_confirmed_de
     };
     let temp = tempfile::tempdir()?;
     let state_path = temp.path().join("agent");
-    let config = temp.path().join("config.json");
+    let config = temp.path().join("config.toml");
     let api = TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}", api.local_addr()?);
     let token = format!(
@@ -427,7 +426,7 @@ async fn installed_join_is_idempotent_and_default_daemon_runs_until_confirmed_de
     );
     std::fs::write(
         &config,
-        serde_json::to_vec(&json!({"state_dir":state_path,"controller":{"allow_insecure_http":true}}))?,
+        format!("state_dir = {state_path:?}\npanel.allow_insecure_http = true"),
     )?;
     let enrollment = include_str!("../../../protocol/v1/testdata/enroll-response.machine.json");
     let expected = token.clone();
@@ -531,12 +530,9 @@ fn offline_status_explains_a_signed_removal_even_with_an_explicit_socket() -> Re
     let root = tempfile::tempdir()?;
     let path = root.path().join("device");
     let state = StateDir::open(&path)?;
-    let config = root.path().join("daemon.json");
+    let config = root.path().join("daemon.toml");
     let socket = root.path().join("offline.sock");
-    std::fs::write(
-        &config,
-        serde_json::to_vec(&json!({"state_dir":path,"status_socket":socket}))?,
-    )?;
+    std::fs::write(&config, format!("state_dir = {path:?}\nstatus_socket = {socket:?}"))?;
     let key = SigningKey::from_bytes(&[7; 32]);
     let device = uuid::Uuid::new_v4();
     let network = uuid::Uuid::new_v4();

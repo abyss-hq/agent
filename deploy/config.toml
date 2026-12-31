@@ -1,0 +1,30 @@
+# /etc/abyssd/config.toml
+#
+# The agent runs without this file. Every key is optional and has the value
+# shown here, except for the examples behind a "#".
+
+# Identity, keys and caches. On a Mac /var/db/abyssd.
+#state_dir = "/var/lib/abyssd"
+
+# `abyss status` asks here. An empty path turns it off.
+#status_socket = "/run/abyssd/abyssd.sock"
+
+# The address of the listeners. Their ports come from the panel.
+listen = "0.0.0.0"
+edge_port = 443
+
+# error, warn, info or debug
+log_level = "info"
+
+# The CA for certificates of Edge and Hysteria 2. Without it Let's Encrypt.
+#acme_directory = "https://ca.example.org/directory"
+
+# Let clients reach private addresses behind this machine. Not on a public server.
+allow_private_destinations = false
+
+[panel]
+# Trust only this PEM bundle instead of the system's certificates.
+#ca_file = "/etc/abyssd/panel-ca.pem"
+
+# HTTP to a panel at a private or loopback address, for a lab.
+allow_insecure_http = false

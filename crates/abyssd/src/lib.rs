@@ -169,7 +169,7 @@ async fn serve(
     }
     #[cfg(unix)]
     let _endpoint = endpoint()?;
-    let listen = settings.run.address();
+    let listen = settings.run.listen;
     let options = manager::Options {
         listen,
         edge_port: settings.run.edge_port,

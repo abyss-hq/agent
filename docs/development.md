@@ -2,7 +2,7 @@
 
 - [Build](#build)
 - [Run it locally](#run-it-locally)
-- [A profile of your own](#a-profile-of-your-own)
+- [Run it with a panel](#run-it-with-a-panel)
 - [Code map](#code-map)
 - [Checks](#checks)
 - [Boundaries](#boundaries)
@@ -34,21 +34,19 @@ The fixtures contain public test identities. Never serve them on a public interf
 local snapshot is refused in a registered directory. `--lab-private` requires a loopback
 listener and permits loopback, RFC 1918 and ULA destinations for local tests.
 
-## A profile of your own
+## Run it with a panel
 
-The installed service reads `/etc/abyssd/config.json`, see [install.md](install.md#settings-and-state).
-To run the agent by hand, copy [deploy/agent.example.toml](../deploy/agent.example.toml),
-replace the panel address and choose the address of the listeners. Only an explicit
-`--config` loads TOML, and flags override the file. Its listeners default to 127.0.0.1.
+With a state directory of its own the agent reads no settings of the installed service,
+its listeners stay on 127.0.0.1 and ACME is off. Flags change that, see `abyssd run --help`.
 
 ```sh
-target/debug/abyssd --config agent.toml join
-target/debug/abyssd --config agent.toml run
+target/debug/abyssd --state-dir "$PWD/.state" join --panel https://panel.example.org
+target/debug/abyssd --state-dir "$PWD/.state" run --listen 0.0.0.0
 ```
 
-A computer needs a state directory of its own: `join --device`, then `device`. ACME is
-off with such a profile. Put `tls.pem` and `tls.key` into the state directory, or set
-`run.acme_directory`. Running listeners pick up a renewed pair without a restart.
+A computer needs another state directory: `join --device`, then `device`. Without ACME put
+`tls.pem` and `tls.key` into the state directory. Running listeners pick up a renewed pair
+without a restart. [Settings](install.md#settings-and-state) has the file of the service.
 
 ## Code map
 
