@@ -9,11 +9,45 @@ use std::{
 use tokio::net::UdpSocket;
 
 #[cfg(target_os = "linux")]
+use std::io::IoSlice;
+
+#[cfg(target_os = "linux")]
 mod pktinfo;
 #[cfg(target_os = "linux")]
 pub(super) use pktinfo::Source;
 #[cfg(not(target_os = "linux"))]
 pub(super) type Source = ();
+
+/// One or more datagrams of `size` bytes from the same address. The last
+/// one can be shorter.
+pub(super) struct Received {
+    pub len: usize,
+    pub size: usize,
+    pub addr: SocketAddr,
+    pub source: Option<Source>,
+}
+
+/// The kernel accepts this many datagrams at once.
+pub(super) const BATCH: usize = 64;
+
+/// How many of these packets, from the first one on, can leave together.
+pub(super) fn batch(packets: &[(SocketAddr, Vec<u8>)]) -> usize {
+    if cfg!(not(target_os = "linux")) {
+        return packets.len().min(1);
+    }
+    let mut total = 0;
+    for (n, (addr, packet)) in packets.iter().enumerate().take(BATCH) {
+        let (to, first) = &packets[0];
+        total += packet.len();
+        if n > 0 && (addr != to || packet.is_empty() || packet.len() > first.len() || total > 65000) {
+            return n;
+        }
+        if packet.len() < first.len() {
+            return n + 1;
+        }
+    }
+    packets.len().min(BATCH)
+}
 
 pub(super) struct Sockets {
     primary: UdpSocket,
@@ -47,7 +81,7 @@ impl Sockets {
             self.v6 = ipv6(self.bound.port()).ok();
         }
     }
-    pub async fn recv(&self, buf: &mut [u8]) -> io::Result<(usize, SocketAddr, Option<Source>)> {
+    pub async fn recv(&self, buf: &mut [u8]) -> io::Result<Received> {
         loop {
             let socket = if let Some(v6) = &self.v6 {
                 tokio::select! {
@@ -61,26 +95,48 @@ impl Sockets {
             #[cfg(target_os = "linux")]
             let result = pktinfo::recv(socket, buf);
             #[cfg(not(target_os = "linux"))]
-            let result = socket.try_recv_from(buf).map(|(n, addr)| (n, addr, None));
+            let result = socket.try_recv_from(buf).map(|(len, addr)| Received {
+                len,
+                size: len,
+                addr,
+                source: None,
+            });
             match result {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
                 result => return result,
             }
         }
     }
-    pub async fn send(&self, buf: &[u8], addr: SocketAddr, source: Option<Source>) -> io::Result<usize> {
+    /// Send packets that `batch` has found to fit together. Returns how
+    /// many of them were lost.
+    pub async fn send(&self, packets: &[(SocketAddr, Vec<u8>)], source: Option<Source>) -> u64 {
+        let addr = packets[0].0;
         let socket = if addr.is_ipv6() {
             self.v6.as_ref().unwrap_or(&self.primary)
         } else {
             &self.primary
         };
         #[cfg(target_os = "linux")]
-        if let Some(source) = source {
-            return pktinfo::send(socket, buf, addr, source).await;
+        if let [(_, first), _, ..] = packets
+            && let Ok(size) = u16::try_from(first.len())
+        {
+            let data: Vec<_> = packets.iter().map(|(_, packet)| IoSlice::new(packet)).collect();
+            // A route with a smaller MTU and some cards refuse it.
+            if pktinfo::send(socket, &data, addr, source, Some(size)).await.is_ok() {
+                return 0;
+            }
+        }
+        let mut lost = 0;
+        for (_, packet) in packets {
+            #[cfg(target_os = "linux")]
+            let result = pktinfo::send(socket, &[IoSlice::new(packet)], addr, source, None).await;
+            #[cfg(not(target_os = "linux"))]
+            let result = socket.send_to(packet, addr).await;
+            lost += u64::from(result.is_err());
         }
         #[cfg(not(target_os = "linux"))]
         let _ = source;
-        socket.send_to(buf, addr).await
+        lost
     }
     pub fn local(&self) -> Local {
         let has_v6 = self.bound.is_ipv6() || self.v6.is_some();

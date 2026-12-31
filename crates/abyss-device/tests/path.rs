@@ -66,8 +66,9 @@ impl Host {
             device.set_endpoint(map.peers[0].ipv4.parse().unwrap(), addr).unwrap();
         }
         let handle = device.handle();
-        let (tx, tun_rx) = mpsc::channel(8);
-        let (tun_tx, rx) = mpsc::channel(8);
+        // The same queues as in the agent.
+        let (tx, tun_rx) = mpsc::channel(512);
+        let (tun_tx, rx) = mpsc::channel(512);
         let task = tokio::spawn(device.run(socket, tun_rx, tun_tx));
         Self { handle, tx, rx, task }
     }
@@ -182,6 +183,47 @@ async fn local_ip_change_keeps_the_authenticated_session_but_retires_the_old_flo
     alice.tx.send(udp(11, 22)).await.unwrap();
     alice.deliver(&mut bob, udp(11, 33)).await;
     assert_eq!(bob.handle.details().await.unwrap().filter.conntrack, 1);
+    alice.stop().await;
+    bob.stop().await;
+}
+
+#[tokio::test]
+async fn a_burst_keeps_the_size_and_order_of_every_packet() {
+    let a = UdpSocket::bind((LOCAL, 0)).await.unwrap();
+    let b = UdpSocket::bind((LOCAL, 0)).await.unwrap();
+    let (a_addr, b_addr) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+    let alice = Host::start(a, 11, &map(11, 22), Some(b_addr)).await;
+    let mut bob = Host::start(b, 22, &map(22, 11), Some(a_addr)).await;
+    alice.deliver(&mut bob, udp(11, 22)).await;
+    // Runs of equal packets, each one ending with a shorter or longer one.
+    let sizes = (0..400usize).map(|n| match n % 40 {
+        39 => 100 + n,
+        20 => 1280,
+        _ => 1200,
+    });
+    let packets: Vec<_> = sizes
+        .enumerate()
+        .map(|(n, size)| {
+            let mut packet = udp(11, 22);
+            packet.resize(size, n as u8);
+            packet[2..4].copy_from_slice(&(size as u16).to_be_bytes());
+            packet[24..26].copy_from_slice(&(size as u16 - 20).to_be_bytes());
+            packet[4..6].copy_from_slice(&(n as u16).to_be_bytes());
+            packet
+        })
+        .collect();
+    let burst = packets.clone();
+    let tx = alice.tx.clone();
+    let sending = tokio::spawn(async move {
+        for packet in burst {
+            tx.send(packet).await.unwrap();
+        }
+    });
+    for packet in packets {
+        let received = timeout(Duration::from_secs(2), bob.rx.recv()).await.unwrap().unwrap();
+        assert!(received == packet, "packet {:?} arrived damaged", &packet[4..6]);
+    }
+    sending.await.unwrap();
     alice.stop().await;
     bob.stop().await;
 }

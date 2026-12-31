@@ -776,13 +776,22 @@ impl Device {
 
     /// Each Vec is one complete IP datagram, with no platform header.
     /// Closing the TUN input or dropping this future tears down every lane.
+    fn outgoing(&mut self, packet: &[u8], tun: &mpsc::Sender<Vec<u8>>) {
+        let Some(address) = packet.get(16..20) else { return };
+        let dst = Ipv4Addr::from(<[u8; 4]>::try_from(address).unwrap());
+        let Some(&key) = self.addresses.get(&dst) else { return };
+        let output = self.peers.get_mut(&key).unwrap().peer.send(packet, monotonic());
+        self.status.tun_rx += packet.len() as u64;
+        self.route(key, None, output, tun);
+    }
+
     pub async fn run(
         mut self,
         socket: UdpSocket,
         mut tun_rx: mpsc::Receiver<Vec<u8>>,
         tun_tx: mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
-        let mut buf = [0; MAX_PAYLOAD + 1];
+        let mut buf = vec![0; 65535];
         let mut sockets = network::Sockets::new(socket)?;
         self.network = sockets.local();
         let mut refresh = monotonic() + Duration::from_secs(30);
@@ -793,27 +802,25 @@ impl Device {
                 packet = tun_rx.recv() => {
                     let Some(packet) = packet else { return Ok(()) };
                     if self.expired() { continue }
-                    let Some(a) = packet.get(16..20) else { continue };
-                    let dst = Ipv4Addr::from(<[u8; 4]>::try_from(a).unwrap());
-                    let Some(&key) = self.addresses.get(&dst) else { continue };
-                    let remote = self.peers.get_mut(&key).unwrap();
-                    let now = monotonic();
-                    let output = remote.peer.send(&packet,now);
-                    self.status.tun_rx += packet.len() as u64;
-                    self.route(key, None, output, &tun_tx);
+                    self.outgoing(&packet, &tun_tx);
+                    // What has queued up meanwhile leaves together.
+                    for _ in 1..network::BATCH {
+                        let Ok(packet) = tun_rx.try_recv() else { break };
+                        self.outgoing(&packet, &tun_tx);
+                    }
                 }
                 result = sockets.recv(&mut buf) => {
                     // Drain expired datagrams without decoding or answering
                     // them. None must carry over to the next map.
                     if self.expired() { continue }
-                    let (n,addr,source) = result?;
-                    if n == 0 || n > MAX_PAYLOAD { continue }
+                    let network::Received { len, size, addr, source } = result?;
                     self.reply_from = source.map(|src| (addr, src));
-                    let b = &buf[..n];
-                    if let Some(ep) = self.direct.get(&addr) {
-                        self.input(ep.owner, Path::Direct(addr), 0, b, &tun_tx);
-                    } else {
-                        self.punch_input(addr, b, &tun_tx);
+                    for b in buf[..len].chunks(size.max(1)).filter(|b| b.len() <= MAX_PAYLOAD) {
+                        if let Some(ep) = self.direct.get(&addr) {
+                            self.input(ep.owner, Path::Direct(addr), 0, b, &tun_tx);
+                        } else {
+                            self.punch_input(addr, b, &tun_tx);
+                        }
                     }
                 }
                 Some(cmd) = self.commands.recv() => {
@@ -833,7 +840,8 @@ impl Device {
             }
             let reply = self.reply_from.take();
             let mut udp = std::mem::take(&mut self.udp);
-            for (addr, packet) in udp.drain(..) {
+            let mut rest = &udp[..];
+            while let Some(&(addr, _)) = rest.first() {
                 if self.expired() {
                     break;
                 }
@@ -841,10 +849,11 @@ impl Device {
                     .filter(|(from, _)| *from == addr)
                     .map(|(_, src)| src)
                     .or_else(|| self.direct.get(&addr).and_then(|ep| ep.source));
-                if sockets.send(&packet, addr, source).await.is_err() {
-                    self.status.dropped += 1;
-                }
+                let (now, later) = rest.split_at(network::batch(rest));
+                self.status.dropped += sockets.send(now, source).await;
+                rest = later;
             }
+            udp.clear();
             self.udp = udp;
         }
     }

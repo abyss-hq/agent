@@ -1,7 +1,9 @@
 //! A wildcard socket must reply from the address the peer actually probed.
 //! Linux supplies both the local address and its interface in the control data.
+//! The same data lets equal datagrams of one peer cross the kernel together.
+use super::Received;
 use nix::{
-    libc::{in_pktinfo, in6_pktinfo},
+    libc::{c_int, in_pktinfo, in6_pktinfo},
     sys::socket::{
         ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, cmsg_space, recvmsg, sendmsg, setsockopt,
         sockopt,
@@ -26,14 +28,17 @@ pub(super) fn enable(socket: &UdpSocket, ipv6: bool) -> io::Result<()> {
     } else {
         setsockopt(socket, sockopt::Ipv4PacketInfo, &true)?;
     }
+    // An old kernel delivers the datagrams one by one.
+    let _ = setsockopt(socket, sockopt::UdpGroSegment, &true);
     Ok(())
 }
 
-pub(super) fn recv(socket: &UdpSocket, buf: &mut [u8]) -> io::Result<(usize, SocketAddr, Option<Source>)> {
+pub(super) fn recv(socket: &UdpSocket, buf: &mut [u8]) -> io::Result<Received> {
+    const SPACE: usize = cmsg_space::<in6_pktinfo>() + cmsg_space::<c_int>();
     #[repr(align(8))]
-    struct Control([u8; cmsg_space::<in6_pktinfo>()]);
+    struct Control([u8; SPACE]);
     socket.try_io(Interest::READABLE, || {
-        let mut control = Control([0; cmsg_space::<in6_pktinfo>()]);
+        let mut control = Control([0; SPACE]);
         let mut data = [IoSliceMut::new(buf)];
         let msg = recvmsg::<SockaddrStorage>(socket.as_raw_fd(), &mut data, Some(&mut control.0), MsgFlags::empty())?;
         let addr = msg
@@ -45,30 +50,44 @@ pub(super) fn recv(socket: &UdpSocket, buf: &mut [u8]) -> io::Result<(usize, Soc
                     .or_else(|| sa.as_sockaddr_in6().copied().map(SocketAddr::from))
             })
             .ok_or(io::ErrorKind::InvalidData)?;
-        let source = msg.cmsgs()?.find_map(|c| match c {
-            ControlMessageOwned::Ipv4PacketInfo(info) => Some(Source::V4(info)),
-            ControlMessageOwned::Ipv6PacketInfo(info) => Some(Source::V6(info)),
-            _ => None,
-        });
-        Ok((msg.bytes, addr, source))
+        let mut received = Received {
+            len: msg.bytes,
+            size: msg.bytes,
+            addr,
+            source: None,
+        };
+        for item in msg.cmsgs()? {
+            match item {
+                ControlMessageOwned::Ipv4PacketInfo(info) => received.source = Some(Source::V4(info)),
+                ControlMessageOwned::Ipv6PacketInfo(info) => received.source = Some(Source::V6(info)),
+                ControlMessageOwned::UdpGroSegments(size) => received.size = usize::try_from(size).unwrap_or(0),
+                _ => {}
+            }
+        }
+        Ok(received)
     })
 }
 
-pub(super) async fn send(socket: &UdpSocket, buf: &[u8], addr: SocketAddr, source: Source) -> io::Result<usize> {
+/// With `size` the kernel splits the data into datagrams of this size after
+/// it has passed the network stack once.
+pub(super) async fn send(
+    socket: &UdpSocket,
+    data: &[IoSlice<'_>],
+    addr: SocketAddr,
+    source: Option<Source>,
+    size: Option<u16>,
+) -> io::Result<()> {
     let to = SockaddrStorage::from(addr);
     socket
         .async_io(Interest::WRITABLE, || {
-            let info = match &source {
+            let info = source.as_ref().map(|source| match source {
                 Source::V4(v4) => ControlMessage::Ipv4PacketInfo(v4),
                 Source::V6(v6) => ControlMessage::Ipv6PacketInfo(v6),
-            };
-            Ok(sendmsg(
-                socket.as_raw_fd(),
-                &[IoSlice::new(buf)],
-                &[info],
-                MsgFlags::empty(),
-                Some(&to),
-            )?)
+            });
+            let split = size.as_ref().map(ControlMessage::UdpGsoSegments);
+            let control: Vec<_> = info.into_iter().chain(split).collect();
+            sendmsg(socket.as_raw_fd(), data, &control, MsgFlags::empty(), Some(&to))?;
+            Ok(())
         })
         .await
 }
