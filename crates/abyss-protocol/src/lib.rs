@@ -82,3 +82,5 @@ mod snapshot;
 pub use schema::{Error, valid_dns_name};
 
 mod map_json;
+mod maps;
+pub use maps::{MapIdentity, MapOmissions, VerifiedMap};
