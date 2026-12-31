@@ -1,0 +1,29 @@
+[package]
+name = "abyss-panel"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde-encoded-bytes = { version = "0.2.1", default-features = false, features = ["base64"] }
+thiserror.workspace = true
+abyss-core = { path = "../abyss-core" }
+abyss-protocol = { path = "../abyss-protocol" }
+base64.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+oauth2 = { version = "=5.1.0", default-features = false }
+serde_urlencoded = "0.7"
+sha2.workspace = true
+httpdate = "1"
+uuid.workspace = true
+x25519-dalek.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+rcgen.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
