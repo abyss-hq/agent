@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/abyss-hq/agent/compare/v0.1.0...v0.2.0) (2026-12-31)
+
+
+### Features
+
+* **cli:** pages with colors and marks, and a dialogue for joining ([cd703b4](https://github.com/abyss-hq/agent/commit/cd703b4ef7507048ead6d8d9b5667c6c873366fd))
+* **cli:** the look of the panel, where only a state has a color ([dde599a](https://github.com/abyss-hq/agent/commit/dde599a599944418a62e383eea9ad7162652622c))
+
 ## 0.1.0 (2026-12-31)
 
 
