@@ -125,6 +125,41 @@ fn after_startup_a_greeting_uses_the_relay_that_brought_the_first_hint() {
 }
 
 #[test]
+fn crossed_greetings_try_again_when_both_answers_are_lost() {
+    use abyss_mesh::paths::Path;
+    use std::time::Duration;
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let a = Ipv4Addr::new(100, 65, 0, 1);
+    let b = Ipv4Addr::new(100, 65, 0, 2);
+    let mut alice = Peer::new([9; 32], a, public_key([18; 32]), b, &config(), vec![]).unwrap();
+    let rules = vec![Rule::parse("udp:443").unwrap()];
+    let mut bob = Peer::new([18; 32], b, public_key([9; 32]), a, &config(), rules).unwrap();
+    // Both computers have restarted, and no application sends anything.
+    let greet = |peer: &mut Peer| {
+        peer.paths.enable(Path::Relay(2));
+        peer.session_hint(Path::Relay(2), start);
+        network(peer.tick(at(100))).pop().unwrap()
+    };
+    let (from_alice, from_bob) = (greet(&mut alice), greet(&mut bob));
+    // Each side answers the other. Both answers get lost.
+    assert_eq!(network(bob.receive(None, &from_alice, at(150))).len(), 1);
+    assert_eq!(network(alice.receive(None, &from_bob, at(150))).len(), 1);
+    assert!(alice.tick(at(5050)).is_empty() && bob.tick(at(5050)).is_empty());
+    let hello = network(alice.tick(at(5500))).pop().expect("another attempt");
+    assert_eq!(network(bob.tick(at(5500))).len(), 1);
+    let answer = network(bob.receive(None, &hello, at(5550))).pop().unwrap();
+    for packet in network(alice.receive(None, &answer, at(5600))) {
+        bob.receive(None, &packet, at(5650));
+    }
+    // The tunnel works at once, and there is nothing left to repeat.
+    let sent = network(alice.send(&data(a, b), at(5700)));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(bob.receive(None, &sent[0], at(5750)), [Output::Tunnel(data(a, b))]);
+    assert!(alice.tick(at(12000)).is_empty() && bob.tick(at(12000)).is_empty());
+}
+
+#[test]
 fn a_spoofed_source_cannot_authorize_address_disclosure() {
     let a = Ipv4Addr::new(100, 65, 0, 1);
     let b = Ipv4Addr::new(100, 65, 0, 2);

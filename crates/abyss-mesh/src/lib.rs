@@ -88,6 +88,8 @@ pub struct Peer {
     last_tx: Option<Instant>,
     session_hint: Option<(Instant, paths::Path)>,
     last_init: Option<Instant>,
+    /// When to repeat our own unanswered initiation.
+    retry: Option<Instant>,
     init_len: usize,
     response_len: usize,
     cookie_len: usize,
@@ -139,6 +141,7 @@ impl Peer {
             last_tx: None,
             session_hint: None,
             last_init: None,
+            retry: None,
             init_len: usize::from(config.0.paddings.s1) + 148,
             response_len: usize::from(config.0.paddings.s2) + 92,
             cookie_len: usize::from(config.0.paddings.s3) + 64,
@@ -182,7 +185,7 @@ impl Peer {
         self.filter.set_addresses(local, remote);
         self.last_tx = None;
     }
-    fn network(&mut self, packet: &[u8], out: &mut Vec<Output>) {
+    fn network(&mut self, packet: &[u8], now: Instant, out: &mut Vec<Output>) {
         // Count the whole batch that the peer sends, including the preamble
         // that a Relay can later strip.
         while let Some(extra) = self.tunnel.poll_outgoing_packet() {
@@ -191,6 +194,10 @@ impl Peer {
         }
         if packet.len() != self.cookie_len {
             self.sent = self.sent.saturating_add(packet.len());
+        }
+        if packet.len() == self.init_len {
+            let jitter = Duration::from_millis(rand::random_range(0..334));
+            self.retry = Some(now + REKEY_TIMEOUT + jitter);
         }
         out.push(Output::Network(packet.to_vec()));
     }
@@ -214,7 +221,7 @@ impl Peer {
             .tunnel
             .encapsulate(&data[..packet.len().next_multiple_of(16)], &mut buf)
         {
-            self.network(b, &mut out);
+            self.network(b, now, &mut out);
         }
         out
     }
@@ -236,14 +243,16 @@ impl Peer {
                     if input.len() == self.init_len && data.len() == self.response_len {
                         self.received(now, 148);
                     } else if input.len() == self.response_len && data.len() == self.data_prefix + 32 {
+                        self.retry = None;
                         self.received(now, 92);
                     }
-                    self.network(data, &mut out);
+                    self.network(data, now, &mut out);
                     // Flush the queue of protected packets after the
                     // handshake. No packet is replayed to another peer.
                     input = &[];
                 }
                 TunnResult::WriteToTunnelV4(data, source) => {
+                    self.retry = None;
                     self.received(now, input.len().saturating_sub(self.data_prefix));
                     if data.len() <= MTU && source == self.ipv4 && self.filter.incoming(data, now) {
                         self.paths.data(now);
@@ -256,6 +265,7 @@ impl Peer {
                 TunnResult::Done | TunnResult::WriteToTunnelV6(..)
                     if input.len() >= self.data_prefix + 32 && input.len() != self.cookie_len =>
                 {
+                    self.retry = None;
                     self.received(now, input.len() - self.data_prefix);
                     break;
                 }
@@ -279,8 +289,20 @@ impl Peer {
     pub fn tick(&mut self, now: Instant) -> Vec<Output> {
         let mut buf = [0; MAX_PAYLOAD];
         let mut out = vec![];
-        if let TunnResult::WriteToNetwork(data) = self.tunnel.update_timers(&mut buf) {
-            self.network(data, &mut out);
+        match self.tunnel.update_timers(&mut buf) {
+            TunnResult::WriteToNetwork(data) => self.network(data, now, &mut out),
+            // It gave up. Only new traffic starts another attempt.
+            TunnResult::Err(_) => self.retry = None,
+            _ => {}
+        }
+        // awgtun repeats its initiation, but forgets it once it has answered
+        // one of the other side. If both answers of a crossed handshake are
+        // lost, nobody would try again.
+        if out.is_empty() && self.retry.is_some_and(|at| now >= at) {
+            self.retry = None;
+            if let TunnResult::WriteToNetwork(data) = self.tunnel.format_handshake_initiation(&mut buf, false) {
+                self.network(data, now, &mut out);
+            }
         }
         // Give the other side a chance to initiate. Simultaneous handshakes
         // can otherwise leave both peers waiting for the next rekey timeout.
@@ -296,7 +318,7 @@ impl Peer {
                 && let TunnResult::WriteToNetwork(data) = self.tunnel.format_handshake_initiation(&mut buf, false)
             {
                 self.paths.select_for_greeting(path, now);
-                self.network(data, &mut out);
+                self.network(data, now, &mut out);
             }
         }
         out
