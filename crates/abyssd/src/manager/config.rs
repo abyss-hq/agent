@@ -19,13 +19,44 @@ pub(super) fn reality_relay(node: &SnapshotNode) -> Option<&Relay> {
     node.relay.as_ref().filter(|r| !r.has_websocket())
 }
 
-/// The relay with a listener of its own, as another server ends TLS for it.
+/// The relay behind a server that ends TLS for it.
 pub(super) fn websocket_relay(node: &SnapshotNode) -> Option<&Relay> {
     node.relay.as_ref().filter(|r| r.has_websocket())
 }
 
+/// A listener of the exit node that has its port together with that relay.
+pub(super) struct Guest<'a> {
+    pub id: &'a str,
+    pub path: &'a str,
+    pub paused: bool,
+}
+
+pub(super) fn guest(node: &SnapshotNode) -> Option<Guest<'_>> {
+    let port = websocket_relay(node)?.port;
+    let inbound = node.inbound.as_ref()?;
+    if inbound.transport.kind == "ws" && inbound.port == port {
+        return Some(Guest {
+            id: "primary",
+            path: &inbound.transport.path,
+            paused: inbound.paused,
+        });
+    }
+    let mut profiles = inbound.profiles.iter();
+    let profile = profiles.find(|p| p.transport.kind == "ws" && p.port == port)?;
+    Some(Guest {
+        id: &profile.id,
+        path: &profile.transport.path,
+        paused: false,
+    })
+}
+
+/// Whether another listener than that of the relay over WebSocket has it.
+pub(super) fn is_own(node: &SnapshotNode, id: &str) -> bool {
+    guest(node).is_none_or(|g| g.id != id)
+}
+
 pub(super) fn primary(node: &SnapshotNode) -> bool {
-    reality_relay(node).is_some() || node.inbound.as_ref().is_some_and(|i| !i.paused)
+    reality_relay(node).is_some() || node.inbound.as_ref().is_some_and(|i| !i.paused) && is_own(node, "primary")
 }
 
 pub(super) fn needs_reality(node: &SnapshotNode) -> bool {
@@ -85,13 +116,13 @@ pub(super) fn reality(node: &SnapshotNode, private: [u8; 32]) -> Option<Reality>
 
 // A single assignment's REALITY key is stable. Listeners retain their
 // sessions on site rule, membership, entrance and pause changes.
-fn same_settings(old: &Inbound, new: &Inbound, quic: bool) -> bool {
+fn same_settings(old: &Inbound, new: &Inbound, transport: &str) -> bool {
     let outbound = |i: &Inbound| Outbound {
         site_rules: Vec::new(),
         ..i.outbound.clone()
     };
     outbound(old) == outbound(new)
-        && (quic
+        && (matches!(transport, "hysteria2" | "ws")
             || old.server_names == new.server_names
                 && old.short_ids == new.short_ids
                 && old.target == new.target
@@ -107,12 +138,17 @@ fn same_relay(old: Option<&Relay>, new: Option<&Relay>) -> bool {
 }
 
 pub(super) fn same_websocket(old: &SnapshotNode, new: &SnapshotNode) -> bool {
-    same_relay(websocket_relay(old), websocket_relay(new))
+    let settings = |node| guest(node).map(|g| (g.id, g.path));
+    let same_guest = match (&old.inbound, &new.inbound) {
+        (Some(a), Some(b)) if settings(new).is_some() => same_settings(a, b, "ws"),
+        _ => true,
+    };
+    same_guest && settings(old) == settings(new) && same_relay(websocket_relay(old), websocket_relay(new))
 }
 
 pub(super) fn same_primary(old: &SnapshotNode, new: &SnapshotNode) -> bool {
     let same_inbound = match (&old.inbound, &new.inbound) {
-        (Some(a), Some(b)) => a.port == b.port && a.transport == b.transport && same_settings(a, b, false),
+        (Some(a), Some(b)) => a.port == b.port && a.transport == b.transport && same_settings(a, b, &b.transport.kind),
         (a, b) => a.is_none() && b.is_none(),
     };
     primary(new) && same_inbound && same_relay(reality_relay(old), reality_relay(new))
@@ -122,5 +158,6 @@ pub(super) fn same_profile(old: &SnapshotNode, new: &SnapshotNode, p: &Profile) 
     old.inbound
         .as_ref()
         .zip(new.inbound.as_ref())
-        .is_some_and(|(a, b)| a.profiles.contains(p) && same_settings(a, b, p.transport.kind == "hysteria2"))
+        .is_some_and(|(a, b)| a.profiles.contains(p) && same_settings(a, b, &p.transport.kind))
+        && is_own(new, &p.id)
 }

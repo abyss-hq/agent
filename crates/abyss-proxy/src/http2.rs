@@ -1,7 +1,8 @@
 //! VLESS over gRPC and XHTTP on an authenticated REALITY connection.
 //! A split upload starts on one ingress address. A later packet may move
 //! between direct addresses only with independent VLESS authentication.
-use crate::{Accounts, Target, access::Lease, egress, udp};
+use crate::{Accounts, access::Lease, egress};
+use abyss_wire::vless;
 use anyhow::{Result, bail, ensure};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use h2::{RecvStream, SendStream, server::SendResponse};
@@ -33,7 +34,7 @@ pub enum Transport {
         path: String,
         mode: String,
     },
-    /// Behind a server that ends TLS, only for a relay so far.
+    /// Without REALITY, as another server ends TLS in front.
     WebSocket {
         path: String,
     },
@@ -43,7 +44,9 @@ impl Transport {
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
             Self::Tcp => {}
-            Self::WebSocket { path } => ensure!(path.starts_with('/'), "invalid WebSocket path"),
+            Self::WebSocket { path } => {
+                ensure!(path.starts_with('/') && !path.contains('?'), "invalid WebSocket path");
+            }
             Self::Grpc { service } => ensure!(!service.is_empty(), "missing gRPC service"),
             Self::Xhttp { path, mode } => {
                 ensure!(path.starts_with('/') && !path.contains('?'), "invalid XHTTP path");
@@ -504,7 +507,7 @@ async fn tunnel(
     };
     let up = upload(input, tx, grpc);
     let down = download(rx, send, grpc);
-    let service = vless(proxy, peer, &accounts, pool, binding);
+    let service = session(proxy, peer, &accounts, pool, binding);
     tokio::pin!(up, down, service);
     tokio::select! {
         result=&mut down=>result,
@@ -517,17 +520,15 @@ async fn tunnel(
     }
 }
 
-async fn vless(
+async fn session(
     mut io: tokio::io::DuplexStream,
     peer: IpAddr,
     accounts: &Accounts,
     pool: &crate::resume::Pool,
     binding: Option<Arc<Binding>>,
 ) -> Result<()> {
-    let (lease, command, dst) = timeout(INTRO, async {
-        ensure!(io.read_u8().await? == 0, "invalid VLESS version");
-        let mut id = [0; 16];
-        io.read_exact(&mut id).await?;
+    let (lease, request) = timeout(INTRO, async {
+        let id = vless::credential(&mut io).await?;
         let lease = accounts.grant(Ok(Uuid::from_bytes(id)), peer)?;
         if let Some(binding) = &binding {
             ensure!(accounts.permits_upload(&lease, false), "download credential mismatch");
@@ -536,25 +537,7 @@ async fn vless(
             }
             binding.owner.send_replace(Some(Arc::downgrade(&lease)));
         }
-        ensure!(io.read_u8().await? == 0, "unexpected flow");
-        let command = io.read_u8().await?;
-        if command == 3 {
-            return Ok((lease, command, None));
-        }
-        ensure!(command == 1 || command == 2, "unknown VLESS command");
-        let port = io.read_u16().await?;
-        let host = match io.read_u8().await? {
-            1 => std::net::Ipv4Addr::from(io.read_u32().await?).to_string(),
-            2 => {
-                let len = io.read_u8().await?;
-                let mut host = vec![0; len as usize];
-                io.read_exact(&mut host).await?;
-                String::from_utf8(host)?
-            }
-            3 => std::net::Ipv6Addr::from(io.read_u128().await?).to_string(),
-            _ => bail!("unknown VLESS address"),
-        };
-        Ok::<_, anyhow::Error>((lease, command, Some(Target { host, port })))
+        Ok::<_, anyhow::Error>((lease, vless::request(&mut io).await?))
     })
     .await??;
     if let Some(binding) = binding {
@@ -564,13 +547,5 @@ async fn vless(
     } else {
         accounts.supplied_header(&lease);
     }
-    io.write_all(&[0, 0]).await?;
-    let service = async {
-        match dst {
-            Some(dst) if command == 1 => egress::tcp(io, &lease, dst).await,
-            Some(dst) => udp::plain(io, &lease, dst).await,
-            None => udp::xudp(io, &lease, pool).await,
-        }
-    };
-    tokio::select! {biased; _=lease.revoked()=>Ok(()),res=service=>res}
+    egress::serve(io, &lease, request, pool).await
 }

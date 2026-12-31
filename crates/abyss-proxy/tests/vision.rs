@@ -36,8 +36,10 @@ async fn fixture(egress: Egress) -> Result<(Server, Accounts, Access, Client)> {
         port: server.local_addr().port(),
         name: "test.example".into(),
         uuid: user,
-        public_key: decode_key(&public_key(secret))?,
-        short_id: "aa01".into(),
+        carrier: Carrier::Reality {
+            public_key: decode_key(&public_key(secret))?,
+            short_id: "aa01".into(),
+        },
     };
     Ok((server, accounts, access, client))
 }
@@ -479,9 +481,11 @@ async fn shared_listener_pauses_only_exit_and_drains_its_own_streams() -> Result
             server: "127.0.0.1".into(),
             port: addr.port(),
             name: "test.example".into(),
-            public_key: key,
-            short_id: "12".into(),
             uuid,
+            carrier: Carrier::Reality {
+                public_key: key,
+                short_id: "12".into(),
+            },
         };
         let mut lane = client(relay).relay().await?;
         lane.write_u8(1).await?;

@@ -196,9 +196,11 @@ async fn local_reads_sample_live_traffic_during_a_slow_poll_and_report() -> anyh
             server: "127.0.0.1".into(),
             port: inbound.port,
             name: inbound.server_names[0].clone(),
-            short_id: inbound.short_ids[0].clone(),
-            public_key: abyss_proxy::decode_key(&first.inbound.public_key)?,
             uuid: config.users[0].uuid.parse()?,
+            carrier: abyss_proxy::Carrier::Reality {
+                public_key: abyss_proxy::decode_key(&first.inbound.public_key)?,
+                short_id: inbound.short_ids[0].clone(),
+            },
         };
         let mut exit = proxy
             .connect(abyss_proxy::Target {

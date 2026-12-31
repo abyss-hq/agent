@@ -4,7 +4,7 @@
 //!   sudo unshare -n -m target/debug/deps/exit-<hash> --ignored
 //! A router with a leak counter stands between this computer and an
 //! "internet" with two real Exit nodes, resolvers and an origin.
-use abyss_proxy::{Access, Accounts, Egress, Listener, Reality, User, new_key, public_key};
+use abyss_proxy::{Access, Accounts, Carrier, Egress, Listener, Reality, User, new_key, public_key};
 use abyssd::{computer::MeshTun, exit::links};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -29,6 +29,9 @@ const ORIGIN_V6: &str = "2606:2800:220:1::1";
 
 const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+const WEBSOCKET: &str = "vless://a3482e88-686a-4a58-8126-99c9df64b7bf@203.0.113.5?type=ws&security=tls\
+     &path=%2Ffeed%2Fa&host=vpn.example.com&sni=vpn.example.com&fp=chrome&encryption=none#Web";
+
 fn link(name: &str, tail: &str) -> String {
     format!(
         "vless://a3482e88-686a-4a58-8126-99c9df64b7bf@[2001:db8::1]:8443?type=tcp&security=reality\
@@ -40,7 +43,7 @@ fn link(name: &str, tail: &str) -> String {
 fn reads_share_links_and_subscriptions() {
     use base64::engine::general_purpose::STANDARD;
     let text = format!(
-        "# comment\n\n{}\n{}\nhysteria2://secret@host:443#Other\n",
+        "# comment\n\n{}\n{}\nhysteria2://secret@host:443#Other\n{WEBSOCKET}\n",
         link("%F0%9F%87%A9%F0%9F%87%AA%20Berlin+1", ""),
         link("%F0%9F%87%A9%F0%9F%87%AA%20Berlin+1", "&fp=chrome&encryption=none")
     );
@@ -51,7 +54,12 @@ fn reads_share_links_and_subscriptions() {
         assert_eq!(links[1].name, "🇩🇪 Berlin+1 2");
         let client = &links[0].client;
         assert_eq!((&*client.server, client.port), ("2001:db8::1", 8443));
-        assert_eq!((&*client.name, &*client.short_id), ("example.com", "ab12"));
+        assert_eq!(client.name, "example.com");
+        assert!(matches!(&client.carrier, Carrier::Reality { short_id, .. } if short_id == "ab12"));
+        let client = &links[2].client;
+        assert_eq!((&*client.server, client.port), ("203.0.113.5", 443));
+        assert_eq!(client.name, "vpn.example.com");
+        assert!(matches!(&client.carrier, Carrier::WebSocket { path, .. } if path == "/feed/a"));
     }
 }
 
@@ -64,6 +72,10 @@ fn errors_do_not_quote_a_link() {
         link("a", "").replace("security=reality", "security=none"),
         link("a", "").replace(KEY, "secret"),
         link("a", "").replace("ab12", "secret"),
+        WEBSOCKET.replace("security=tls", "security=none"),
+        WEBSOCKET.replace("host=vpn", "host=secret"),
+        WEBSOCKET.replace("path=%2Ffeed", "path=secret"),
+        WEBSOCKET.replace("type=ws", "type=ws&flow=xtls-rprx-vision"),
         "secret".into(),
     ] {
         let error = links::read(&bad).map(|_| ()).unwrap_err();

@@ -71,15 +71,20 @@ impl Manager {
         let Some(node) = self.live.shape.as_ref().filter(|n| n.status != "disabled") else {
             return (false, profiles);
         };
-        let primary = self.live.primary.as_ref().is_some_and(Server::is_running);
+        let running = |server: &Option<Server>| server.as_ref().is_some_and(Server::is_running);
+        let primary = running(&self.live.primary);
+        let guest = config::guest(node)
+            .filter(|_| running(&self.live.websocket))
+            .map(|g| g.id);
         let paused = node.inbound.as_ref().is_some_and(|i| i.paused);
         if let Some(i) = &node.inbound {
             profiles.push(ReportProfile {
                 id: "primary".into(),
-                ready: primary && !paused,
+                ready: (primary || guest == Some("primary")) && !paused,
             });
             for p in &i.profiles {
-                let ready = self.live.profiles.get(&p.id).is_some_and(Server::is_running)
+                let ready = guest == Some(&p.id)
+                    || self.live.profiles.get(&p.id).is_some_and(Server::is_running)
                     || self
                         .live
                         .quic

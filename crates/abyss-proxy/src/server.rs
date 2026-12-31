@@ -1,5 +1,6 @@
 use crate::{Accounts, Target, decode_short, egress, udp};
-use anyhow::{Result, bail, ensure};
+use abyss_wire::vless;
+use anyhow::{Result, ensure};
 use meow_proxy::vless_inbound::{
     VisionServerConn, VisionServerMode, VlessAddr, VlessRequestCommand, read_vless_request,
 };
@@ -15,6 +16,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
     task::JoinSet,
@@ -314,29 +316,25 @@ pub struct Listener {
 
 impl Listener {
     pub fn new(reality: Reality, accounts: Accounts) -> Self {
+        Self::open(Some(reality), Default::default(), accounts)
+    }
+
+    /// Plain HTTP behind a server that ends TLS. Every client has the address
+    /// of that server here. A relay is found at its credential as well.
+    pub fn websocket(path: String, accounts: Accounts) -> Self {
+        Self::open(None, crate::Transport::WebSocket { path }, accounts)
+    }
+
+    fn open(reality: Option<Reality>, transport: crate::Transport, accounts: Accounts) -> Self {
         Self {
-            reality: Some(reality),
+            reality,
             accounts,
             relay: None,
             edge: None,
             exit: true,
-            transport: Default::default(),
+            transport,
             enabled: Default::default(),
         }
-    }
-
-    /// A relay behind a server that ends TLS for it. There is no exit, as the
-    /// address of a client is not known here.
-    pub fn websocket(path: String, id: Uuid, handler: RelayHandler) -> Result<Self> {
-        Ok(Self {
-            reality: None,
-            accounts: Accounts::new(Default::default())?,
-            relay: Some((id, handler)),
-            edge: None,
-            exit: false,
-            transport: crate::Transport::WebSocket { path },
-            enabled: Default::default(),
-        })
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -350,7 +348,6 @@ impl Listener {
         self.transport.validate()?;
         let websocket = matches!(self.transport, crate::Transport::WebSocket { .. });
         ensure!(websocket == self.reality.is_none(), "invalid transport security");
-        ensure!(!websocket || !self.exit, "no exit over WebSocket");
         self.reality.as_ref().map(Reality::acceptor).transpose()
     }
 
@@ -470,7 +467,7 @@ impl Listener {
             let _ = socket2::SockRef::from(&socket).set_tcp_keepalive(&keepalive);
         }
         let Some((receiver, reality)) = receiver.zip(self.reality.as_ref()) else {
-            return self.websocket_connection(socket, verified).await;
+            return self.websocket_connection(socket, peer, verified).await;
         };
         let mut stream = match timeout(HANDSHAKE, receiver.accept(Box::new(socket))).await?? {
             RealityServerAccept::Authenticated(s) => s,
@@ -539,24 +536,45 @@ impl Listener {
         tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), _=lease.revoked()=>Ok(()), res=run=>res}
     }
 
-    async fn websocket_connection(&self, socket: TcpStream, verified: Option<oneshot::Sender<()>>) -> Result<()> {
-        let (crate::Transport::WebSocket { path }, Some((id, handler))) = (&self.transport, &self.relay) else {
-            bail!("no relay over WebSocket");
-        };
+    async fn websocket_connection(
+        &self,
+        socket: TcpStream,
+        peer: IpAddr,
+        verified: Option<oneshot::Sender<()>>,
+    ) -> Result<()> {
         let accept = async {
-            let mut stream = crate::websocket::accept(socket, path).await?;
-            if let Some(stream) = &mut stream {
-                abyss_wire::vless::accept(stream, id.as_bytes()).await?;
-            }
-            anyhow::Ok(stream)
+            let Some(mut stream) = crate::websocket::accept(socket, |path| self.serves(path)).await? else {
+                return anyhow::Ok(None);
+            };
+            let id = Uuid::from_bytes(vless::credential(&mut stream).await?);
+            let relay = self.relay.as_ref().filter(|(known, _)| id == *known);
+            let exit = match relay {
+                Some(_) => None,
+                None => Some((self.enabled.grant()?, self.accounts.grant(Ok(id), peer)?)),
+            };
+            let request = vless::request(&mut stream).await?;
+            Ok(Some((stream, relay, exit, request)))
         };
-        let Some(stream) = timeout(HANDSHAKE, accept).await?? else {
+        let Some((mut stream, relay, exit, request)) = timeout(HANDSHAKE, accept).await?? else {
             return Ok(());
         };
         if let Some(tx) = verified {
             let _ = tx.send(());
         }
-        handler(stream).await
+        if let Some((_, handler)) = relay {
+            ensure!(matches!(request, vless::Request::Tcp(..)), "relay requires TCP");
+            stream.write_all(&vless::ACCEPTED).await?;
+            return handler(stream).await;
+        }
+        let Some((enabled, lease)) = exit else { return Ok(()) };
+        let serve = egress::serve(stream, &lease, request, &enabled.sessions.udp);
+        tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), res=serve=>res}
+    }
+
+    fn serves(&self, path: &str) -> bool {
+        let relay = self.relay.as_ref().map(|(id, _)| format!("/{id}"));
+        relay.as_deref() == Some(path)
+            || matches!(&self.transport, crate::Transport::WebSocket { path: own } if own == path)
     }
 }
 

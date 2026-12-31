@@ -9,6 +9,7 @@ use abyss_core::{StateDir, now};
 use abyss_device::{Device, DeviceHandle, MTU};
 use abyss_panel::{Client, DeviceCredentials, Wireguard};
 use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay, VerifiedMap};
+use abyss_proxy::Carrier;
 use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, future::Future, net::Ipv4Addr, num::NonZeroU16, sync::Arc, time::Duration};
 use tokio::{
@@ -27,13 +28,15 @@ async fn reconnect(handle: DeviceHandle, path: u8) {
     let _ = handle
         .maintain_monitored(path, |relay: DeviceMapRelay, index| async move {
             if let Some((host, port, path)) = relay.websocket() {
-                let proxy = abyss_proxy::WebSocket {
+                let proxy = abyss_proxy::Client {
                     server: host.into(),
                     port,
                     name: host.into(),
-                    path: path.into(),
                     uuid: path[1..].parse()?,
-                    roots: Vec::new(),
+                    carrier: Carrier::WebSocket {
+                        path: path.into(),
+                        roots: Vec::new(),
+                    },
                 };
                 return proxy.relay_monitored().await;
             }
@@ -48,9 +51,11 @@ async fn reconnect(handle: DeviceHandle, path: u8) {
                 server,
                 port,
                 name: reality.server_name,
-                public_key: abyss_proxy::decode_key(&reality.public_key)?,
-                short_id: reality.short_id,
                 uuid: uuid::Uuid::parse_str(&reality.uuid)?,
+                carrier: Carrier::Reality {
+                    public_key: abyss_proxy::decode_key(&reality.public_key)?,
+                    short_id: reality.short_id,
+                },
             };
             proxy.relay_monitored().await
         })

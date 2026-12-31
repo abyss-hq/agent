@@ -145,7 +145,7 @@
       "enum": ["active", "draining", "disabled"]
     },
     "NodeInbound": {
-      "description": "An exit node's primary VLESS + REALITY listener, optional additional listeners, and their shared access and outbound settings.",
+      "description": "An exit node's primary VLESS listener, optional additional listeners, and their shared access and outbound settings.",
       "x-go-name": "Inbound",
       "type": "object",
       "required": [
@@ -211,6 +211,7 @@
         { "$ref": "#/$defs/NodeTransportTcp" },
         { "$ref": "#/$defs/NodeTransportXhttp" },
         { "$ref": "#/$defs/NodeTransportGrpc" },
+        { "$ref": "#/$defs/NodeTransportWebSocket" },
         { "$ref": "#/$defs/NodeTransportHysteria2" }
       ]
     },
@@ -234,12 +235,13 @@
       "x-go-type": "int"
     },
     "NodeTransport": {
-      "description": "What carries VLESS inside REALITY, by `type`.",
+      "description": "What carries VLESS, by `type`: inside REALITY, except for `ws`, which uses none of the REALITY settings.",
       "x-go-name": "Transport",
       "oneOf": [
         { "$ref": "#/$defs/NodeTransportTcp" },
         { "$ref": "#/$defs/NodeTransportXhttp" },
-        { "$ref": "#/$defs/NodeTransportGrpc" }
+        { "$ref": "#/$defs/NodeTransportGrpc" },
+        { "$ref": "#/$defs/NodeTransportWebSocket" }
       ]
     },
     "NodeTransportTcp": {
@@ -254,7 +256,7 @@
       "required": ["type", "path", "mode"],
       "properties": {
         "type": { "const": "xhttp" },
-        "path": { "description": "Of `xhttp` only.", "$ref": "#/$defs/HttpPath" },
+        "path": { "description": "Of `xhttp` and `ws` only.", "$ref": "#/$defs/HttpPath" },
         "mode": { "description": "Of `xhttp` only.", "$ref": "#/$defs/XhttpMode" }
       }
     },
@@ -267,8 +269,17 @@
         "service_name": { "description": "Of `grpc` only.", "$ref": "#/$defs/GrpcServiceName" }
       }
     },
+    "NodeTransportWebSocket": {
+      "description": "A WebSocket at `path`, without REALITY: the port takes HTTP without TLS, and a hosting platform, a reverse proxy or a CDN in front ends TLS for it. All clients have the address of that server.",
+      "type": "object",
+      "required": ["type", "path"],
+      "properties": {
+        "type": { "const": "ws" },
+        "path": { "description": "Of `xhttp` and `ws` only.", "$ref": "#/$defs/HttpPath" }
+      }
+    },
     "HttpPath": {
-      "description": "The path XHTTP requests go to: `/` and up to 127 letters, digits or `. _ ~ / -`.",
+      "description": "The path that XHTTP requests or a WebSocket go to: `/` and up to 127 letters, digits or `. _ ~ / -`.",
       "type": "string",
       "pattern": "^/[A-Za-z0-9._~/-]{0,127}$"
     },
@@ -463,9 +474,9 @@
       "type": "object",
       "required": ["transport", "port", "uuid", "token", "devices"],
       "properties": {
-        "transport": { "const": "websocket" },
+        "transport": { "const": "ws" },
         "port": {
-          "description": "The TCP port for HTTP without TLS, no other role has it. A Worker has none and ignores it.",
+          "description": "The TCP port for HTTP without TLS. A VPN listener with the transport `ws` may have the same one, no other listener may. A Worker has none and ignores it.",
           "$ref": "common.schema.json#/$defs/Port"
         },
         "uuid": { "description": "The path of the WebSocket and the credential of VLESS inside.", "$ref": "#/$defs/VlessUuid" },

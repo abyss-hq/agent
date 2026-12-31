@@ -26,7 +26,7 @@ snapshot, 17 MiB for the link answer JSON and 8 MiB for the UTF-8 subscription.
 
 Devices open a WebSocket at `wss://<host>/<uuid>`, as [wire.md](../../docs/wire.md#frames)
 describes. Everything else at this path is a 404. The relay needs the transport
-`websocket` in the panel. With REALITY it reports that it does not listen.
+`ws` in the panel. With REALITY it reports that it does not listen.
 
 All devices have to meet in one place, so one Durable Object serves the whole
 network. It keeps in its storage the key that devices know the relay by, and the
@@ -107,7 +107,7 @@ Cloudflare account, live subscription or real machine credential.
 
 4. Once the first scheduled report advertises `edge` and `relay`, assign a role
    in the panel. An Edge gets the same hostnames as the routes, a Relay the
-   transport `websocket` at one of them. Verify a link with a subscription client
+   transport `ws` at one of them. Verify a link with a subscription client
    and the relay with `abyss status` on a computer. Adding a domain requires both
    the Cloudflare route and the panel assignment. Run `npx wrangler deploy` to
    publish route or code changes.

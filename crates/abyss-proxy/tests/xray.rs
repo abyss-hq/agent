@@ -1,4 +1,7 @@
 //! Stock clients are external test peers. Only this test launches them.
+#[path = "support/tls.rs"]
+mod tls;
+
 use abyss_node::forwarder::{ForwardConfig, Forwarder, Protocol};
 use abyss_proxy::*;
 use anyhow::{Context, Result, ensure};
@@ -9,6 +12,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
     process::{Child, Command},
+    task::JoinSet,
     time::{sleep, timeout},
 };
 use uuid::Uuid;
@@ -92,8 +96,9 @@ async fn check_client(
     forward: bool,
 ) -> Result<()> {
     let accounts = listener.accounts.clone();
-    let public = public_key(listener.reality.as_ref().unwrap().private);
+    let public = listener.reality.as_ref().map(|r| public_key(r.private));
     let server = listener.bind("127.0.0.1:0".parse()?).await?;
+    let mut fronts = JoinSet::new();
     let forwarder = if forward {
         let mut cfg = ForwardConfig::new(
             Protocol::Tcp,
@@ -106,9 +111,27 @@ async fn check_client(
     } else {
         None
     };
-    let entrance = forwarder
+    let mut entrance = forwarder
         .as_ref()
         .map_or_else(|| server.local_addr(), Forwarder::local_addr);
+    // Without REALITY there is an HTTPS server in front.
+    let (sing_tls, xray_tls) = if let Some(public) = public {
+        (
+            json!({"enabled":true,"server_name":"test.example",
+                "utls":{"enabled":true,"fingerprint":client.fingerprint},
+                "reality":{"enabled":true,"public_key":public,"short_id":"1234"}}),
+            json!({"serverName":"test.example","fingerprint":client.fingerprint,"publicKey":public,"shortId":"1234"}),
+        )
+    } else {
+        let (addr, cert) = tls::front(entrance, &mut fronts).await?;
+        entrance = addr;
+        let (sha256, spki) = Hysteria::fingerprints(cert.pem().as_bytes())?;
+        let pin = STANDARD.encode(hex::decode(spki)?);
+        (
+            json!({"enabled":true,"server_name":tls::NAME,"certificate_public_key_sha256":[pin]}),
+            json!({"serverName":tls::NAME,"fingerprint":client.fingerprint,"pinnedPeerCertSha256":sha256}),
+        )
+    };
     let source = if forward { "127.0.0.2" } else { "127.0.0.1" };
     let socks_addr = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
     let cfg = if client.sing_box {
@@ -116,21 +139,21 @@ async fn check_client(
             "log":{"level":"warn"},
             "inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":socks_addr.port()}],
             "outbounds":[{"type":"vless","server":"127.0.0.1","server_port":entrance.port(),
-                "uuid":user.to_string(),"flow":flow,"inet4_bind_address":source,
-                "tls":{"enabled":true,"server_name":"test.example",
-                    "utls":{"enabled":true,"fingerprint":client.fingerprint},
-                    "reality":{"enabled":true,"public_key":public,"short_id":"1234"}}}]
+                "uuid":user.to_string(),"flow":flow,"inet4_bind_address":source,"tls":sing_tls}]
         });
         if transport["network"] == "grpc" {
             cfg["outbounds"][0]["transport"] =
                 json!({"type":"grpc","service_name":transport["grpcSettings"]["serviceName"]});
         }
+        if transport["network"] == "ws" {
+            cfg["outbounds"][0]["transport"] = json!({"type":"ws","path":transport["wsSettings"]["path"]});
+        }
         cfg
     } else {
         let mut stream = transport;
-        stream["security"] = json!("reality");
-        stream["realitySettings"] =
-            json!({"serverName":"test.example","fingerprint":client.fingerprint,"publicKey":public,"shortId":"1234"});
+        let kind = if fronts.is_empty() { "reality" } else { "tls" };
+        stream["security"] = json!(kind);
+        stream[format!("{kind}Settings")] = xray_tls;
         json!({"log":{"loglevel":"warning","access":"none"},
             "inbounds":[{"listen":"127.0.0.1","port":socks_addr.port(),"protocol":"socks","settings":{"udp":true}}],
             "outbounds":[{"protocol":"vless","sendThrough":source,
@@ -294,6 +317,20 @@ async fn grpc() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires ABYSS_STOCK_XRAY"]
+async fn websocket() -> Result<()> {
+    for client in Stock::current()? {
+        let (listener, id) = config(false)?;
+        let listener = Listener::websocket("/feed".into(), listener.accounts);
+        let settings = json!({"network":"ws","wsSettings":{"path":"/feed"}});
+        let run = check_client(&client, settings, "", listener, id, false);
+        timeout(Duration::from_secs(12), run).await??;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires ABYSS_STOCK_XRAY"]
 async fn xhttp() -> Result<()> {

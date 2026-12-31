@@ -80,6 +80,7 @@ fn access(s: &Snapshot, mut policy: Egress) -> Result<Access> {
 
 fn transport(kind: &str, service: &str, path: &str, mode: &str) -> Result<Transport> {
     Ok(match kind {
+        "ws" => Transport::WebSocket { path: path.into() },
         "tcp" => Transport::Tcp,
         "grpc" => Transport::Grpc {
             service: service.into(),

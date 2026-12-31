@@ -62,6 +62,8 @@ impl Manager {
         }
         if !keep_websocket {
             self.stop_websocket().await;
+        } else if let Some(server) = &self.live.websocket {
+            server.set_exit(config::guest(node).is_some_and(|g| !g.paused));
         }
         let stopped = |id: &String, s: &mut Server| !keep.contains(id.as_str()) || !s.is_running();
         for (_, server) in self.live.profiles.extract_if(.., stopped) {
@@ -92,7 +94,18 @@ impl Manager {
         }
     }
 
-    async fn primary(&mut self, node: &SnapshotNode, reality: Reality, devices: Vec<[u8; 32]>) -> Result<()> {
+    fn exit(&self, transport: Transport, reality: &Reality) -> Listener {
+        match transport {
+            Transport::WebSocket { path } => Listener::websocket(path, self.accounts.clone()),
+            transport => {
+                let mut listener = Listener::new(reality.clone(), self.accounts.clone());
+                listener.transport = transport;
+                listener
+            }
+        }
+    }
+
+    async fn primary(&mut self, node: &SnapshotNode, reality: &Reality, devices: Vec<[u8; 32]>) -> Result<()> {
         if !config::primary(node) {
             return Ok(());
         }
@@ -103,16 +116,15 @@ impl Manager {
             }
             return Ok(());
         }
-        let mut listener = Listener::new(reality, self.accounts.clone());
-        let port = if let Some(inbound) = &node.inbound {
+        let (mut listener, port) = if let Some(inbound) = &node.inbound {
             let t = &inbound.transport;
-            listener.transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
-            listener.exit = !inbound.paused;
-            inbound.port
+            let transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
+            (self.exit(transport, reality), inbound.port)
         } else {
-            listener.exit = false;
-            settings.context("missing relay")?.port
+            let port = settings.context("missing relay")?.port;
+            (self.exit(Transport::Tcp, reality), port)
         };
+        listener.exit = node.inbound.as_ref().is_some_and(|i| !i.paused);
         let mut relay = None;
         if let Some(r) = settings {
             let hub = self.hub(abyss_relay::Transport::Reality, r, devices)?;
@@ -136,13 +148,19 @@ impl Manager {
         Ok(Relay::new(transport, key, decode_key(&r.token)?, devices)?)
     }
 
-    async fn websocket(&mut self, r: &api::Relay, devices: Vec<[u8; 32]>) -> Result<()> {
+    async fn websocket(&mut self, node: &SnapshotNode, r: &api::Relay, devices: Vec<[u8; 32]>) -> Result<()> {
         if let Some(hub) = self.live.relay.as_ref().filter(|_| self.live.websocket.is_some()) {
             hub.set_devices(devices);
             return Ok(());
         }
         let hub = self.hub(abyss_relay::Transport::WebSocket, r, devices)?;
-        let listener = Listener::websocket(format!("/{}", r.uuid), r.uuid.parse()?, serve(&hub))?;
+        let guest = config::guest(node);
+        let path = guest
+            .as_ref()
+            .map_or_else(|| format!("/{}", r.uuid), |g| g.path.to_owned());
+        let mut listener = Listener::websocket(path, self.accounts.clone());
+        listener.exit = guest.is_some_and(|g| !g.paused);
+        listener.relay = Some((r.uuid.parse()?, serve(&hub)));
         self.live.websocket = Some(self.listen(listener, r.port).await?);
         self.live.relay = Some(hub);
         Ok(())
@@ -152,8 +170,8 @@ impl Manager {
         let t = &p.transport;
         if t.kind != "hysteria2" {
             if !self.live.profiles.contains_key(&p.id) {
-                let mut listener = Listener::new(reality.clone(), self.accounts.clone());
-                listener.transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
+                let transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
+                let listener = self.exit(transport, reality);
                 let server = self.listen(listener, p.port).await?;
                 self.live.profiles.insert(p.id.clone(), server);
             }
@@ -210,12 +228,12 @@ impl Manager {
             failed.push(self.opts.edge_port);
         }
         if let Some(r) = config::websocket_relay(node).filter(|_| self.live.link.is_some())
-            && self.websocket(r, devices.clone()).await.is_err()
+            && self.websocket(node, r, devices.clone()).await.is_err()
         {
             failed.push(r.port);
         }
         if let Some(reality) = self.live.reality.clone() {
-            if self.primary(node, reality.clone(), devices).await.is_err() {
+            if self.primary(node, &reality, devices).await.is_err() {
                 let port = node
                     .inbound
                     .as_ref()
@@ -223,7 +241,8 @@ impl Manager {
                     .or_else(|| node.relay.as_ref().map(|r| r.port));
                 failed.extend(port);
             }
-            for p in node.inbound.iter().flat_map(|i| &i.profiles) {
+            let profiles = node.inbound.iter().flat_map(|i| &i.profiles);
+            for p in profiles.filter(|p| config::is_own(node, &p.id)) {
                 if self.profile(p, &reality, &node.id).await.is_err() {
                     failed.push(p.port);
                 }

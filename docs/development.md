@@ -56,11 +56,11 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
 | `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
-| `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, Hysteria 2, egress and per-device usage |
+| `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, WebSocket, Hysteria 2, egress and per-device usage |
 | `abyss-node` | TCP/UDP Forwarder, Edge and ACME |
 | `abyss-relay` | Relay and WATCH. Built for WebAssembly too, there without UDP |
 | [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Edge and Relay on Cloudflare Workers |
-| `abyss-wire` | Mesh messages, Noise registration, framed streams and the VLESS request of a WebSocket |
+| `abyss-wire` | Mesh messages, Noise registration, framed streams and the VLESS request without a flow |
 | `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
 | `abyss-portmap` | Network observation and UDP mappings via PCP, NAT-PMP and UPnP |
 | `xtask` | Local checks, native packages and interoperability tests |

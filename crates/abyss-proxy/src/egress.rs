@@ -1,8 +1,10 @@
-use crate::access::Lease;
+use crate::{access::Lease, udp};
+use abyss_wire::vless::{ACCEPTED, Request};
 use anyhow::{Result, bail, ensure};
 use sni_sniff::Sniff;
 use std::{
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -143,6 +145,24 @@ impl Egress {
         ensure!(!out.is_empty(), "no permitted address");
         Ok(out)
     }
+}
+
+/// Answer a request without a flow and carry it until access ends.
+pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    mut io: S,
+    lease: &Arc<Lease>,
+    request: Request,
+    pool: &crate::resume::Pool,
+) -> Result<()> {
+    io.write_all(&ACCEPTED).await?;
+    let service = async {
+        match request {
+            Request::Tcp(host, port) => tcp(io, lease, Target { host, port }).await,
+            Request::Udp(host, port) => udp::plain(io, lease, Target { host, port }).await,
+            Request::Xudp => udp::xudp(io, lease, pool).await,
+        }
+    };
+    tokio::select! {biased; _=lease.revoked()=>Ok(()),res=service=>res}
 }
 
 pub(crate) async fn tcp<S: AsyncRead + AsyncWrite + Unpin + Send>(

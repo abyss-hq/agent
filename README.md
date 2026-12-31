@@ -9,7 +9,8 @@ This repository contains the agent of [Abyss](https://github.com/abyss-hq), the 
 It joins a machine to an account once and then does what the panel tells it:
 
 * an **exit node** takes VLESS + REALITY and Hysteria 2 connections from ordinary clients
-  (Xray, sing-box and the apps built on them) and sends their traffic to the internet
+  (Xray, sing-box and the apps built on them) and sends their traffic to the internet.
+  Behind an HTTPS server it takes VLESS over WebSocket
 * a **forwarder** passes TCP and UDP to another node. It cannot read the traffic
 * a **relay** passes on what the computers of a private network say to each other,
   and cannot read it

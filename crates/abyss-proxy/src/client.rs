@@ -1,5 +1,5 @@
-//! Native VLESS + REALITY client. Mesh uses it for a relay lane, the
-//! internet exit of a computer for its TCP and UDP flows.
+//! Native VLESS client. Mesh uses it for a relay lane, the internet exit of
+//! a computer for its TCP and UDP flows.
 use crate::{Target, decode_short};
 use abyss_core::TcpMonitor;
 use anyhow::Result;
@@ -7,6 +7,7 @@ use meow_common::{Metadata, Network, ProxyAdapter, ProxyConn, ProxyPacketConn};
 use meow_proxy::{
     TransportChain, VlessAdapter, VlessFlow,
     dialer::{DirectDialer, TcpDialer},
+    mux::{MuxOptions, Protocol},
 };
 use meow_transport::{
     Stream,
@@ -18,6 +19,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 // Vision owns the raw stream after dialing. Capture its identity before
@@ -43,14 +45,32 @@ pub struct Client {
     pub server: String,
     pub port: u16,
     pub name: String,
-    pub public_key: [u8; 32],
-    pub short_id: String,
     pub uuid: Uuid,
+    pub carrier: Carrier,
+}
+
+/// What VLESS goes in.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Carrier {
+    /// The stream itself, with Vision.
+    Reality { public_key: [u8; 32], short_id: String },
+    /// A WebSocket at a server with a certificate for its name.
+    WebSocket {
+        path: String,
+        /// Authorities in DER to trust besides those of the system.
+        roots: Vec<Vec<u8>>,
+    },
 }
 
 impl Client {
     pub async fn connect(&self, target: Target) -> Result<Box<dyn ProxyConn>> {
-        self.dial(target, Arc::new(DirectDialer)).await
+        let mut stream = dial(self.adapter(Arc::new(DirectDialer))?, target).await?;
+        // Vision sends the request with the first data or by itself, a
+        // WebSocket keeps it. The other side may be the first to speak.
+        if matches!(self.carrier, Carrier::WebSocket { .. }) {
+            stream.flush().await?;
+        }
+        Ok(stream)
     }
 
     /// Open a channel for datagrams. Every packet carries its own address
@@ -62,92 +82,77 @@ impl Client {
             dst_port: first.port(),
             ..Default::default()
         };
+        // Vision opens such a session by itself.
         let adapter = self.adapter(Arc::new(DirectDialer))?;
+        let adapter = match self.carrier {
+            Carrier::Reality { .. } => adapter,
+            Carrier::WebSocket { .. } => adapter.with_mux(MuxOptions {
+                protocol: Protocol::MuxCool,
+                ..Default::default()
+            }),
+        };
         Ok(tokio::time::timeout(DIAL, adapter.dial_udp(&meta)).await??)
     }
 
     fn adapter(&self, dialer: Arc<dyn TcpDialer>) -> Result<VlessAdapter> {
         let mut tls = TlsConfig::new(&self.name);
         tls.fingerprint = Some("chrome".into());
-        tls.reality = Some(RealityConfig {
-            public_key: self.public_key,
-            short_id: decode_short(&self.short_id)?,
-            support_x25519_mlkem768: true,
-            mldsa65_verify: None,
-            protocol_clock: None,
-        });
         let mut chain = TransportChain::empty();
-        chain.push(Box::new(TlsLayer::new(&tls)?));
+        let flow = match &self.carrier {
+            Carrier::Reality { public_key, short_id } => {
+                tls.reality = Some(RealityConfig {
+                    public_key: *public_key,
+                    short_id: decode_short(short_id)?,
+                    support_x25519_mlkem768: true,
+                    mldsa65_verify: None,
+                    protocol_clock: None,
+                });
+                chain.push(Box::new(TlsLayer::new(&tls)?));
+                Some(VlessFlow::XtlsRprxVision)
+            }
+            Carrier::WebSocket { path, roots } => {
+                // A server that prefers HTTP/2 would refuse the upgrade.
+                tls.alpn = vec!["http/1.1".into()];
+                tls.additional_roots.clone_from(roots);
+                let host = if self.port == 443 {
+                    self.name.clone()
+                } else {
+                    format!("{}:{}", self.name, self.port)
+                };
+                chain.push(Box::new(TlsLayer::with_system_roots(&tls)?));
+                chain.push(Box::new(WsLayer::new(WsConfig {
+                    path: path.clone(),
+                    host_header: Some(host),
+                    ..Default::default()
+                })?));
+                None
+            }
+        };
         Ok(VlessAdapter::new(
             "abyss",
             &self.server,
             self.port,
             *self.uuid.as_bytes(),
-            Some(VlessFlow::XtlsRprxVision),
+            flow,
             true,
             chain,
             dialer,
         ))
     }
 
-    async fn dial(&self, target: Target, dialer: Arc<dyn TcpDialer>) -> Result<Box<dyn ProxyConn>> {
-        dial(self.adapter(dialer)?, target).await
-    }
-
     pub async fn relay(&self) -> Result<Box<dyn ProxyConn>> {
         Ok(self.relay_monitored().await?.0)
     }
 
+    /// The destination is ignored, the credential leads to the relay alone.
     pub async fn relay_monitored(&self) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
-        relay(|dialer| self.adapter(dialer)).await
-    }
-}
-
-/// A relay behind a server with a certificate for its name.
-pub struct WebSocket {
-    /// The address to connect to, usually the name itself.
-    pub server: String,
-    pub port: u16,
-    pub name: String,
-    pub path: String,
-    pub uuid: Uuid,
-    /// Certificate authorities in DER to trust besides those of the system.
-    pub roots: Vec<Vec<u8>>,
-}
-
-impl WebSocket {
-    fn adapter(&self, dialer: Arc<dyn TcpDialer>) -> Result<VlessAdapter> {
-        let mut tls = TlsConfig::new(&self.name);
-        tls.fingerprint = Some("chrome".into());
-        // A server that prefers HTTP/2 would refuse the upgrade.
-        tls.alpn = vec!["http/1.1".into()];
-        tls.additional_roots.clone_from(&self.roots);
-        let host = if self.port == 443 {
-            self.name.clone()
-        } else {
-            format!("{}:{}", self.name, self.port)
+        let dialer = Arc::new(RelayDialer::default());
+        let target = Target {
+            host: "127.0.0.1".into(),
+            port: 1,
         };
-        let mut chain = TransportChain::empty();
-        chain.push(Box::new(TlsLayer::with_system_roots(&tls)?));
-        chain.push(Box::new(WsLayer::new(WsConfig {
-            path: self.path.clone(),
-            host_header: Some(host),
-            ..Default::default()
-        })?));
-        Ok(VlessAdapter::new(
-            "abyss",
-            &self.server,
-            self.port,
-            *self.uuid.as_bytes(),
-            None,
-            false,
-            chain,
-            dialer,
-        ))
-    }
-
-    pub async fn relay_monitored(&self) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
-        relay(|dialer| self.adapter(dialer)).await
+        let stream = dial(self.adapter(dialer.clone())?, target).await?;
+        Ok((stream, dialer.0.get().cloned().unwrap_or_default()))
     }
 }
 
@@ -162,17 +167,4 @@ async fn dial(adapter: VlessAdapter, target: Target) -> Result<Box<dyn ProxyConn
         meta.host = target.host.into();
     }
     Ok(tokio::time::timeout(DIAL, adapter.dial_tcp(&meta)).await??)
-}
-
-/// The destination is ignored, the credential leads to the relay alone.
-async fn relay(
-    adapter: impl FnOnce(Arc<dyn TcpDialer>) -> Result<VlessAdapter>,
-) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
-    let dialer = Arc::new(RelayDialer::default());
-    let target = Target {
-        host: "127.0.0.1".into(),
-        port: 1,
-    };
-    let stream = dial(adapter(dialer.clone())?, target).await?;
-    Ok((stream, dialer.0.get().cloned().unwrap_or_default()))
 }

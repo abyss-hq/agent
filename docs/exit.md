@@ -1,6 +1,6 @@
 # Internet exit and kill switch
 
-A Mesh computer can send all of its internet traffic through an ordinary Exit node. The connection uses VLESS over TCP with REALITY and Vision, as any other device of the Exit node. Mesh keeps working next to it. Selecting an exit also turns on a kill switch: whatever does not go through the exit is blocked.
+A Mesh computer can send all of its internet traffic through an ordinary Exit node. The connection uses VLESS over TCP with REALITY and Vision or in a WebSocket with TLS, as any other device of the Exit node. Mesh keeps working next to it. Selecting an exit also turns on a kill switch: whatever does not go through the exit is blocked.
 
 ## Use it
 

@@ -89,16 +89,16 @@ if the remaining private files identify the role unambiguously. Startup
 and `join --if-changed` never initiate recovery. Preserve the original
 state for inspection if the role is uncertain or an existing key is corrupt.
 
-## A relay without an address of its own
+## A node without an address of its own
 
-A relay with the transport `websocket` listens for plain HTTP on the port that the panel gives it, and needs neither a public IPv4 address nor UDP. A server in front ends TLS for its name: a reverse proxy, or the entry of a hosting platform that runs the agent in a container. For nginx:
+An exit node and a relay with the transport `ws` listen for plain HTTP on the port that the panel gives them, and need neither a public IPv4 address nor UDP. A server in front ends TLS for their name: a reverse proxy, a CDN, or the entry of a hosting platform that runs the agent in a container. Both may have the same port. For nginx:
 
 ```nginx
 server {
     listen 443 ssl;
-    server_name relay.example.org;
-    ssl_certificate     /etc/ssl/relay.example.org.pem;
-    ssl_certificate_key /etc/ssl/relay.example.org.key;
+    server_name node.example.org;
+    ssl_certificate     /etc/ssl/node.example.org.pem;
+    ssl_certificate_key /etc/ssl/node.example.org.key;
     access_log off;
 
     location / {
@@ -107,11 +107,14 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_buffering off;
+        proxy_read_timeout 1h;
     }
 }
 ```
 
-The path is a credential of the network, so keep it out of logs. Do not open the port of the relay itself to the internet. In a container keep the state directory on a volume, or the computers have to learn the new key of the relay after every start. `ABYSS_JOIN_TOKEN` joins without a terminal. Everything but the WebSocket gets a 404, so let the platform check the port and not a page.
+The path of a relay is a credential of the network, so keep it out of logs. Do not open the port itself to the internet, as nothing encrypts it there. In a container keep the state directory on a volume, or the computers have to learn the new key of the relay after every start. `ABYSS_JOIN_TOKEN` joins without a terminal. Everything but the WebSocket gets a 404, so let the platform check the port and not a page.
+
+REALITY needs an address of the node itself, so an application takes the certificate of the server in front, and whoever runs that server sees the VPN traffic after TLS. Prefer another transport where the node has an address. All clients come from the address of the server in front: an access rule that lets devices in only through a Forwarder keeps them out here, unless that server is the Forwarder.
 
 Such a relay cannot tell computers how the internet sees them. More of their traffic stays on the relay than with one that has an address and UDP.
 

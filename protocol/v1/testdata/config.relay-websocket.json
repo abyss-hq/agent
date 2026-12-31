@@ -7,7 +7,7 @@
     "role": "relay",
     "status": "active",
     "relay": {
-      "transport": "websocket",
+      "transport": "ws",
       "port": 8080,
       "uuid": "063a61c3-7635-4a78-af4a-64804a13d619",
       "token": "vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM",

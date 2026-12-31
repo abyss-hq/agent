@@ -50,15 +50,19 @@ impl Snapshot {
                 return Err(Invalid("direct access policy"));
             }
             inbound.check(users)?;
-            if let Some(relay) = &node.relay
-                && !relay.has_websocket()
-                && (inbound.port != relay.port
-                    || inbound.target != relay.target
-                    || inbound.server_names != relay.server_names
-                    || inbound.short_ids != relay.short_ids
-                    || users.iter().any(|u| u.uuid.eq_ignore_ascii_case(&relay.uuid)))
-            {
-                return Err(Invalid("shared REALITY listener"));
+            if let Some(relay) = &node.relay {
+                if users.iter().any(|u| u.uuid.eq_ignore_ascii_case(&relay.uuid)) {
+                    return Err(Invalid("relay identity"));
+                }
+                if !relay.has_websocket()
+                    && (inbound.transport.kind == "ws"
+                        || inbound.port != relay.port
+                        || inbound.target != relay.target
+                        || inbound.server_names != relay.server_names
+                        || inbound.short_ids != relay.short_ids)
+                {
+                    return Err(Invalid("shared REALITY listener"));
+                }
             }
         }
         node.check_listeners()
@@ -107,7 +111,7 @@ impl Inbound {
 impl Relay {
     /// Whether a server in front of it ends TLS, and devices open a WebSocket.
     pub fn has_websocket(&self) -> bool {
-        self.transport == "websocket"
+        self.transport == "ws"
     }
 }
 
@@ -129,8 +133,14 @@ impl SnapshotNode {
             ports.extend(r.watch.iter().flat_map(|w| w.from..=w.to).map(|p| ("udp", p)));
         }
         if let Some(inbound) = &self.inbound {
-            // Only a relay with REALITY shares the port.
-            if !ports.insert(("tcp", inbound.port)) && self.relay.as_ref().is_some_and(Relay::has_websocket) {
+            // A relay shares its port with one listener of its own kind. With
+            // REALITY that is the primary, which the snapshot has checked.
+            let mut shared = self.relay.as_ref().filter(|r| r.has_websocket()).map(|r| r.port);
+            let mut shares = |kind: &str, port| kind == "ws" && shared.take_if(|p| *p == port).is_some();
+            if !shares(&inbound.transport.kind, inbound.port)
+                && !ports.insert(("tcp", inbound.port))
+                && self.relay.as_ref().is_some_and(Relay::has_websocket)
+            {
                 return Err(Invalid("relay port"));
             }
             for profile in &inbound.profiles {
@@ -139,7 +149,10 @@ impl SnapshotNode {
                 } else {
                     "tcp"
                 };
-                if profile.id == "forward" || !ids.insert(&profile.id) || !ports.insert((proto, profile.port)) {
+                if profile.id == "forward"
+                    || !ids.insert(&profile.id)
+                    || !shares(&profile.transport.kind, profile.port) && !ports.insert((proto, profile.port))
+                {
                     return Err(Invalid("profile port or id"));
                 }
             }

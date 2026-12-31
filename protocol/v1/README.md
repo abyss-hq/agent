@@ -53,9 +53,10 @@ Never log a key, bearer or snapshot.
   - Another `node.id`: the machine was moved. Close every connection, forget the users and the REALITY key of the old
     node, then serve the new one. Its `role` may differ.
   - A node has one role, in `role`, or several, in `roles` without `role`. Several are given only to an agent whose reports
-    have `by_role`. Each role has the settings and the work it has alone. An exit node and a relay on one node are one REALITY
-    inbound: refuse a snapshot in which their port, names, short ids or target differ, or in which `forward.port` is the same
-    port. The roles of a node may change while it stays the same node, with the same keys.
+    have `by_role`. Each role has the settings and the work it has alone. An exit node and a relay with REALITY on one
+    node are one inbound: refuse a snapshot in which their port, names, short ids or target differ, in which the primary
+    has the transport `ws`, or in which `forward.port` is the same port. The roles of a node may change while it stays the
+    same node, with the same keys.
   - A forwarder alone gets `users: []`. Its `forward` names the TCP endpoint of an exit node or a relay. A null value
     stops that path. The optional `forwards` adds paths with their own `id`, `network` (`tcp` or `udp`), `port` and
     `upstream`. Allow up to 16 paths in all. A TCP path can carry VLESS to an exit node or a relay. A UDP path can
@@ -63,14 +64,15 @@ Never log a key, bearer or snapshot.
   - A relay gets `users: []` and `relay`: the TCP `port` of its VLESS + REALITY inbound with one `uuid` for all, the `token`
     devices register with, the UDP ports `watch`, `s4`, which fixes the lengths of probes, and `devices`, the WireGuard keys
     that may use it. Another list of `devices` restarts nothing. What goes through it is in [docs/wire.md](../../docs/wire.md).
-  - With `transport: "websocket"` a relay has none of REALITY and `watch`. It listens for HTTP without TLS on `port`, which
-    no other role shares, and takes VLESS with the `uuid` in a WebSocket at `/<uuid>`. Somebody else ends TLS in front of it.
+  - With `transport: "ws"` a relay has none of REALITY and `watch`. It listens for HTTP without TLS on `port` and takes VLESS
+    with the `uuid` in a WebSocket at `/<uuid>`. Somebody else ends TLS in front of it.
     A Cloudflare Worker is one too and ignores `port`; with REALITY it reports `listening: false`.
   - An edge opens the links of its network at `https://<host>/s/…` for each of `edge.hosts`, on TCP port 443 beside whatever
     else the node has there: by the name in the ClientHello it tells its own connections, and leaves all others as they are.
     It has the certificates made itself (ACME, `tls-alpn-01`).
   - An exit node can add up to 15 VPN listeners in `inbound.profiles`. Each has its own `id`, `port` and `transport`.
-    VLESS uses the REALITY settings of the primary. Hysteria 2 uses UDP with TLS and an independent `password` on
+    VLESS uses the REALITY settings of the primary, except for the transport `ws`: HTTP without TLS and a WebSocket
+    at `path`, with somebody else in front, for the primary as well. Vision is of `tcp` alone. Hysteria 2 uses UDP with TLS and an independent `password` on
     each device (32 bytes in unpadded base64url). Without `transport.server_name` it shows a certificate that the
     agent has made itself and keeps while the machine is this node; `inbound.certificate` of the report has the
     hashes by which apps know it, `sha256` of the certificate and `key_sha256` of its public key. With a name the
@@ -79,12 +81,14 @@ Never log a key, bearer or snapshot.
     All VPN listeners share the same devices, access and outbound rules.
   - Reserve `primary` for `inbound` and `forward` for the main forwarder path. Listener ids are unique per node.
     Port numbers can be used once per network protocol, including the relay's UDP watch range, except for the
-    primary and relay sharing REALITY and the certificate service sharing TCP port 443.
+    primary and relay sharing REALITY, a relay with `ws` and one VPN listener with `ws`, which the path and the
+    credential tell apart, and the certificate service sharing TCP port 443.
   - An exit node's `inbound.entries` lists the forwarders in front of it (up to 64): `node_id`, the 1 to 8 IP `addresses` it
     connects from, and `blocked`, the users who must not be served through it. For a shared address count traffic
     against the first entry and enforce every block. Treat any other source as direct. Deny direct access to
     devices in `inbound.direct_blocked` even if there are no entries. Close open connections when access is revoked.
-    The address is the one seen by the exit node. Senders behind the same NAT are indistinguishable.
+    The address is the one seen by the exit node. Senders behind the same NAT are indistinguishable, and so are all
+    clients of a listener with `ws`: do not trust a header that names another address.
   - When `inbound.paused` is true or `inbound.direct_blocked` is nonempty, use `protected_users` for the whole
     device list and send `users: []`. Preserve this separation in the cached snapshot. An older agent that ignores
     these fields can serve no VPN users from that snapshot. Otherwise use `users` as before.

@@ -30,9 +30,11 @@ async fn attach(handle: DeviceHandle, relay: DeviceMapRelay) {
         server: settings.address,
         port: settings.port,
         name: settings.server_name,
-        short_id: settings.short_id,
-        public_key: abyss_proxy::decode_key(&settings.public_key).unwrap(),
         uuid: settings.uuid.parse().unwrap(),
+        carrier: abyss_proxy::Carrier::Reality {
+            public_key: abyss_proxy::decode_key(&settings.public_key).unwrap(),
+            short_id: settings.short_id,
+        },
     };
     let stream = client.relay().await.unwrap();
     let _ = handle.attach(relay.path, stream).await;

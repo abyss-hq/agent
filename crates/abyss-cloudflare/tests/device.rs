@@ -1,5 +1,5 @@
 //! Two devices meet at a Worker in workerd. Its part is in worker.mjs.
-use abyss_proxy::WebSocket;
+use abyss_proxy::{Carrier, Client};
 use abyss_wire::{
     Frame, Key, PRIMARY,
     link::{self, Transport},
@@ -53,14 +53,16 @@ fn key(name: &str) -> Key {
     bytes.try_into().unwrap()
 }
 
-fn worker(credential: Uuid) -> WebSocket {
-    WebSocket {
+fn worker(credential: Uuid) -> Client {
+    Client {
         server: "127.0.0.1".into(),
         port: var("WORKER_PORT").unwrap().parse().unwrap(),
         name: "relay.example.com".into(),
-        path: format!("/{credential}"),
         uuid: credential,
-        roots: vec![STANDARD.decode(var("WORKER_ROOT").unwrap()).unwrap()],
+        carrier: Carrier::WebSocket {
+            path: format!("/{credential}"),
+            roots: vec![STANDARD.decode(var("WORKER_ROOT").unwrap()).unwrap()],
+        },
     }
 }
 

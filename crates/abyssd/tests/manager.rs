@@ -84,9 +84,11 @@ async fn revoke_disable_and_release_exit_identity() -> Result<()> {
         server: "127.0.0.1".into(),
         port,
         name,
-        short_id,
-        public_key: decode_key(&key)?,
         uuid: config.users[0].uuid.parse()?,
+        carrier: proxy::Carrier::Reality {
+            public_key: decode_key(&key)?,
+            short_id,
+        },
     };
     let (origin, echo) = echo().await?;
     let mut conn = client
@@ -266,13 +268,15 @@ async fn a_relay_over_websocket_does_not_depend_on_the_exit() -> Result<()> {
         let socket = UdpSocket::bind(LOCAL).await?;
         tasks.spawn(async move { device.run(socket, from_host, to_host).await.unwrap() });
         let (host, port, path) = map.relays[0].websocket().unwrap();
-        let client = proxy::WebSocket {
+        let client = proxy::Client {
             server: "127.0.0.1".into(),
             port,
             name: host.into(),
-            path: path.into(),
             uuid: id,
-            roots: vec![root.clone()],
+            carrier: proxy::Carrier::WebSocket {
+                path: path.into(),
+                roots: vec![root.clone()],
+            },
         };
         let (stream, _) = client.relay_monitored().await?;
         let link = handle.clone();
@@ -329,6 +333,90 @@ async fn a_relay_over_websocket_does_not_depend_on_the_exit() -> Result<()> {
     a.relays(0).await?;
     assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
     assert!(mgr.collect().inbound.link_key.is_empty());
+    mgr.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exit_and_a_relay_behind_one_https_server() -> Result<()> {
+    let (_tmp, mut mgr) = manager()?;
+    let mut config = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.websocket.json"))?;
+    let port = TcpListener::bind(LOCAL).await?.local_addr()?.port();
+    let direct = TcpListener::bind(LOCAL).await?.local_addr()?.port();
+    config.users.truncate(1);
+    config.users[0].expires_at = None;
+    let node = config.node.as_mut().unwrap();
+    let relay: Uuid = node.relay.as_ref().unwrap().uuid.parse()?;
+    node.relay.as_mut().unwrap().port = port;
+    let inbound = node.inbound.as_mut().unwrap();
+    inbound.port = port;
+    inbound.profiles[0].port = direct;
+    let path = inbound.transport.path.clone();
+
+    let mut tasks = JoinSet::new();
+    let (tls, root) = tls_server(port, &mut tasks).await?;
+    let client = |uuid, path: String| proxy::Client {
+        server: "127.0.0.1".into(),
+        port: tls,
+        name: "relay.example.com".into(),
+        uuid,
+        carrier: proxy::Carrier::WebSocket {
+            path,
+            roots: vec![root.clone()],
+        },
+    };
+    let lane = client(relay, format!("/{relay}"));
+    let exit = client(config.users[0].uuid.parse()?, path);
+    let exit = &exit;
+    let works = || async move {
+        let (port, echo) = echo().await?;
+        let host = "127.0.0.1".into();
+        let mut conn = exit.connect(proxy::Target { host, port }).await?;
+        conn.write_all(b"hello").await?;
+        conn.flush().await?;
+        let mut buf = [0; 5];
+        let read = timeout(WAIT, conn.read_exact(&mut buf)).await?;
+        echo.abort();
+        anyhow::Ok(read.is_ok() && &buf == b"hello")
+    };
+    let ready = |mgr: &mut Manager| -> Vec<bool> { mgr.collect().inbounds.unwrap().iter().map(|p| p.ready).collect() };
+
+    mgr.apply(&config).await?;
+    assert!(mgr.collect().inbound.listening);
+    assert_eq!(ready(&mut mgr), [true, true]);
+    assert!(works().await?);
+
+    // A pause leaves the lane of the relay alone.
+    let mut open = lane.relay().await?;
+    let inbound = config.node.as_mut().unwrap().inbound.as_mut().unwrap();
+    inbound.paused = true;
+    config.protected_users = std::mem::take(&mut config.users);
+    mgr.apply(&config).await?;
+    assert!(mgr.collect().inbound.listening);
+    assert_eq!(ready(&mut mgr), [false, true]);
+    assert!(!works().await?);
+    assert!(timeout(Duration::from_millis(300), open.read_u8()).await.is_err());
+
+    // The transports change places, then the relay goes.
+    let inbound = config.node.as_mut().unwrap().inbound.as_mut().unwrap();
+    inbound.paused = false;
+    std::mem::swap(&mut inbound.port, &mut inbound.profiles[0].port);
+    let own = std::mem::take(&mut inbound.transport);
+    inbound.profiles[0].transport.kind = own.kind;
+    inbound.profiles[0].transport.path = own.path;
+    inbound.transport.kind = "tcp".into();
+    config.users = std::mem::take(&mut config.protected_users);
+    mgr.apply(&config).await?;
+    assert_eq!(ready(&mut mgr), [true, true]);
+    assert!(works().await?);
+    let node = config.node.as_mut().unwrap();
+    node.relay = None;
+    node.role = "exit_node".into();
+    node.roles.clear();
+    mgr.apply(&config).await?;
+    assert!(mgr.collect().inbound.listening);
+    assert_eq!(ready(&mut mgr), [true, true]);
+    assert!(works().await?);
     mgr.shutdown().await;
     Ok(())
 }

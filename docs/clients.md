@@ -14,10 +14,11 @@ cargo xtask interop
 
 Only `ABYSS_STOCK_XRAY` is required. The current clients used in development
 are Xray 26.11.9 and sing-box 1.14.8 with uTLS and QUIC. The tests send TCP
-and UDP through VLESS with REALITY and Vision, gRPC and Hysteria 2. They
+and UDP through VLESS with REALITY and Vision, gRPC, a WebSocket behind an
+HTTPS server and Hysteria 2. They
 check usage by entrance and close a live connection when access changes.
-The Hysteria 2 client verifies a certificate hash in Xray or a public key
-hash in sing-box. Xray also tests XHTTP modes and gRPC multiMode.
+Without REALITY the client verifies a certificate hash in Xray or a public
+key hash in sing-box. Xray also tests XHTTP modes and gRPC multiMode.
 Linux tests include TCP and UDP Forwarders on separate loopback addresses.
 
 The optional `ABYSS_STOCK_OLD` list exercises Vision on previous client

@@ -1,7 +1,9 @@
 //! Run in an isolated Linux network namespace with only loopback up.
 #![cfg(target_os = "linux")]
 
-use abyss_proxy::{Access, Accounts, Client, Egress, Listener, Reality, Target, User, decode_key, new_key, public_key};
+use abyss_proxy::{
+    Access, Accounts, Carrier, Client, Egress, Listener, Reality, Target, User, decode_key, new_key, public_key,
+};
 use anyhow::Result;
 use hickory_proto::{
     op::{Message, MessageType},
@@ -51,14 +53,16 @@ async fn auto_and_prefer_query_only_routed_families_then_try_the_next_resolver()
         server: "127.0.0.1".into(),
         port: 0,
         name: "test.example".into(),
-        short_id: "aa01".into(),
-        public_key: decode_key(&public_key(private))?,
         uuid: Uuid::new_v4(),
+        carrier: Carrier::Reality {
+            public_key: decode_key(&public_key(private))?,
+            short_id: "aa01".into(),
+        },
     };
     let reality = Reality {
         names: vec![client.name.clone()],
         private,
-        short_ids: vec![client.short_id.clone()],
+        short_ids: vec!["aa01".into()],
         target: "127.0.0.1:1".into(),
         max_time_diff_sec: 120,
     };

@@ -20,12 +20,12 @@ use tokio_util::io::{CopyToBytes, SinkWriter, StreamReader};
 
 const MAX_MESSAGE: usize = 1 << 20;
 
-/// Answer 404 to everything except of an upgrade at `path`. None is a client
-/// that has left without one, such as a health check.
-pub(crate) async fn accept(socket: TcpStream, path: &str) -> Result<Option<Box<dyn Stream>>> {
+/// Answer 404 to everything except of an upgrade at a path that is served.
+/// None is a client that has left without one, such as a health check.
+pub(crate) async fn accept(socket: TcpStream, serves: impl Fn(&str) -> bool) -> Result<Option<Box<dyn Stream>>> {
     let upgrade = Mutex::new(None);
     let service = service_fn(|mut request| {
-        let (response, accepted) = answer(&mut request, path);
+        let (response, accepted) = answer(&mut request, &serves);
         *upgrade.lock().unwrap() = accepted;
         ready(Ok::<_, Infallible>(response))
     });
@@ -60,14 +60,14 @@ pub(crate) async fn accept(socket: TcpStream, path: &str) -> Result<Option<Box<d
     Ok(Some(Box::new(tokio::io::join(reader, writer))))
 }
 
-fn answer(request: &mut Request<Incoming>, path: &str) -> (Response<String>, Option<OnUpgrade>) {
+fn answer(request: &mut Request<Incoming>, serves: impl Fn(&str) -> bool) -> (Response<String>, Option<OnUpgrade>) {
     let mut response = Response::new(String::new());
     let headers = request.headers();
     let upgrade = headers
         .get(header::UPGRADE)
         .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
     let key = headers.get(header::SEC_WEBSOCKET_KEY).filter(|_| upgrade);
-    let Some(key) = key.filter(|_| request.method() == http::Method::GET && request.uri().path() == path) else {
+    let Some(key) = key.filter(|_| request.method() == http::Method::GET && serves(request.uri().path())) else {
         *response.status_mut() = StatusCode::NOT_FOUND;
         return (response, None);
     };
