@@ -1,0 +1,552 @@
+use crate::{Accounts, Target, decode_short, egress, udp};
+use anyhow::{Result, ensure};
+use meow_proxy::vless_inbound::{
+    VisionServerConn, VisionServerMode, VlessAddr, VlessRequestCommand, read_vless_request,
+};
+pub use meow_transport::Stream;
+use meow_transport::reality_server::{RealityServer, RealityServerAccept, RealityServerConfig};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    net::{IpAddr, SocketAddr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{mpsc, oneshot},
+    task::JoinSet,
+    time::{Instant, sleep, timeout},
+};
+use tokio_util::{
+    sync::CancellationToken,
+    task::{AbortOnDropHandle, TaskTracker},
+};
+use uuid::Uuid;
+
+const HANDSHAKE: Duration = Duration::from_secs(12);
+const LIMIT: usize = 4096;
+const PATIENCE: Duration = Duration::from_secs(15);
+const MAX_WAIT: Duration = Duration::from_secs(10);
+const REMEMBER: Duration = Duration::from_secs(24 * 60 * 60);
+const BURST: u32 = 250;
+const EVERY_SOURCE: Duration = Duration::from_millis(5); // 200 per second in total
+const ONE_SOURCE: Duration = Duration::from_millis(20); // 50 per second per source
+const MAX_SOURCES: usize = 8192;
+const MAX_WAITING: usize = 2000;
+
+pub(crate) fn source(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V4(a) => IpAddr::V4(a),
+        IpAddr::V6(a) => IpAddr::V6((u128::from(a) & (u128::MAX << 64)).into()),
+    }
+}
+
+/// Time at which a full burst is available again.
+struct Bucket(Instant);
+
+impl Bucket {
+    fn wait(&self, now: Instant, step: Duration) -> Duration {
+        self.0.saturating_duration_since(now).saturating_sub(step * (BURST - 1))
+    }
+
+    fn spend(&mut self, now: Instant, step: Duration) {
+        self.0 = self.0.max(now) + step;
+    }
+}
+
+struct Source<T> {
+    pending: VecDeque<(Instant, T)>,
+    bucket: Bucket,
+    authenticated: Arc<AtomicBool>,
+    remembered_until: Option<Instant>,
+}
+
+impl<T> Source<T> {
+    // A single Forwarder can carry a whole mesh. Once the source has
+    // authenticated it gets the capacity of the listener.
+    fn refresh(&mut self, now: Instant) {
+        if self.authenticated.swap(false, Ordering::Relaxed) {
+            if self.remembered_until.is_none() {
+                self.bucket = Bucket(now);
+            }
+            self.remembered_until = Some(now + REMEMBER);
+        } else if self.remembered_until.is_some_and(|until| until <= now) {
+            self.remembered_until = None;
+        }
+    }
+}
+
+/// Waiters own a socket, not a task. On a shared port only unknown
+/// sources wait. A dedicated Relay has an aggregate limit as well.
+struct RelayGate<T> {
+    all: Bucket,
+    sources: HashMap<IpAddr, Source<T>>,
+    turns: VecDeque<IpAddr>,
+    waiting: usize,
+    swept: Instant,
+}
+
+enum Admission<T> {
+    Empty,
+    Wait(Duration),
+    Ready(T, Arc<AtomicBool>),
+}
+
+impl<T> RelayGate<T> {
+    fn new(now: Instant) -> Self {
+        Self {
+            all: Bucket(now),
+            sources: HashMap::new(),
+            turns: VecDeque::new(),
+            waiting: 0,
+            swept: now,
+        }
+    }
+
+    fn push(&mut self, peer: IpAddr, item: T, now: Instant, entrances: Option<&HashSet<IpAddr>>) -> bool {
+        if now.duration_since(self.swept) >= Duration::from_secs(1) {
+            self.swept = now;
+            self.sources.retain(|_, s| {
+                s.refresh(now);
+                !s.pending.is_empty()
+                    || s.remembered_until.is_some()
+                    || s.bucket.0 > now
+                    || Arc::strong_count(&s.authenticated) > 1
+            });
+        }
+        let key = source(peer);
+        if self.waiting >= MAX_WAITING || (self.sources.len() >= MAX_SOURCES && !self.sources.contains_key(&key)) {
+            return false;
+        }
+        let s = self.sources.entry(key).or_insert_with(|| Source {
+            pending: VecDeque::new(),
+            bucket: Bucket(now),
+            authenticated: Arc::default(),
+            remembered_until: None,
+        });
+        s.refresh(now);
+        let known = s.remembered_until.is_some() || entrances.is_some_and(|peers| peers.contains(&key));
+        let cap = if known { MAX_WAITING } else { 500 };
+        if s.pending.len() >= cap {
+            return false;
+        }
+        if s.pending.is_empty() {
+            self.turns.push_back(key);
+        }
+        s.pending.push_back((now, item));
+        self.waiting += 1;
+        true
+    }
+
+    fn next(&mut self, now: Instant, entrances: Option<&HashSet<IpAddr>>) -> Admission<T> {
+        if self.waiting == 0 {
+            return Admission::Empty;
+        }
+        let global = self.all.wait(now, EVERY_SOURCE);
+        if entrances.is_none() && !global.is_zero() {
+            return Admission::Wait(global);
+        }
+        let mut delay = ONE_SOURCE;
+        for _ in 0..self.turns.len() {
+            let key = self.turns.pop_front().unwrap();
+            let s = self.sources.get_mut(&key).unwrap();
+            while s
+                .pending
+                .front()
+                .is_some_and(|(at, _)| now.duration_since(*at) >= MAX_WAIT)
+            {
+                s.pending.pop_front();
+                self.waiting -= 1;
+            }
+            if s.pending.is_empty() {
+                continue;
+            }
+            s.refresh(now);
+            let step = if s.remembered_until.is_some() {
+                EVERY_SOURCE
+            } else {
+                ONE_SOURCE
+            };
+            let shared_known = entrances.is_some_and(|peers| s.remembered_until.is_some() || peers.contains(&key));
+            let wait = if shared_known {
+                Duration::ZERO
+            } else {
+                s.bucket.wait(now, step)
+            };
+            if !wait.is_zero() {
+                self.turns.push_back(key);
+                delay = delay.min(wait);
+                continue;
+            }
+            let (_, item) = s.pending.pop_front().unwrap();
+            self.waiting -= 1;
+            if !s.pending.is_empty() {
+                self.turns.push_back(key);
+            }
+            if entrances.is_none() {
+                self.all.spend(now, EVERY_SOURCE);
+            }
+            if !shared_known {
+                s.bucket.spend(now, step);
+            }
+            return Admission::Ready(item, s.authenticated.clone());
+        }
+        if self.waiting == 0 {
+            Admission::Empty
+        } else {
+            Admission::Wait(delay)
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Reality {
+    pub private: [u8; 32],
+    pub short_ids: Vec<String>,
+    pub names: Vec<String>,
+    pub target: String,
+    pub max_time_diff_sec: u64,
+}
+
+impl Reality {
+    fn acceptor(&self) -> Result<RealityServer> {
+        ensure!(
+            !self.names.is_empty()
+                && self.names.iter().all(|n| !n.is_empty())
+                && !self.short_ids.is_empty()
+                && self.private != [0; 32],
+            "missing REALITY credentials"
+        );
+        ensure!(
+            self.target.parse::<SocketAddr>().is_ok_and(|addr| addr.port() != 0)
+                || self.target.rsplit_once(':').is_some_and(|(host, p)| {
+                    !host.contains(':') && meow_common::is_valid_host(host) && p.parse::<u16>().is_ok_and(|p| p > 0)
+                }),
+            "invalid REALITY target"
+        );
+        Ok(RealityServer::new(&RealityServerConfig {
+            private_key: self.private,
+            server_names: self.names.iter().cloned().collect(),
+            short_ids: self.short_ids.iter().map(|s| decode_short(s)).collect::<Result<_>>()?,
+            max_time_difference: Some(Duration::from_secs(self.max_time_diff_sec)),
+            now: None,
+            require_x25519_mlkem768: false,
+        })?)
+    }
+}
+
+pub type Handler<S> = Arc<dyn Fn(S) -> std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send>> + Send + Sync>;
+pub type RelayHandler = Handler<Box<dyn Stream>>;
+pub type EdgeHandler =
+    Arc<dyn Fn(TcpStream) -> std::pin::Pin<Box<dyn Future<Output = Result<Option<TcpStream>>> + Send>> + Send + Sync>;
+
+enum Incoming {
+    Direct(TcpListener),
+    Shared(mpsc::Receiver<TcpStream>),
+}
+
+impl Incoming {
+    async fn accept(&mut self) -> std::io::Result<Option<(TcpStream, SocketAddr)>> {
+        match self {
+            Self::Direct(listener) => listener.accept().await.map(Some),
+            Self::Shared(rx) => {
+                let Some(socket) = rx.recv().await else {
+                    return Ok(None);
+                };
+                let peer = socket.peer_addr()?;
+                Ok(Some((socket, peer)))
+            }
+        }
+    }
+}
+
+// One token per enabled period. Pausing an exit never touches a Relay stream
+// on the same socket, even when the exit resumes before the old tasks wake.
+#[derive(Clone, Default)]
+struct Exit(Arc<Mutex<Option<Period>>>);
+
+// Split XHTTP sends the request body and reads its response on separate
+// connections. Uploads queued before a pause cannot join a later download.
+#[derive(Clone, Default)]
+struct Period {
+    stop: CancellationToken,
+    sessions: crate::http2::Sessions,
+}
+
+impl Exit {
+    fn active(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+
+    fn set(&self, enabled: bool) {
+        let mut current = self.0.lock().unwrap();
+        if enabled {
+            current.get_or_insert_with(Period::default);
+        } else if let Some(period) = current.take() {
+            period.stop.cancel();
+        }
+    }
+
+    fn grant(&self) -> Result<Period> {
+        self.0
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("exit paused"))
+    }
+}
+
+#[derive(Clone)]
+pub struct Listener {
+    pub reality: Reality,
+    pub accounts: Accounts,
+    /// This credential can enter the relay only. The requested destination is ignored.
+    pub relay: Option<(Uuid, RelayHandler)>,
+    pub edge: Option<EdgeHandler>,
+    pub exit: bool,
+    pub transport: crate::Transport,
+    enabled: Exit,
+}
+
+impl Listener {
+    pub fn new(reality: Reality, accounts: Accounts) -> Self {
+        Self {
+            reality,
+            accounts,
+            relay: None,
+            edge: None,
+            exit: true,
+            transport: Default::default(),
+            enabled: Default::default(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.acceptor().map(drop)
+    }
+
+    fn acceptor(&self) -> Result<RealityServer> {
+        if let Some((id, _)) = &self.relay {
+            ensure!(!self.accounts.contains(*id), "relay identity conflicts with a device");
+        }
+        self.transport.validate()?;
+        self.reality.acceptor()
+    }
+
+    pub async fn bind(self, addr: SocketAddr) -> Result<Server> {
+        let listener = TcpListener::from_std(abyss_core::listen::tcp(addr)?)?;
+        let addr = listener.local_addr()?;
+        self.start(addr, Incoming::Direct(listener))
+    }
+
+    /// The caller owns the listening socket and routes classified TCP
+    /// connections here. ACLs use the kernel peer address of each socket.
+    pub fn serve_incoming(self, addr: SocketAddr, incoming: mpsc::Receiver<TcpStream>) -> Result<Server> {
+        self.start(addr, Incoming::Shared(incoming))
+    }
+
+    fn start(mut self, addr: SocketAddr, mut listener: Incoming) -> Result<Server> {
+        let acceptor = self.acceptor()?;
+        self.accounts = self.accounts.listener();
+        self.enabled = Exit::default();
+        self.enabled.set(self.exit);
+        let enabled = self.enabled.clone();
+        let tasks = self.accounts.tasks.clone();
+        let opts = Arc::new(self);
+        let task = tokio::spawn(async move {
+            let mut connections = JoinSet::new();
+            let mut gate = opts.relay.is_some().then(|| RelayGate::new(Instant::now()));
+            loop {
+                let mut wait = None;
+                let mut waiting = 0;
+                if let Some(gate) = &mut gate {
+                    let entrances = opts.enabled.active().then(|| opts.accounts.entrance_sources());
+                    match gate.next(Instant::now(), entrances.as_deref()) {
+                        Admission::Ready((socket, peer), known) => {
+                            let config = opts.clone();
+                            let receiver = acceptor.clone();
+                            connections.spawn(opts.accounts.tasks.track_future(async move {
+                                let (tx, rx) = oneshot::channel();
+                                let run = config.connection(socket, peer, receiver, Some(tx));
+                                tokio::pin!(run);
+                                // Bound the combined handshake and any unauthenticated
+                                // fallback. A verified relay lane can live indefinitely.
+                                tokio::select! {
+                                    _ = &mut run => {}
+                                    Ok(()) = rx => {
+                                        known.store(true, Ordering::Relaxed);
+                                        let _ = run.await;
+                                    }
+                                    _ = sleep(PATIENCE) => {}
+                                }
+                            }));
+                            continue;
+                        }
+                        Admission::Wait(delay) => wait = Some(delay),
+                        Admission::Empty => {}
+                    }
+                    waiting = gate.waiting;
+                }
+                tokio::select! {
+                    // A task panic ends just that connection. Tokio already invokes
+                    // the panic hook, and no peer information needs to be logged.
+                    Some(_) = connections.join_next(), if !connections.is_empty() => {}
+                    _ = sleep(wait.unwrap_or_default()), if wait.is_some() => {}
+                    incoming = listener.accept(), if connections.len() + waiting < LIMIT => {
+                        let (socket,peer) = match incoming {
+                            Ok(Some(pair)) => pair,
+                            Ok(None) => break,
+                            Err(_) => {
+                                sleep(Duration::from_millis(100)).await;
+                                continue;
+                            }
+                        };
+                        if let Some(gate) = &mut gate {
+                            let entrances = opts.enabled.active().then(|| opts.accounts.entrance_sources());
+                            gate.push(peer.ip(), (socket, peer.ip()), Instant::now(), entrances.as_deref());
+                            continue;
+                        }
+                        let config = opts.clone();
+                        let receiver = acceptor.clone();
+                        connections.spawn(opts.accounts.tasks.track_future(async move {
+                            let _ = config.connection(socket,peer.ip(),receiver,None).await;
+                        }));
+                    }
+                }
+            }
+        });
+        Ok(Server {
+            addr,
+            tasks,
+            enabled,
+            task: AbortOnDropHandle::new(task),
+        })
+    }
+
+    async fn connection(
+        &self,
+        socket: TcpStream,
+        peer: IpAddr,
+        receiver: RealityServer,
+        mut verified: Option<oneshot::Sender<()>>,
+    ) -> Result<()> {
+        socket.set_nodelay(true)?;
+        let socket = if let Some(handler) = &self.edge {
+            let Some(socket) = handler(socket).await? else {
+                return Ok(());
+            };
+            socket
+        } else {
+            socket
+        };
+        // A multiplexed carrier may stay idle between requests indefinitely.
+        // Discover a vanished client even when no stream is writing to it.
+        if self.transport != crate::Transport::Tcp {
+            let keepalive = socket2::TcpKeepalive::new()
+                .with_time(Duration::from_secs(300))
+                .with_interval(Duration::from_secs(15))
+                .with_retries(9);
+            let _ = socket2::SockRef::from(&socket).set_tcp_keepalive(&keepalive);
+        }
+        let mut stream = match timeout(HANDSHAKE, receiver.accept(Box::new(socket))).await?? {
+            RealityServerAccept::Authenticated(s) => s,
+            RealityServerAccept::Cover(cover) => {
+                let origin = timeout(HANDSHAKE, TcpStream::connect(&self.reality.target)).await??;
+                cover.relay(Box::new(origin)).await?;
+                return Ok(());
+            }
+        };
+        // A shared exit may carry an idle HTTP/2 session before its first
+        // VLESS stream. REALITY ends the admission timeout, while every
+        // stream must still authenticate its own credential below.
+        if self.enabled.active()
+            && let Some(tx) = verified.take()
+        {
+            let _ = tx.send(());
+        }
+        use tokio::io::AsyncReadExt;
+        let first = timeout(HANDSHAKE, stream.read_u8()).await??;
+        let head = [first];
+        if first == b'P' && self.transport != crate::Transport::Tcp {
+            let enabled = self.enabled.grant()?;
+            let (reader, writer) = tokio::io::split(stream);
+            let joined = tokio::io::join(head.as_slice().chain(reader), writer);
+            let serve = crate::http2::serve(
+                joined,
+                peer,
+                self.accounts.clone(),
+                self.transport.clone(),
+                enabled.sessions,
+            );
+            return tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()),res=serve=>res};
+        }
+        let request = timeout(HANDSHAKE, read_vless_request(&mut head.as_slice().chain(&mut stream))).await??;
+        let id = Uuid::from_bytes(request.uuid);
+        let mode = match request.command {
+            VlessRequestCommand::Tcp { .. } => VisionServerMode::Tcp,
+            VlessRequestCommand::Mux => VisionServerMode::Xudp,
+        };
+        let io = VisionServerConn::new(stream, request.uuid, mode);
+        if let Some((relay, handler)) = &self.relay
+            && id == *relay
+        {
+            ensure!(mode == VisionServerMode::Tcp, "relay requires TCP");
+            if let Some(tx) = verified {
+                let _ = tx.send(());
+            }
+            return handler(Box::new(io)).await;
+        }
+        ensure!(self.transport == crate::Transport::Tcp, "no TCP exit");
+        let enabled = self.enabled.grant()?;
+        let lease = self.accounts.grant(Ok(id), peer)?;
+        let run = async {
+            match request.command {
+                VlessRequestCommand::Tcp { port, target } => {
+                    let host = match target {
+                        VlessAddr::Ipv4(a) => IpAddr::from(a).to_string(),
+                        VlessAddr::Ipv6(a) => IpAddr::from(a).to_string(),
+                        VlessAddr::Domain(a) => a.to_string(),
+                    };
+                    egress::tcp(io, &lease, Target { host, port }).await
+                }
+                VlessRequestCommand::Mux => udp::xudp(io, &lease, &enabled.sessions.udp).await,
+            }
+        };
+        tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), _=lease.revoked()=>Ok(()), res=run=>res}
+    }
+}
+
+/// Dropping the listener drops every accepted connection, including half-open handshakes.
+pub struct Server {
+    addr: SocketAddr,
+    task: AbortOnDropHandle<()>,
+    enabled: Exit,
+    tasks: TaskTracker,
+}
+impl Server {
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+    pub fn is_running(&self) -> bool {
+        !self.task.is_finished()
+    }
+    /// Pause or resume this exit independently of co-located Relay lanes.
+    pub fn set_exit(&self, enabled: bool) {
+        self.enabled.set(enabled)
+    }
+
+    pub async fn shutdown(self) {
+        // Release queued split uploads and their expiry tasks before waiting
+        // for the last transport worker.
+        self.enabled.set(false);
+        self.task.abort();
+        let _ = self.task.await;
+        self.tasks.close();
+        // JoinSet drop aborts the children but does not wait for their
+        // destructors. Wait for stream sockets and meters to be released.
+        let _ = timeout(Duration::from_millis(250), self.tasks.wait()).await;
+    }
+}
