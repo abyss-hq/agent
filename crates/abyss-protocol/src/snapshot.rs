@@ -1,0 +1,152 @@
+//! Constraints which cannot be expressed by the individual field schemas.
+use std::collections::HashSet;
+
+use crate::{Error, Inbound, Snapshot, SnapshotNode, User, WatchPorts};
+use Error::Invalid;
+
+pub(crate) fn noncanonical(id: &str) -> bool {
+    id.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+impl Snapshot {
+    /// The panel can omit the primary destination when its upstream is
+    /// disabled. Treat that as a revoked entrance, including on a restart
+    /// from the cache. Keep decode() strict for schema and fixture checks.
+    pub fn from_panel(raw: &[u8]) -> Result<Self, Error> {
+        let mut doc: serde_json::Value = serde_json::from_slice(raw).map_err(|_| Error::Json)?;
+        if let Some(node) = doc.get_mut("node").and_then(serde_json::Value::as_object_mut)
+            && node.get("role").and_then(serde_json::Value::as_str) == Some("forwarder")
+        {
+            node.entry("forward").or_insert(serde_json::Value::Null);
+        }
+        Self::from_value(doc)
+    }
+
+    pub(crate) fn check_consistency(&self) -> Result<(), Error> {
+        let Some(node) = &self.node else {
+            return if self.users_in_force().is_empty() && self.generation == 0 {
+                Ok(())
+            } else {
+                Err(Invalid("idle snapshot"))
+            };
+        };
+        if self.generation == 0
+            || noncanonical(&node.id)
+            || (!node.role.is_empty() && !node.roles.is_empty())
+            || node.has_role("exit_node") != node.inbound.is_some()
+            || node.has_role("relay") != node.relay.is_some()
+            || node.has_role("edge") != node.edge.is_some()
+            || !node.has_role("forwarder") && (node.primary_forward().is_some() || !node.forwards.is_empty())
+        {
+            return Err(Invalid("node roles"));
+        }
+        let users = self.users_in_force();
+        if !node.has_role("exit_node") && !users.is_empty() {
+            return Err(Invalid("users without an exit node"));
+        }
+        if let Some(inbound) = &node.inbound {
+            let protected = inbound.paused || !inbound.direct_blocked.is_empty();
+            if (protected && !self.users.is_empty()) || (!protected && !self.protected_users.is_empty()) {
+                return Err(Invalid("direct access policy"));
+            }
+            inbound.check(users)?;
+            if let Some(relay) = &node.relay
+                && (inbound.port != relay.port
+                    || inbound.target != relay.target
+                    || inbound.server_names != relay.server_names
+                    || inbound.short_ids != relay.short_ids
+                    || users.iter().any(|u| u.uuid.eq_ignore_ascii_case(&relay.uuid)))
+            {
+                return Err(Invalid("shared REALITY listener"));
+            }
+        }
+        node.check_listeners()
+    }
+}
+
+impl Inbound {
+    fn check(&self, users: &[User]) -> Result<(), Error> {
+        let passwords = self.profiles.iter().any(|p| p.transport.kind == "hysteria2");
+        let mut ids = HashSet::new();
+        let mut credentials = HashSet::new();
+        for user in users {
+            if noncanonical(&user.id)
+                || !ids.insert(&user.id)
+                || !credentials.insert(user.uuid.to_ascii_lowercase())
+                || (passwords && user.password.is_empty())
+                || (!user.password.is_empty() && !credentials.insert(user.password.clone()))
+            {
+                return Err(Invalid("device credentials"));
+            }
+        }
+        let mut entrances = HashSet::new();
+        if self.entries.iter().any(|e| {
+            !entrances.insert(&e.node_id) || noncanonical(&e.node_id) || e.blocked.iter().any(|id| noncanonical(id))
+        }) || self.direct_blocked.iter().any(|id| noncanonical(id))
+        {
+            return Err(Invalid("entrance policy"));
+        }
+        let mut lists = HashSet::new();
+        let mut total = 0;
+        for rule in &self.outbound.site_rules {
+            lists.extend(&rule.lists);
+            let count = rule.names.len() + rule.exact.len();
+            total += count;
+            if rule.devices.iter().flatten().any(|id| noncanonical(id)) {
+                return Err(Invalid("site rule device id"));
+            }
+            if count > 20_000 || total > 50_000 || lists.len() > 8 {
+                return Err(Invalid("site rule limits"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl WatchPorts {
+    pub(crate) fn valid(&self) -> bool {
+        (2..=63).contains(&self.to.saturating_sub(self.from))
+    }
+}
+
+impl SnapshotNode {
+    fn check_listeners(&self) -> Result<(), Error> {
+        let mut ports = HashSet::new();
+        let mut ids = HashSet::from(["primary"]);
+        if let Some(r) = &self.relay {
+            if !r.watch.valid() || r.token.bytes().all(|b| b == b'A') {
+                return Err(Invalid("relay watch or token"));
+            }
+            ports.insert(("tcp", r.port));
+            ports.extend((r.watch.from..=r.watch.to).map(|p| ("udp", p)));
+        }
+        if let Some(inbound) = &self.inbound {
+            ports.insert(("tcp", inbound.port));
+            for profile in &inbound.profiles {
+                let proto = if profile.transport.kind == "hysteria2" {
+                    "udp"
+                } else {
+                    "tcp"
+                };
+                if profile.id == "forward" || !ids.insert(&profile.id) || !ports.insert((proto, profile.port)) {
+                    return Err(Invalid("profile port or id"));
+                }
+            }
+        }
+        if let Some(f) = self.primary_forward() {
+            if !ports.insert(("tcp", f.port)) {
+                return Err(Invalid("forward port"));
+            }
+            ids.insert("forward");
+        }
+        if self.forwards.len() + usize::from(self.primary_forward().is_some()) > 16 {
+            return Err(Invalid("forward count"));
+        }
+        for f in &self.forwards {
+            if !ids.insert(&f.id) || !ports.insert((&f.network, f.port)) {
+                return Err(Invalid("forward port or id"));
+            }
+        }
+        Ok(())
+    }
+}

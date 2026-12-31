@@ -9,23 +9,11 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-anyhow = "1"
 base64 = "0.22"
-bytes = "1"
-gcra = { version = "0.6.0", default-features = false }
-hex = "0.4"
-rand = "0.9"
-rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
-tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
-x25519-dalek = "2"
-zeroize = "1"
 
 [profile.dev]
 debug = 1
