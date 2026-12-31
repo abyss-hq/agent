@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+abyss-wire = { path = "../abyss-wire" }
+anyhow.workspace = true
+awgtun = { git = "https://github.com/AYastrebov/awgtun", rev = "6992ff75c6d7e8af0296705812ba1ec50adf1c23" }
 rand.workspace = true
 
 [dev-dependencies]
