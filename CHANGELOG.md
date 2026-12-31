@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/abyss-hq/agent/compare/v0.2.0...v0.3.0) (2026-12-31)
+
+
+### Features
+
+* **agent:** report graceful shutdown to the panel ([79407b0](https://github.com/abyss-hq/agent/commit/79407b0f08f6b3525b2da974c625af5d271220d4))
+* **cli:** sand for the headings and for what a person picks ([ef4ddfd](https://github.com/abyss-hq/agent/commit/ef4ddfdffa1acff7d125563eea844ab57dfe6986))
+* **cloudflare:** the Edge role as a Cloudflare Worker ([5969b08](https://github.com/abyss-hq/agent/commit/5969b08dfa792f5bb9f1e8bd11f7251519edb636))
+* **cloudflare:** the Relay role on a Durable Object ([0686169](https://github.com/abyss-hq/agent/commit/06861690c4c406e1a9954f039a2ff2369e3160f8))
+* **ipc:** share the local agent API with Linux Desktop ([e802d57](https://github.com/abyss-hq/agent/commit/e802d578ad7ff72882dd2ba3f0a49d3c998aab0b))
+* **proxy:** the transport ws for an exit node behind an HTTPS server ([f50bd7d](https://github.com/abyss-hq/agent/commit/f50bd7d13276cd4eaa05d7bcd876696fbcd3b619))
+* **relay:** a relay over WebSocket, for a host without an address of its own ([2c951f4](https://github.com/abyss-hq/agent/commit/2c951f4dd8a422555597a7dbed8d03a0874dcc27))
+* **relay:** unify service status and recover across Mesh paths and entrances ([151d54f](https://github.com/abyss-hq/agent/commit/151d54f36706da4dc61ce0c2720a865e30381df1))
+
+
+### Bug Fixes
+
+* **ipc:** explain strict reverse path filtering when selecting an exit ([4719124](https://github.com/abyss-hq/agent/commit/47191242a21f3650920949b25a488c020c70d39d))
+
+
+### Reverts
+
+* feat(cli): sand for the headings and for what a person picks ([c4a0dce](https://github.com/abyss-hq/agent/commit/c4a0dcedf3543e9340a81facc0697447ca19fba8))
+
 ## [0.2.0](https://github.com/abyss-hq/agent/compare/v0.1.0...v0.2.0) (2026-12-31)
 
 
