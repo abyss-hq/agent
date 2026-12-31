@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "abyss-cloudflare"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-protocol",
  "abyss-proxy",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "ipnet",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-device"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "abyss-mesh",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-ipc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-mesh"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-wire",
  "anyhow",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-node"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "abyss-panel",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-panel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "abyss-protocol",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-portmap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "core-foundation",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -176,7 +176,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-proxy"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "abyss-node",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-relay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-protocol",
  "abyss-wire",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-wire"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake2 0.10.6",
  "chacha20 0.9.1",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "abyssd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "abyss-core",
  "abyss-device",
@@ -5991,7 +5991,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "sha2 0.10.9",
  "tempfile",
