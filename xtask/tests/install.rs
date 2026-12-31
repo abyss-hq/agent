@@ -63,7 +63,11 @@ join)
         [ "$3 $4" = "--url https://panel.invalid" ]
     fi
     [ ! -e "$ROOT/deny" ]
-    echo '{}' >"$ROOT/state/credentials.json" ;;
+    if [ -e "$ROOT/personal" ]; then
+        echo '{"device_id":"test"}' >"$ROOT/state/credentials.json"
+    else
+        echo '{}' >"$ROOT/state/credentials.json"
+    fi ;;
 *) exit 1 ;;
 esac"#,
     )?;
@@ -117,7 +121,7 @@ fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -
     fixture(root)?;
     let first = install(root, &["--url", "https://panel.invalid/"])?;
     assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
-    assert!(String::from_utf8_lossy(&first.stdout).contains("no functions yet: an admin switches them on"));
+    assert!(String::from_utf8_lossy(&first.stdout).contains("no functions yet. An admin can switch them on"));
     assert_eq!(fs::read_link(root.join("bin/abyss"))?, Path::new("abyssd"));
     assert_eq!(fs::read_to_string(root.join("units/abyssd.service"))?, "Abyss unit\n");
     let agent = root.join("bin/abyssd");
@@ -144,6 +148,27 @@ fn installing_an_update_keeps_the_previous_agent_on_checksum_or_join_failure() -
     assert!(root.join("state/credentials.json").exists());
     assert!(install(root, &["--uninstall", "--purge"])?.status.success());
     assert!(!root.join("state").exists());
+    Ok(())
+}
+
+#[test]
+fn the_approval_can_choose_a_personal_device_without_a_flag() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    fs::write(root.join("personal"), "")?;
+    let installed = install(root, &["--url", "https://panel.invalid"])?;
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    assert!(String::from_utf8_lossy(&installed.stdout).contains("Personal device joined"));
+    assert_eq!(
+        fs::read_to_string(root.join("units/abyssd-guard.service"))?,
+        "Abyss unit --guard\n"
+    );
+    assert!(fs::read_to_string(root.join("units/abyssd.service"))?.contains("Wants=abyssd-guard.service"));
     Ok(())
 }
 

@@ -47,6 +47,15 @@ Generate an `install_id` (UUID) and store it before the first request. Use the s
 3. Success returns `{v, machine_id, token_type, access_token}` with `token_type=Bearer` and consumes the code.
    If the response is lost, start again with a fresh code. Save the bearer privately before using it.
 
+A new installation that can join either owner includes its WireGuard
+`public_key` in `/enroll/code`. The panel then returns a plain verification
+address in both URI fields. The user must type the code. Network approval
+returns the machine response above. Personal approval returns the
+`/devices/token` response below instead. Keep the corresponding private
+key for a personal approval. Reject a response with both identities.
+Re-enrollment uses the existing type. A legacy machine that omits the
+public key can only join as a machine.
+
 ### Joining with a key
 
 A join key is `abyss-mj1.` followed by unpadded base64url of `{"v":1,"url","key","secret"}`, up to 1024 characters.
@@ -59,6 +68,13 @@ or this installation's machine was deleted after the key was made. Store the bea
 Never log a key, bearer or snapshot.
 
 ### After joining
+
+An agent that enforces local permissions sends `local_controls: true`
+and an explicit `roles` list in its reports. An empty list denies all
+functions. The absence of `local_controls` retains legacy capability
+negotiation. The agent filters both cached and fresh configurations
+before use. When local permission is withdrawn it stops the affected
+service even if the panel is offline.
 
 - `GET /config?after=…` waits up to 25 seconds; `204` means nothing new. `after` is the `revision` of the snapshot you
   have, sent back as it came; leave it out while you have none. Apply whatever snapshot comes: in another network, or after
@@ -142,8 +158,20 @@ Never log a key, bearer or snapshot.
 
 ## Devices of a mesh
 
-A computer that joins a mesh is a device, not a machine: it has a key of its own, a bearer of its own, and it gets a signed
-map in place of a configuration.
+Mesh has a key and bearer of its own and receives signed maps. One device
+can use both Mesh and a server configuration. Its two bearers have separate
+scopes and the secondary one follows the primary enrollment.
+
+- A network device with `local_controls` can receive its device ID in
+  `mesh_device` in a configuration, including when `node` is null. Use the
+  machine bearer with `POST /devices/mesh` and JSON `{public_key}` to
+  obtain a `/devices/token` response for that ID. A 204 response defers Mesh.
+- A personal device that permits a server function can use its Mesh bearer
+  with `POST /devices/functions` and an empty body to obtain a machine
+  enrollment `{v, machine_id, bearer}`. It starts with no assigned functions.
+- A 409 response indicates conflicting enrollment. Do not change ownership
+  or discard an existing key on that account. The same paths cannot be
+  used to promote a secondary registration again.
 
 Use the same form encoding, grant and polling rules as for machines.
 

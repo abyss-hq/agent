@@ -552,7 +552,6 @@ fn unit_auto_detects_installed_devices_without_creating_state() -> Result<()> {
         assert_eq!(
             String::from_utf8(device.stdout.clone())?,
             String::from_utf8(service.stdout)?
-                .replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
                 .replace("RuntimeDirectory=abyssd\n", "RuntimeDirectory=abyssd abyss-ipc\n")
                 .replacen("[Unit]\n", "[Unit]\nWants=abyssd-guard.service\n", 1)
         );
@@ -932,5 +931,48 @@ async fn the_ipc_client_observes_the_running_computer_and_its_exit_controller() 
     client.exit_off().await?;
     assert_eq!(client.internet().await?, ExitStatus::default());
     exit.stop().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_second_service_shares_only_a_summary_on_the_main_socket() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("agent");
+    let state = StateDir::open(&path)?;
+    let socket = path.join("status.sock");
+    let status = RuntimeStatus::default();
+    let service = status.companion();
+    join_computer(&state)?;
+    service.set_info(json!({
+        "roles":[{"role":"exit_node","listen":"127.0.0.1:443","users":123},{"role":"edge","listen":""}],
+        "online":123,"users":123,"public_key":"private-value","listen":"secret"
+    }));
+    {
+        let _server = Server::start(&state, &path, status)?;
+        let client = abyss_ipc::Client::at(&socket)?;
+        let data = client.status_document().await?;
+        assert_eq!(data["server_functions"], json!(["exit_node"]));
+        for key in ["users", "listen", "public_key", "online", "roles"] {
+            assert!(data.get(key).is_none());
+        }
+        assert!(client.users().await.is_err());
+    }
+    let mut machine: Value = serde_json::from_slice(include_bytes!(
+        "../../../protocol/v1/testdata/enroll-response.machine.json"
+    ))?;
+    machine["url"] = json!("https://panel.example");
+    machine["token_sha256"] = json!("b".repeat(64));
+    state.write("credentials.json", &serde_json::to_vec(&machine)?)?;
+    let network = RuntimeStatus::default();
+    network
+        .companion()
+        .set_info(json!({"address":"100.64.0.1","peers":[{"name":"secret"}],"relays":[{},{}]}));
+    let _server = Server::start(&state, &path, network)?;
+    let data = abyss_ipc::Client::at(&socket)?.status_document().await?;
+    assert_eq!(data["mesh_address"], "100.64.0.1");
+    assert_eq!(data["mesh_peers"], 1);
+    assert_eq!(data["mesh_relays"], 2);
+    assert!(!data.to_string().contains("secret"));
     Ok(())
 }

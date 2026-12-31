@@ -22,8 +22,9 @@ type Examples = &'static [(&'static str, &'static [(&'static str, &'static str)]
 const SHORT: Examples = &[(
     "Examples",
     &[
-        ("join", "join this server with a code"),
-        ("join --device", "join this computer to a private network"),
+        ("join", "join a device with a code"),
+        ("functions", "inspect local server permissions"),
+        ("join --device", "require a personal device"),
         ("status", "see what the agent does"),
         ("exit use Germany", "send the internet traffic through an exit"),
     ],
@@ -33,8 +34,8 @@ const LONG: Examples = &[
     (
         "Join",
         &[
-            ("join", "this server, with a code to approve"),
-            ("join --device", "this computer, to a private network"),
+            ("join", "choose the device owner in the panel"),
+            ("join --device", "require a personal device"),
             ("join --if-changed -", "with a key from stdin, for scripts"),
         ],
     ),
@@ -58,7 +59,9 @@ const LONG: Examples = &[
     (
         "Set up",
         &[
-            ("unit --device", "the service of a computer"),
+            ("functions allow relay-mesh", "allow Mesh Relay locally"),
+            ("functions deny exit-node", "block Exit node locally"),
+            ("unit --device", "the service of a personal device"),
             ("completions zsh", "completions for the shell"),
             ("--config ./config.toml run", "with another configuration"),
         ],
@@ -115,7 +118,13 @@ pub struct Options {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Join this server or computer, with a code or a key
+    /// View or change local server permissions. Mesh remains connected.
+    #[command(visible_alias = "roles", display_order = 3)]
+    Functions {
+        #[command(subcommand)]
+        action: Option<crate::functions::Change>,
+    },
+    /// Join a device with a code or a network key
     #[command(display_order = 1)]
     Join {
         /// Read the key from stdin with "-" or pass it as an argument
@@ -310,6 +319,8 @@ pub struct RuntimeStatus {
     source: watch::Sender<Source>,
     info: watch::Sender<Value>,
     mesh_requests: watch::Sender<()>,
+    network_device: watch::Sender<String>,
+    companion: watch::Sender<Option<std::sync::Arc<RuntimeStatus>>>,
     node_requests: watch::Sender<u64>,
     node_ready: watch::Sender<u64>,
     users: watch::Sender<Vec<User>>,
@@ -384,6 +395,27 @@ impl RuntimeStatus {
         });
     }
 
+    pub(crate) fn set_network_device(&self, id: &str) {
+        self.network_device.send_if_modified(|present| {
+            if present == id {
+                return false;
+            }
+            id.clone_into(present);
+            true
+        });
+    }
+
+    pub(crate) fn network_device(&self) -> watch::Receiver<String> {
+        self.network_device.subscribe()
+    }
+
+    /// An independent service, with only a short summary on the main socket.
+    pub fn companion(&self) -> Self {
+        let service = Self::new(self.log_level());
+        self.companion.send_replace(Some(std::sync::Arc::new(service.clone())));
+        service
+    }
+
     pub(crate) fn mesh_requests(&self) -> watch::Receiver<()> {
         self.mesh_requests.subscribe()
     }
@@ -416,7 +448,7 @@ impl RuntimeStatus {
     async fn refresh_mesh(&self) {
         let mut info = self.info.subscribe();
         if self.mesh_requests.send(()).is_ok() {
-            let _ = info.changed().await;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), info.changed()).await;
         }
     }
 
@@ -583,6 +615,29 @@ impl Status {
     }
 }
 
+pub fn functions(state: &StateDir, action: Option<&crate::functions::Change>) -> Result<()> {
+    let (permissions, personal) = crate::functions::Local::change(state, action)?;
+    let roles = permissions.roles();
+    let mut page = Page::new(Mark::Good, if personal { "Personal device" } else { "Network device" });
+    for (role, label) in [
+        ("exit_node", "Exit node"),
+        ("relay", "Relay Mesh"),
+        ("forwarder", "Forwarding"),
+        ("edge", "Edge"),
+    ] {
+        page.row(
+            label,
+            if roles.iter().any(|r| r == role) {
+                "allowed"
+            } else {
+                "blocked"
+            },
+        );
+    }
+    page.note("An administrator assigns allowed functions in the panel.");
+    page.print()
+}
+
 pub fn unit(device: bool, guard: bool) -> Result<()> {
     let unit = if guard {
         include_str!("../../../deploy/abyssd-guard.service").to_owned()
@@ -592,7 +647,6 @@ pub fn unit(device: bool, guard: bool) -> Result<()> {
         let server = include_str!("../../../deploy/abyssd.service");
         if device {
             server
-                .replace("CAP_NET_BIND_SERVICE", "CAP_NET_ADMIN")
                 .replace("RuntimeDirectory=abyssd\n", "RuntimeDirectory=abyssd abyss-ipc\n")
                 .replacen("[Unit]\n", "[Unit]\nWants=abyssd-guard.service\n", 1)
         } else {

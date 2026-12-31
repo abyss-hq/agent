@@ -3,6 +3,14 @@
   "title": "Abyss node API v1: the join of a device",
   "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON.",
   "$defs": {
+    "DeviceMeshRequest": {
+      "description": "The WireGuard public key for the network device that authenticated the request. The device identifier comes from the credential.",
+      "type": "object",
+      "required": ["public_key"],
+      "properties": {
+        "public_key": { "$ref": "common.schema.json#/$defs/Bytes32" }
+      }
+    },
     "DeviceJoinCodeRequest": {
       "description": "A computer asks for a code. What it says of itself is shown to the person who approves it. The body is at most 4 KiB. A `public_key` that is no usable point, or has the top bit of its last byte set, is refused with `400`: no device would take it out of a map.",
       "type": "object",

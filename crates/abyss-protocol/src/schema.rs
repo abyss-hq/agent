@@ -145,6 +145,7 @@ document!(DeviceCodeResponse, "enroll", "NodeDeviceCodeResponse");
 document!(DeviceTokenRequest, "enroll", "NodeDeviceTokenRequest");
 document!(DeviceTokenResponse, "enroll", "NodeDeviceTokenResponse");
 document!(NodeDeviceError, "enroll", "NodeDeviceError");
+document!(DeviceMeshRequest, "device", "DeviceMeshRequest");
 document!(DeviceJoinCodeRequest, "device", "DeviceJoinCodeRequest");
 document!(DeviceJoinCode, "device", "DeviceJoinCode");
 document!(DeviceEnrollRequest, "device", "DeviceEnrollRequest");

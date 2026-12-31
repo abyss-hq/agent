@@ -131,7 +131,7 @@ impl Dialogue {
         let title = if device {
             "Approve this computer"
         } else {
-            "Approve this server"
+            "Approve this device"
         };
         let (n, unit) = if code.expires_in >= 60 {
             (code.expires_in / 60, "minute")

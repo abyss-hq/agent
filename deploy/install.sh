@@ -1,12 +1,12 @@
 #!/bin/sh
-# Installs the Abyss agent on a Linux server with systemd, or updates it:
+# Installs the Abyss agent on Linux with systemd, or updates it:
 #
 #   curl -fsSL <panel>/install.sh | sudo sh
 #   curl -fsSL <panel>/install.sh | sudo sh -s -- <join key>            for scripts
-#   curl -fsSL <panel>/install.sh | sudo sh -s -- --device              for a computer in a private network
+#   curl -fsSL <panel>/install.sh | sudo sh -s -- --device              to require a personal device
 #   curl -fsSL <panel>/install.sh | sudo sh -s -- --uninstall [--purge]
 #
-# A Mac can be a computer in a private network and no server, with --device or without.
+# A Mac joins as a personal device. On Linux the owner is chosen in the panel.
 #
 # A panel hands out this file with its address in `url`; a copy from the repository
 # needs --url <panel>. The agent is that of the latest public release, and of the
@@ -14,8 +14,7 @@
 # install from another trusted directory use --from <https-url-or-absolute-path>.
 #
 # Without a key it shows a link and a code, and waits until somebody approves
-# this machine in the panel; a machine that has joined this panel is only updated,
-# as what it has joined: --device is needed the first time only.
+# the device in the panel. An update preserves the existing owner.
 #
 # All of the work is in functions, and the last line calls them: a download that
 # was cut short runs nothing.
@@ -79,7 +78,7 @@ sha256() { if has sha256sum; then sha256sum; else shasum -a 256; fi; }
 # identity changes with every join.
 identity() { sha256 2>/dev/null <"$state_dir/credentials.json" || true; }
 
-# A server has no device_id.
+# Personal credentials have a device_id. Network credentials have a machine_id.
 is_device() { [ -n "$(sed -n '/"device_id"/p' "$state_dir/credentials.json" 2>/dev/null)" ]; }
 
 # stop_mac ends the service. launchd says when it has gone, not that it goes.
@@ -228,7 +227,8 @@ install_agent() {
 	got=$(sha256 <"$tmp")
 	[ "${got%% *}" = "$want" ] || die "the checksum of $name is wrong: nothing was installed, try again"
 	chmod 0755 "$tmp"
-	# Without --device it is the unit of what this computer has joined as.
+	# Check the binary before enrollment. An initial interactive join can
+	# still choose a personal device, which needs the guard and desktop IPC.
 	unit=$("$tmp" unit $device) || die "the agent does not run on this machine"
 
 	if [ "$mac" = yes ]; then
@@ -249,6 +249,9 @@ install_agent() {
 		as_service "$tmp" join --if-changed $device --url "$url" </dev/null
 	fi || die "the machine did not join: nothing was installed"
 
+	if is_device && [ -z "$device" ]; then
+		unit=$("$tmp" unit --device) || die "cannot prepare the personal device service"
+	fi
 	mv -f "$tmp" "$bin_dir/abyssd"
 	tmp=''
 	# The service is abyssd, and people call it as abyss.
@@ -264,9 +267,9 @@ install_agent() {
 	if [ "$mac" = yes ]; then
 		start_mac
 	else
+		# Both owners can use Mesh. Most kernels load TUN themselves.
+		if has modprobe; then modprobe tun >/dev/null 2>&1 || true; fi
 		if is_device; then
-			# Most kernels load it by themselves or have it built in.
-			if has modprobe; then modprobe tun >/dev/null 2>&1 || true; fi
 			forget_ports
 		else
 			reuse_ports
@@ -275,11 +278,12 @@ install_agent() {
 	fi
 	echo "The agent is installed and runs as the service $service."
 	if is_device; then
-		echo "This computer is in a private network: 'sudo abyss status' shows its address and the others."
+		echo "Personal device joined. Server functions are blocked locally. Check permissions with 'sudo abyss functions'."
+		echo "Use 'sudo abyss status' to see its Mesh address and peers."
 	elif [ "$before" != "$(identity)" ]; then
-		echo "This machine has joined and has no functions yet: an admin switches them on in the panel."
+		echo "This network device has no functions yet. An admin can switch them on in the panel."
 	else
-		echo "This machine is joined as before; 'sudo abyss status' shows what it does."
+		echo "This device is joined as before. Use 'sudo abyss status' to see what it does."
 		echo "To move it to another account: sudo abyss join"
 	fi
 }

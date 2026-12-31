@@ -4,10 +4,13 @@ pub mod cli;
 pub mod computer;
 pub mod control;
 pub mod exit;
+pub mod functions;
 mod keys;
 mod lists;
 pub mod manager;
+mod services;
 pub mod settings;
+use tokio_util::sync::CancellationToken;
 
 use abyss_core::StateDir;
 use abyss_panel::{Credentials, DeviceCredentials};
@@ -90,6 +93,7 @@ pub async fn run(opts: Options) -> Result<()> {
     let state = StateDir::open(&settings.state_dir).context("Cannot open private state_dir")?;
     state.cleanup_interrupted_writes()?;
     match opts.command {
+        Some(Command::Functions { action }) => cli::functions(&state, action.as_ref()),
         Some(Command::Enroll { .. }) => interruptible(cli::join_key(&state, &settings, "-", false)).await,
         Some(Command::Join {
             key: Some(key),
@@ -147,6 +151,18 @@ async fn serve(
         let path = settings.status_socket.as_deref();
         path.map(|p| cli::Server::bind(&state, p, status.clone())).transpose()
     };
+    let options = |status| manager::Options {
+        listen: settings.run.listen,
+        edge_port: settings.run.edge_port,
+        lab_private: settings.allow_private_destinations,
+        acme_directory: settings
+            .run
+            .acme_directory
+            .clone()
+            .filter(|url| path.is_none() || !url.is_empty()),
+        status,
+    };
+    let cancel = CancellationToken::new();
     if device {
         // The first answer on the socket already includes the exit.
         let exit = exit::Exit::start(&state).await;
@@ -157,7 +173,21 @@ async fn serve(
             let credentials = DeviceCredentials::load(&state)?;
             exit.handle.add_names(Url::parse(&credentials.url)?.host_str());
             let panel = settings.client(&credentials.url)?;
-            computer::run(&state, panel, credentials, status.clone(), stop).await
+            let primary = computer::run(
+                &state,
+                panel.clone(),
+                credentials.clone(),
+                status.clone(),
+                cancel.cancelled(),
+            );
+            let server = services::personal(
+                &state,
+                &credentials,
+                &panel,
+                options(status.companion()),
+                cancel.clone(),
+            );
+            services::together(cancel.clone(), stop, primary, server).await
         }
         .await;
         status.set_exit(None);
@@ -167,18 +197,7 @@ async fn serve(
     #[cfg(unix)]
     let _endpoint = endpoint()?;
     let listen = settings.run.listen;
-    let options = manager::Options {
-        listen,
-        edge_port: settings.run.edge_port,
-        lab_private: settings.allow_private_destinations,
-        // An installed config stores "" for the default CA. A local snapshot has none.
-        acme_directory: settings
-            .run
-            .acme_directory
-            .clone()
-            .filter(|url| path.is_none() || !url.is_empty()),
-        status,
-    };
+    let options = options(status.clone());
     if let Some(path) = path {
         use control::Runtime;
         let mut requests = options.status.node_requests();
@@ -209,7 +228,17 @@ async fn serve(
             .context("This machine has not joined an account. Run abyss join --url <panel>")?;
         let panel = settings.client(&creds.url)?;
         let mut runtime = manager::Manager::new(state.clone(), options, Some(panel.clone()))?;
-        let result = control::run(panel, &state, creds, &mut runtime, stop).await;
+        let companion = status.companion();
+        let mesh = services::network(
+            &state,
+            &creds,
+            &panel,
+            &companion,
+            status.network_device(),
+            cancel.clone(),
+        );
+        let primary = control::run(panel.clone(), &state, creds.clone(), &mut runtime, cancel.cancelled());
+        let result = services::together(cancel.clone(), stop, primary, mesh).await;
         runtime.shutdown().await;
         result?;
     }

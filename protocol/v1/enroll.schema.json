@@ -42,7 +42,11 @@
           "$ref": "common.schema.json#/$defs/Uuid"
         },
         "hostname": { "$ref": "common.schema.json#/$defs/HostName" },
-        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" }
+        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" },
+        "public_key": {
+          "description": "Optional WireGuard public key. An agent supplying it can also join as a personal Mesh device. In that case the token response is DeviceEnrolled and the user must enter the code manually.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        }
       }
     },
     "NodeDeviceCodeResponse": {
@@ -64,7 +68,7 @@
         "user_code": { "$ref": "#/$defs/UserCode" },
         "verification_uri": { "$ref": "#/$defs/VerificationUri" },
         "verification_uri_complete": {
-          "description": "The same page with the code filled in; it still has to be approved there.",
+          "description": "The approval page. When a personal device is possible the code must be entered manually.",
           "$ref": "#/$defs/VerificationUri"
         },
         "expires_in": { "$ref": "#/$defs/CodeLifetime" },

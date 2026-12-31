@@ -130,7 +130,7 @@ fn emit(out: &mut String, defs: &Definitions, name: &str, def: &Value) {
                 t = format!("Option<{t}>");
             }
             ("LinkAnswer", "status") => t = "u16".into(),
-            ("SiteRule", "devices") | ("Report", "inbounds") => t = format!("Option<{t}>"),
+            ("SiteRule", "devices") | ("Report", "inbounds" | "roles") => t = format!("Option<{t}>"),
             _ => {}
         };
         if !required.contains(key) {

@@ -1,7 +1,7 @@
 use abyss_core::StateDir;
 use abyss_protocol::{
     DeviceCodeRequest, DeviceCodeResponse, DeviceEnrollRequest, DeviceEnrolled, DeviceJoinCode, DeviceJoinCodeRequest,
-    DeviceTokenRequest, DeviceTokenResponse, EnrollRequest, EnrollResponse, NodeDeviceError,
+    DeviceMeshRequest, DeviceTokenRequest, DeviceTokenResponse, EnrollRequest, EnrollResponse, NodeDeviceError,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use oauth2::{
@@ -39,6 +39,44 @@ pub struct DeviceInfo {
     pub name: String,
     pub network: String,
     pub ipv4: String,
+}
+
+enum Registration {
+    Network,
+    Personal(String),
+    Choice(String),
+}
+
+enum Granted {
+    Network(DeviceTokenResponse),
+    Personal(DeviceEnrolled),
+}
+
+impl Granted {
+    fn decode(raw: &[u8]) -> Result<Self, abyss_protocol::Error> {
+        // The formats must be disjoint even if extensions are ignored by a v1 decoder.
+        let doc: serde_json::Value = serde_json::from_slice(raw).map_err(|_| abyss_protocol::Error::Json)?;
+        match (doc.get("device_id"), doc.get("machine_id")) {
+            (Some(_), None) => DeviceEnrolled::decode(raw).map(Self::Personal),
+            (None, Some(_)) => DeviceTokenResponse::decode(raw).map(Self::Network),
+            _ => Err(abyss_protocol::Error::Invalid("enrollment identity")),
+        }
+    }
+}
+
+impl DeviceInfo {
+    fn from_answer(answer: &DeviceEnrolled) -> Self {
+        Self {
+            name: answer.name.clone(),
+            network: answer
+                .network
+                .name
+                .chars()
+                .filter(|c| !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+                .collect(),
+            ipv4: answer.ipv4.clone(),
+        }
+    }
 }
 
 fn printable(s: &str) -> bool {
@@ -132,7 +170,14 @@ impl Client {
         let join = state.into();
         let previous = join.machine()?;
         let (code, answer) = self
-            .authorize(join.dir, hostname, version, None, show, DeviceTokenResponse::decode)
+            .authorize(
+                join.dir,
+                hostname,
+                version,
+                Registration::Network,
+                show,
+                DeviceTokenResponse::decode,
+            )
             .await?;
         Credentials::store(
             join,
@@ -198,23 +243,117 @@ impl Client {
                 join.dir,
                 hostname,
                 version,
-                Some(public_key),
+                Registration::Personal(public_key),
                 show,
                 DeviceEnrolled::decode,
             )
             .await?;
-        let info = DeviceInfo {
-            name: answer.name.clone(),
-            network: answer
-                .network
-                .name
-                .chars()
-                .filter(|c| !c.is_control() && !matches!(*c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-                .collect(),
-            ipv4: answer.ipv4.clone(),
-        };
+        let info = DeviceInfo::from_answer(&answer);
         let credentials = DeviceCredentials::store(join, self.url(), &code, answer, pending)?;
         Ok((credentials, info))
+    }
+
+    /// One installation, one code. Only an unregistered directory may take
+    /// either kind of credential. Rejoins keep the original ownership.
+    pub async fn try_join_any<'a>(
+        &self,
+        state: impl Into<JoinState<'a>>,
+        hostname: &str,
+        version: &str,
+        show: impl FnOnce(&Code) -> Result<(), Error>,
+    ) -> Result<Option<DeviceInfo>, Error> {
+        let join = state.into();
+        let previous = join.machine()?;
+        if previous.is_some() {
+            return self.try_join(join, hostname, version, show).await.map(|_| None);
+        }
+        let pending = Wireguard::for_choice(join)?;
+        let key = URL_SAFE_NO_PAD.encode(pending.key.public_key());
+        let (code, grant) = self
+            .authorize(
+                join.dir,
+                hostname,
+                version,
+                Registration::Choice(key),
+                show,
+                Granted::decode,
+            )
+            .await?;
+        match grant {
+            Granted::Network(answer) => {
+                Credentials::store(
+                    join,
+                    previous,
+                    self.url(),
+                    &code,
+                    answer.machine_id,
+                    answer.access_token,
+                )?;
+                Ok(None)
+            }
+            Granted::Personal(answer) => {
+                let info = DeviceInfo::from_answer(&answer);
+                DeviceCredentials::store(join, self.url(), &code, answer, pending)?;
+                Ok(Some(info))
+            }
+        }
+    }
+
+    /// The machine bearer selects exactly one network device. This is a
+    /// private state directory for its map, never the main registration.
+    pub async fn network_mesh(
+        &self,
+        state: &StateDir,
+        machine: &Credentials,
+    ) -> Result<Option<DeviceCredentials>, Error> {
+        if self.url() != machine.url {
+            return Err(Error::Changed);
+        }
+        let join = state.into();
+        let pending = Wireguard::prepare(join)?;
+        let body = DeviceMeshRequest {
+            public_key: URL_SAFE_NO_PAD.encode(pending.key.public_key()),
+        }
+        .encode()?;
+        let req = self.post("devices/mesh", body).bearer_auth(&machine.bearer);
+        let Some(bytes) = self.send(req, Expected::Poll, MAX_RESPONSE).await? else {
+            return Ok(None);
+        };
+        let answer = DeviceEnrolled::decode(&bytes)?;
+        // A bearer rotation is not authority to replace a pinned map signer.
+        if let Ok(old) = DeviceCredentials::load(state)
+            && !old.removed(state)
+            && (old.url != self.url()
+                || old.signer != answer.signer
+                || old.network_id != answer.network.id
+                || old.device_id != answer.device_id)
+        {
+            return Err(Error::Changed);
+        }
+        DeviceCredentials::store(join, self.url(), &machine.bearer, answer, pending).map(Some)
+    }
+
+    /// No server profile is requested until the local owner opts in.
+    pub async fn personal_functions(&self, state: &StateDir, device: &DeviceCredentials) -> Result<Credentials, Error> {
+        if self.url() != device.url {
+            return Err(Error::Changed);
+        }
+        let join = JoinState::from(state);
+        let previous = join.machine()?;
+        let req = self.post("devices/functions", vec![]).bearer_auth(&device.bearer);
+        let body = self
+            .send(req, Expected::Document, MAX_RESPONSE)
+            .await?
+            .ok_or(Error::Enrollment)?;
+        let answer = EnrollResponse::decode(&body)?;
+        Credentials::store(
+            join,
+            previous,
+            self.url(),
+            &device.bearer,
+            answer.machine_id,
+            answer.bearer,
+        )
     }
 
     async fn authorize<T>(
@@ -222,12 +361,13 @@ impl Client {
         state: &StateDir,
         hostname: &str,
         version: &str,
-        public_key: Option<String>,
+        registration: Registration,
         show: impl FnOnce(&Code) -> Result<(), Error>,
         decode: fn(&[u8]) -> Result<T, abyss_protocol::Error>,
     ) -> Result<(String, T), Error> {
         let install_id = state.install_id()?;
-        let mesh = public_key.is_some();
+        let mesh = matches!(registration, Registration::Personal(_));
+        let choice = matches!(registration, Registration::Choice(_));
         let path = if mesh { "devices" } else { "enroll" };
         let base = format!("{}{PREFIX}/{path}", self.base);
         let oauth = BasicClient::new(ClientId::new("abyssd".into()))
@@ -240,7 +380,7 @@ impl Client {
             .add_extra_param("install_id", install_id.as_str())
             .add_extra_param("hostname", hostname)
             .add_extra_param("version", version);
-        if let Some(key) = public_key {
+        if let Registration::Choice(key) | Registration::Personal(key) = registration {
             request = request.add_extra_param("public_key", key);
         }
         let pending: StandardDeviceAuthorizationResponse = request
@@ -271,7 +411,7 @@ impl Client {
             return Err(Error::Enrollment);
         }
         show(&Code {
-            verification_uri: complete.clone(),
+            verification_uri: if choice { uri.to_owned() } else { complete.clone() },
             user_code: pending.user_code().secret().clone(),
             expires_in: pending.expires_in().as_secs(),
         })?;

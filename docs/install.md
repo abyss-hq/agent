@@ -1,6 +1,6 @@
 # Installing the agent
 
-The service runs as `abyssd`. The installer links `abyss` to the same executable for interactive commands. Linux supports servers and Mesh computers. On macOS the installer registers a Mesh computer.
+The service runs as `abyssd`. The installer links `abyss` to the same executable for interactive commands. Linux supports network and personal devices. The installer on macOS registers a personal device.
 
 ## Build for the current host
 
@@ -65,9 +65,28 @@ The installer in `deploy/install.sh` also works directly. It downloads the lates
 sudo sh deploy/install.sh --url https://panel.example.org --from "$PWD/dist/agent"
 ```
 
-To join as a Mesh computer on Linux, add `--device`. A trusted HTTPS directory can also be supplied with `--from`. With a local directory and a machine join key, the panel address comes from the key. For interactive installations, prefer the approval code so secrets stay out of shell history.
+A fresh installation on Linux offers the owner choice in the panel when Mesh is available. An administrator can choose the network or a member. A member can join a personal device. To require a personal device explicitly, use `--device`. A machine join key always selects the network. A trusted HTTPS directory can also be supplied with `--from`. For interactive installation, use the code so secrets stay out of shell history.
 
-The installer checks the selected binary and joins before replacing the running service. On Linux it installs a systemd unit as user `abyssd`. The unit obtains `CAP_NET_ADMIN` for a Mesh computer or `CAP_NET_BIND_SERVICE` for a server. A Mesh computer also gets `abyssd-guard.service`, which restores a kill switch before the network starts. On macOS it installs the launchd job `io.abyssd.daemon`. Repeating the command with the same panel or key preserves enrollment. A computer whose signed network map confirms removal needs approval again.
+The installer verifies the executable and joins before replacing the running service. Repeat the command with the same panel address or key to upgrade an existing installation. This also updates its service permissions. A personal device whose signed network map confirms removal needs approval again.
+
+Both Linux units run as `abyssd` with `CAP_NET_ADMIN` for the Mesh interface and `CAP_NET_BIND_SERVICE` for privileged ports. Personal devices also get `abyssd-guard.service` to restore the kill switch before networking starts. The macOS installer uses the launchd job `io.abyssd.daemon`.
+
+## Local permissions
+
+By default, the network's devices allow all server functions. Personal devices deny all of them, including on Linux. An administrator still needs to assign each allowed function. A device can join Mesh with no functions assigned.
+
+```sh
+sudo abyss functions
+sudo abyss functions allow relay-mesh forwarding
+sudo abyss functions deny exit-node
+sudo abyss functions deny all
+```
+
+Use `relay` to control both Relay services together, `relay-mesh` for the Mesh service alone and `forwarding` for its entrance. Other choices are `edge`, `exit-node` and `all`. The alias `abyss roles` accepts the same arguments. Permissions are local to the agent. A denial stops the function even while the panel is unavailable. The panel can keep the assignment. Re-enabling a function waits for fresh settings from the panel.
+
+Only use a trusted device as an Exit node. Anyone with root access on it can read the credentials the function needs to serve its clients. A personal device leaves with its owner.
+
+The service stores local permissions in `functions.json` in the private state directory. Each additional service uses its own subdirectory for credentials, keys and cached state. Keep them private and back them up together.
 
 ## Linux desktop
 

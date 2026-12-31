@@ -44,7 +44,12 @@ target/debug/abyssd --state-dir "$PWD/.state" join --panel https://panel.example
 target/debug/abyssd --state-dir "$PWD/.state" run --listen 0.0.0.0
 ```
 
-A computer needs another state directory: `join --device`, then `device`. Without ACME put
+Use one state directory for each installation. On a new Linux installation
+`join` offers the owner choice in the panel. `join --device` requires a
+personal device. Start the agent without a subcommand to select its services
+from the saved enrollment. `services.rs` isolates the secondary registration,
+and `functions.rs` restricts live and cached server settings. Verify the
+active allowance with `abyss functions`. Without ACME put
 `tls.pem` and `tls.key` into the state directory. Running listeners pick up a renewed pair
 without a restart. [Settings](install.md#settings-and-state) has the file of the service.
 

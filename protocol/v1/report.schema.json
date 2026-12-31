@@ -45,6 +45,10 @@
           "maxItems": 32,
           "x-go-type": "*[]ReportProfile"
         },
+        "local_controls": {
+          "description": "When true roles lists only services allowed by the local owner. Missing roles cannot be enabled from the panel.",
+          "type": "boolean"
+        },
         "roles": {
           "description": "The roles this agent can serve, each once, at every report. Absent from an agent that knows `exit_node` and `forwarder` only. The items are open: a newer agent may name a role the backend does not know, which it ignores.",
           "type": "array",

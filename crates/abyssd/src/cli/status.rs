@@ -46,7 +46,14 @@ fn status_document(mut doc: Value) -> Result<Value> {
             "device_id" | "network_id" | "name" | "address" if device => value.is_string(),
             "notes" | "peers" | "relays" if device => value.is_array(),
             "panel" | "mesh" | "map" | "internet" if device => value.is_object(),
+            "server_functions" if device => value.as_array().is_some_and(|roles| {
+                roles
+                    .iter()
+                    .all(|role| matches!(role.as_str(), Some("exit_node" | "relay" | "forwarder" | "edge")))
+            }),
             _ if device => return false,
+            "mesh_address" => value.is_string(),
+            "mesh_peers" | "mesh_relays" => value.is_u64(),
             "boot_id" | "machine_id" | "node_id" | "role" | "status" | "source" | "applied_at" | "listen"
             | "upstream" | "public_key" | "start_error" | "last_config_ok" | "last_config_error" | "last_report_ok"
             | "last_report_error" => value.is_string(),
@@ -260,6 +267,16 @@ fn render_node(doc: &Value, now: i64) -> Page {
     } else {
         render_roles(doc)
     };
+    if let Some(address) = given(&doc["mesh_address"]) {
+        page.row(
+            "Mesh",
+            format_args!(
+                "{address}, {} peers, {} relays",
+                number(&doc["mesh_peers"]),
+                number(&doc["mesh_relays"])
+            ),
+        );
+    }
     let applied = match (doc["idle"] == true, doc["generation"].as_u64()) {
         (false, Some(n)) if given(&doc["node_id"]).is_some() => format!(", generation {n}"),
         _ => String::new(),
@@ -404,6 +421,10 @@ fn render_device(doc: &Value, now: i64) -> Page {
         ),
         None => Page::new(Mark::Warn, "Joined, no map of the network yet"),
     };
+    let services = functions(list(&doc["server_functions"]).iter().filter_map(Value::as_str));
+    if !services.is_empty() {
+        page.row("Functions", services);
+    }
     for note in notes {
         page.item(Mark::Warn, field(note));
     }

@@ -1,7 +1,7 @@
 # Abyss agent
 
-Turns a Linux server into a VPN node for stock VLESS and Hysteria 2 clients.
-It also connects Linux and macOS computers in a private network.
+The agent connects Linux and macOS devices to a private Mesh network.
+A Linux device can also serve VPN clients, relay traffic or open subscription links.
 
 ## Overview
 
@@ -23,10 +23,11 @@ REALITY listener. A UDP forwarding path can lead to a Hysteria 2 inbound.
 [Node API v1](protocol/v1/README.md) keeps the service identifiers `relay` and
 `forwarder` for compatibility.
 
-Joining as a computer enables no server functions. The computer gets a **private
-network** address that other computers can reach directly or through a Relay,
-subject to network access rules. It can also send all of its internet traffic
-through an exit node, with a [kill switch](docs/exit.md).
+A device can have a Mesh address with all three functions off. In a network
+with Mesh enabled a Linux device can also use its own Mesh address while
+serving traffic. Access rules determine which peers can reach it. A personal
+device can send its internet traffic through an exit node with a
+[kill switch](docs/exit.md).
 
 All of it is one Rust binary. Edge and the Mesh service of Relay can also run as a
 [Cloudflare Worker](crates/abyss-cloudflare/README.md), without a server.
@@ -35,29 +36,37 @@ describes how the agent and panel communicate.
 
 ## Using
 
-On a server with systemd (amd64 or arm64), with the address of your panel:
+Use the address of your panel. Run the same command on Linux with systemd
+(amd64 or arm64) and on macOS.
 
-```
+```sh
 curl -fsSL https://panel.example.com/install.sh | sudo sh
 ```
 
-It prints a link and a code; approve the machine in the panel and it is there.
-The same command updates the agent. To see what it is doing, or to remove it:
+Open the displayed address and type the code. For a new Linux device the
+panel can offer a choice of owner. A network device allows all server
+functions by default. A personal device starts with all of them denied.
+A Mac joins as a personal device. Running the installer again updates the
+agent and service permissions without changing the owner.
 
+An administrator selects functions in the panel. Local permissions take
+precedence. On Linux, to let an administrator assign just the Mesh service
+of Relay to a new personal device, then withdraw that permission, use
+
+```sh
+sudo abyss functions allow relay-mesh
+sudo abyss functions
+sudo abyss functions deny relay-mesh
 ```
+
+See [installation and local permissions](docs/install.md#local-permissions)
+for the other functions and the risks of enabling an Exit node. Check status
+and remove the service with
+
+```sh
 sudo abyss status
 curl -fsSL https://panel.example.com/install.sh | sudo sh -s -- --uninstall
 ```
-
-To add a computer to a private network, a Mac as well, run this on it and enter the code
-in the panel:
-
-```
-curl -fsSL https://panel.example.com/install.sh | sudo sh -s -- --device
-```
-
-[docs/install.md](docs/install.md) has the rest: join keys, the config file, the state
-directory and a panel with a build of its own.
 
 ## Building
 

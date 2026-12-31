@@ -254,6 +254,10 @@ impl DeviceCredentials {
         Ok(c)
     }
 
+    pub fn joined_by(&self, token: &str) -> bool {
+        self.token_sha256 == digest(token)
+    }
+
     pub fn identity(&self, key: &Wireguard) -> Result<MapIdentity, Error> {
         Ok(MapIdentity {
             public_key: key.public_key(),
@@ -402,6 +406,16 @@ impl Wireguard {
     /// Only a first join writes a key before approval. For recovery keep the
     /// fresh key in memory until the panel accepts the new computer.
     pub(crate) fn prepare(join: JoinState<'_>) -> Result<PreparedKey, Error> {
+        Self::prepare_key(join, true)
+    }
+
+    // Before the owner has been chosen a machine may still be the answer.
+    // Keep an uncommitted key in memory. Only the personal grant will save it.
+    pub(crate) fn for_choice(join: JoinState<'_>) -> Result<PreparedKey, Error> {
+        Self::prepare_key(join, false)
+    }
+
+    fn prepare_key(join: JoinState<'_>, persist: bool) -> Result<PreparedKey, Error> {
         let state = join.dir;
         let _lock = state.lock()?;
         let previous = join.inspect(true)?;
@@ -428,7 +442,7 @@ impl Wireguard {
             private_key,
             listen_port: rand::random_range(20_000..60_000),
         };
-        if previous.is_none() {
+        if persist && previous.is_none() {
             key.write(state)?;
         }
         Ok(PreparedKey {

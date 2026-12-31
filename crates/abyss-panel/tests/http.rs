@@ -996,3 +996,82 @@ async fn token_retry_after_cannot_extend_mesh_approval() {
     assert_eq!(task.await.unwrap().len(), 2);
     assert!(state.read("credentials.json").unwrap().is_none());
 }
+
+#[tokio::test]
+async fn one_code_keeps_ownership_and_the_second_service_uses_its_own_credential() {
+    for personal in [false, true] {
+        let (url, requests) = mock(vec![
+            reply(200, SERVER_CODE),
+            reply(200, if personal { DEVICE } else { MACHINE_TOKEN }),
+            reply(200, if personal { MACHINE } else { DEVICE }),
+        ])
+        .await;
+        let c = Client::new(&url).unwrap();
+        let (_tmp, state) = dir();
+        let info = c
+            .try_join_any(&state, "pc", "v1", |code| {
+                assert!(!code.verification_uri.contains(&code.user_code));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(info.is_some(), personal);
+        let service = state.subdir("other").unwrap();
+        let main = if personal {
+            let device = DeviceCredentials::load(&state).unwrap();
+            assert!(Credentials::load(&state).is_err());
+            assert!(Wireguard::load(&state).is_ok());
+            let functions = c.personal_functions(&service, &device).await.unwrap();
+            assert!(functions.joined_by(&device.bearer));
+            assert!(matches!(
+                c.try_join_any(&state, "pc", "v1", |_| panic!()).await,
+                Err(Error::WrongRole)
+            ));
+            device.bearer
+        } else {
+            let machine = Credentials::load(&state).unwrap();
+            assert!(DeviceCredentials::load(&state).is_err());
+            assert!(state.read("wireguard.json").unwrap().is_none());
+            let mesh = c.network_mesh(&service, &machine).await.unwrap().unwrap();
+            assert!(mesh.joined_by(&machine.bearer));
+            assert!(Wireguard::load(&service).is_ok());
+            machine.bearer
+        };
+        let log = requests.await.unwrap();
+        assert!(log[0].line.contains("/enroll/code "));
+        assert!(log[0].body["public_key"].as_str().is_some_and(|s| s.len() == 43));
+        assert!(log[1].line.contains("/enroll/token "));
+        assert!(log[2].line.contains(if personal {
+            "/devices/functions "
+        } else {
+            "/devices/mesh "
+        }));
+        assert!(
+            log[2]
+                .authorization
+                .as_ref()
+                .is_some_and(|auth| auth == &format!("Bearer {main}"))
+        );
+        if personal {
+            assert!(log[2].body.is_null());
+        } else {
+            assert_eq!(
+                log[2].body["public_key"],
+                URL_SAFE_NO_PAD.encode(Wireguard::load(&service).unwrap().public_key())
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn network_without_mesh_never_creates_a_mesh_bearer() {
+    let (url, requests) = mock(vec![reply(200, MACHINE), reply(204, "")]).await;
+    let c = Client::new(&url).unwrap();
+    let (_tmp, state) = dir();
+    let main = c.enroll(&state, &join_key(&url), "office", "v1").await.unwrap();
+    let mesh = state.subdir("mesh").unwrap();
+    assert!(c.network_mesh(&mesh, &main).await.unwrap().is_none());
+    assert!(DeviceCredentials::load(&mesh).is_err());
+    assert!(Credentials::load(&state).unwrap().same_identity(&main));
+    requests.await.unwrap();
+}

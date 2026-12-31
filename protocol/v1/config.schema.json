@@ -22,6 +22,10 @@
           "description": "null: the machine is in no network (never added to one, or its node was deleted). The agent serves nobody and waits.",
           "anyOf": [{ "$ref": "#/$defs/NodeConfigNode" }, { "type": "null" }]
         },
+        "mesh_device": {
+          "description": "On network devices the agent joins Mesh for this device independently of the server functions. Missing when Mesh is off or this is a personal server profile.",
+          "$ref": "common.schema.json#/$defs/NodeId"
+        },
         "users": { "type": "array", "items": { "$ref": "#/$defs/NodeUser" }, "maxItems": 20000 },
         "protected_users": {
           "description": "Replaces users when the primary VPN listener is paused or any device is denied direct access. In this case users is empty, so an older binary reading the same snapshot serves nobody.",

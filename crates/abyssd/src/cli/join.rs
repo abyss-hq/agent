@@ -74,7 +74,7 @@ pub async fn join(
 ) -> Result<()> {
     let old_device = DeviceCredentials::load(state).ok();
     let old_machine = Credentials::load(state).ok();
-    let device = device || if_changed && old_device.is_some();
+    let device = device || old_device.is_some();
     if device {
         ensure!(
             old_machine.is_none(),
@@ -92,7 +92,7 @@ pub async fn join(
     let mut dialogue = Dialogue::start(if device {
         "Join a private network"
     } else {
-        "Join your account"
+        "Join a device"
     });
     let url = match known {
         Some(url) => url,
@@ -128,9 +128,18 @@ pub async fn join(
         let text = format!("{} is in the network {}: {}", info.name, info.network, info.ipv4);
         dialogue.end(&text, restart)
     } else {
-        client
-            .try_join(join, &hostname, VERSION, |c| dialogue.show(c, false))
+        let personal = client
+            .try_join_any(join, &hostname, VERSION, |c| dialogue.show(c, false))
             .await?;
-        dialogue.end("This server has joined your account", restart)
+        match personal {
+            Some(info) => dialogue.end(
+                &format!(
+                    "Personal device {} joined {} at {}. Server functions are blocked locally.",
+                    info.name, info.network, info.ipv4
+                ),
+                restart,
+            ),
+            None => dialogue.end("This network device has joined your account", restart),
+        }
     }
 }

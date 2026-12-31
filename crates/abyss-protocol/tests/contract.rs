@@ -12,6 +12,7 @@ fn round_trip(name: &str, input: &[u8]) -> Result<Vec<u8>, Error> {
         "device-token-request" => DeviceTokenRequest::decode(input)?.encode(),
         "device-token-response" => DeviceTokenResponse::decode(input)?.encode(),
         "device-error" => NodeDeviceError::decode(input)?.encode(),
+        "device-mesh-request" => DeviceMeshRequest::decode(input)?.encode(),
         "device-join-code-request" => DeviceJoinCodeRequest::decode(input)?.encode(),
         "device-join-code" => DeviceJoinCode::decode(input)?.encode(),
         "device-enroll-request" => DeviceEnrollRequest::decode(input)?.encode(),

@@ -35,7 +35,8 @@ async fn idle_advertises_capabilities_and_machine_information_without_usage() ->
     assert_eq!(report.online, 0);
     assert_eq!(report.by_role, Some(ReportRoles::default()));
     assert_eq!(report.inbounds, Some(vec![]));
-    assert_eq!(report.roles.len(), 4);
+    assert!(report.local_controls);
+    assert_eq!(report.roles.as_ref().unwrap().len(), 4);
     let host = report.host.as_ref().expect("machine memory is available");
     assert_eq!(host.cpus, std::thread::available_parallelism()?.get() as u64);
     assert!((1..=4096).contains(&host.cpus));

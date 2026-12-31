@@ -68,7 +68,34 @@ impl server::Handler for Handler {
         status.refresh_mesh().await;
         status.refresh_node().await;
         let runtime = status.snapshot(self.start).await;
+        let other = status.companion.borrow().clone();
         let mut info = status.info.borrow().clone();
+        if let Some(other) = other {
+            // The desktop and the owner of a personal device must never
+            // receive other users, listener settings or keys through status.
+            if info["kind"] == "device" {
+                other.refresh_node().await;
+                let sample = other.info.borrow();
+                let roles = sample
+                    .get("roles")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row["listen"].as_str().is_some_and(|s| !s.is_empty()))
+                    .filter_map(|row| row["role"].as_str())
+                    .filter(|role| matches!(*role, "exit_node" | "relay" | "forwarder" | "edge"))
+                    .collect::<Vec<_>>();
+                info["server_functions"] = json!(roles);
+            } else {
+                other.refresh_mesh().await;
+                let sample = other.info.borrow();
+                if let Some(address) = sample.get("address").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    info["mesh_address"] = json!(address);
+                    info["mesh_peers"] = json!(sample["peers"].as_array().map_or(0, Vec::len));
+                    info["mesh_relays"] = json!(sample["relays"].as_array().map_or(0, Vec::len));
+                }
+            }
+        }
         info["runtime"] = json!(runtime);
         if let Some(exit) = status.exit() {
             info["internet"] = json!(exit.status());

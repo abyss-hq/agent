@@ -947,3 +947,99 @@ async fn report_log_levels_keep_silent_services_quiet_and_show_acceptance_in_deb
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn local_denial_interrupts_a_held_poll_and_only_a_new_assignment_can_resume() -> anyhow::Result<()> {
+    use abyssd::functions::{Change, Function, Local};
+    let temp = tempfile::tempdir()?;
+    let state = StateDir::open(temp.path().join("agent"))?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let auth = credentials(&state, &url);
+    let mut runtime = Engine::default();
+    let (stop, wait) = oneshot::channel();
+    let mut stop = Some(stop);
+    let mut stage = 0;
+    let mut held = Vec::new();
+    let mut permissions_reported = false;
+    let cached = || Snapshot::decode(&state.read(SNAPSHOT).unwrap().unwrap()).unwrap();
+    {
+        let daemon = run(Client::new(&url)?, &state, auth, &mut runtime, async {
+            let _ = wait.await;
+        });
+        tokio::pin!(daemon);
+        timeout(Duration::from_secs(15), async {
+            loop {
+                tokio::select! {
+                    done=&mut daemon=>{done?;break;}
+                    (mut conn,path,body)=accept_request(&listener)=>{
+                        if path=="/api/node/v1/report"{
+                            let report=Report::decode(&body)?;
+                            respond(&mut conn,204,&[]).await;
+                            assert!(report.local_controls);
+                            if stage==1 && report.node_id.is_none() && report.roles==Some(Vec::new()){
+                                assert!(cached().node.is_none() && cached().users.is_empty());
+                                permissions_reported=true;
+                            } else if stage==2 && report.roles.as_deref().is_some_and(|r|r==["exit_node"]){
+                                assert!(cached().node.is_none());
+                                permissions_reported=true;
+                            } else if stage==3 && report.node_id.is_some(){
+                                assert!(cached().node.is_some());
+                                stage=4;
+                                let _=stop.take().unwrap().send(());
+                            }
+                        }else if stage==0 && !path.contains('?'){
+                            respond(&mut conn,200,ACTIVE).await;
+                        }else{
+                            held.push(conn);
+                            if stage==0 {
+                                assert!(cached().node.is_some());
+                                Local::change(&state,Some(&Change::Deny{functions:vec![Function::All]}))?;
+                                stage=1;
+                            }
+                        }
+                        // A policy change starts a configuration request and a report
+                        // concurrently. Do not reply on the superseded connection.
+                        if stage==1 && permissions_reported && held.len()==2 {
+                            Local::change(&state,Some(&Change::Allow{functions:vec![Function::ExitNode]}))?;
+                            stage=2;
+                            permissions_reported=false;
+                        }
+                        if stage==2 && permissions_reported && held.len()==3 {
+                            stage=3;
+                            let mut new=held.pop().expect("a new config request");
+                            respond(&mut new,200,ACTIVE).await;
+                        }
+                    }
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+    }
+    assert_eq!(stage, 4);
+    assert_eq!(runtime.applied, [42, 0, 42]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_offline_start_filters_cached_settings_before_applying_them() -> anyhow::Result<()> {
+    use abyssd::functions::{Change, Function, Local};
+    let temp = tempfile::tempdir()?;
+    let state = StateDir::open(temp.path().join("agent"))?;
+    let url = "http://127.0.0.1:1";
+    let auth = credentials(&state, url);
+    state.write(SNAPSHOT, ACTIVE)?;
+    Local::change(
+        &state,
+        Some(&Change::Deny {
+            functions: vec![Function::ExitNode],
+        }),
+    )?;
+    let mut runtime = Engine::default();
+    run(Client::new(url)?, &state, auth, &mut runtime, async {}).await?;
+    assert_eq!(runtime.applied, [0]);
+    let saved = Snapshot::decode(&state.read(SNAPSHOT)?.unwrap())?;
+    assert!(saved.users.is_empty() && saved.node.is_none());
+    Ok(())
+}

@@ -76,7 +76,7 @@ async fn register(machine: &Machine, private: Key) -> DuplexStream {
 fn an_edge_follows_the_panel() {
     let mut machine = machine(Snapshot::decode(EDGE).unwrap());
     let report = checked(&mut machine, NOW);
-    assert_eq!(report.roles, ["edge", "relay"]);
+    assert_eq!(report.roles.as_ref().unwrap(), &["edge", "relay"]);
     assert_eq!(report.node_id, machine.snapshot().node.as_ref().map(|n| n.id.clone()));
     assert_eq!(report.generation, machine.snapshot().generation);
     assert!(report.inbound.listening);

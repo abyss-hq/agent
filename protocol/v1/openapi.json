@@ -171,7 +171,12 @@
           "200": {
             "description": "The machine identity and its new bearer.",
             "content": {
-              "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceTokenResponse" } }
+              "application/json": { "schema": {
+                "oneOf": [
+                  { "$ref": "enroll.schema.json#/$defs/NodeDeviceTokenResponse" },
+                  { "$ref": "device.schema.json#/$defs/DeviceEnrolled" }
+                ]
+              } }
             }
           },
           "400": { "$ref": "#/components/responses/DeviceError" },
@@ -254,6 +259,49 @@
         "responses": {
           "204": { "description": "Noted, or there was nothing to note." },
           "401": { "description": "The bearer is void." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/devices/mesh": {
+      "post": {
+        "operationId": "joinNetworkMesh",
+        "summary": "Enable Mesh on the authenticated network device",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceMeshRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mesh credential for the same device. Supersedes any previous one.",
+            "content": { "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceEnrolled" } } }
+          },
+          "204": { "description": "Mesh is unavailable or needs an administrator to confirm the rules." },
+          "400": { "description": "Invalid public key or request." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "409": { "description": "Wrong ownership, duplicate key or name, or the network is full." },
+          "410": { "$ref": "#/components/responses/Gone" },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/devices/functions": {
+      "post": {
+        "operationId": "offerFunctions",
+        "summary": "Offer server functions on a personal device after local consent. An admin must still assign them.",
+        "security": [{ "deviceBearer": [] }],
+        "responses": {
+          "200": {
+            "description": "Server credential for this device. Supersedes any previous one.",
+            "content": { "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeEnrollResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "409": { "description": "The device is ineligible or the network has reached its limit." },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
           "5XX": { "$ref": "#/components/responses/ServerError" }
         }

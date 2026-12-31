@@ -127,7 +127,7 @@ impl Machine {
             to: now.max(self.from),
             node_id: self.snapshot.node.as_ref().map(|n| n.id.clone()),
             generation: self.snapshot.generation,
-            roles: ["edge", "relay"].map(String::from).into(),
+            roles: Some(["edge", "relay"].map(String::from).into()),
             by_role: Some(Default::default()),
             edge: active_hosts(&self.snapshot)
                 .iter()

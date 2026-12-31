@@ -12,7 +12,10 @@ use std::{
     time::Duration,
 };
 
-use crate::VERSION;
+use crate::{
+    VERSION,
+    functions::{Local, Permissions},
+};
 use abyss_core::{StateDir, now};
 use abyss_panel::{Client, Credentials, Error};
 use abyss_protocol::{Report, ReportHost, Snapshot, Traffic};
@@ -245,6 +248,7 @@ struct Flight {
 }
 
 struct Outbox {
+    allowed: Permissions,
     boot_id: String,
     host: Option<ReportHost>,
     seq: u64,
@@ -256,8 +260,9 @@ struct Outbox {
 }
 
 impl Outbox {
-    fn new() -> Self {
+    fn new(allowed: Permissions) -> Self {
         Self {
+            allowed,
             boot_id: Uuid::new_v4().to_string(),
             host: host::read(),
             seq: 1,
@@ -296,7 +301,8 @@ impl Outbox {
         report.host.clone_from(&self.host);
         report.version = VERSION.into();
         report.boot_id = self.boot_id.clone();
-        report.roles = ["exit_node", "relay", "forwarder", "edge"].map(String::from).into();
+        report.roles = Some(self.allowed.roles());
+        report.local_controls = true;
         report.by_role.get_or_insert_default();
         report.inbounds.get_or_insert_default();
         report.from = self.from;
@@ -383,13 +389,25 @@ pub async fn run(
     runtime: &mut impl Runtime,
     stop: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
+    let local = Local::network(state, &credentials);
+    run_with(panel, state, credentials, runtime, &local, stop).await
+}
+
+pub(crate) async fn run_with(
+    panel: Client,
+    state: &StateDir,
+    credentials: Credentials,
+    runtime: &mut impl Runtime,
+    local: &Local,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     let session = Session {
         client: panel,
         state,
         initial: credentials,
         events: Events::new(runtime.status().unwrap_or_default()),
     };
-    let mut out = Outbox::new();
+    let mut out = Outbox::new(local.permissions());
     let events = &session.events;
     let mut requests = events.status.node_requests();
     const NEVER: &str = "0001-01-01T00:00:00Z";
@@ -402,6 +420,13 @@ pub async fn run(
     }));
     events.started(&session.initial);
     let mut current = session.cached()?;
+    if let Some(cached) = &mut current {
+        out.allowed.restrict(cached);
+        events.status.set_network_device(&cached.mesh_device);
+        session.persist(cached)?;
+    }
+    let mut changes = tokio::time::interval(Duration::from_secs(1));
+    changes.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut source = "cache";
     let mut attempts = 0;
     let mut retry = match &current {
@@ -438,8 +463,37 @@ pub async fn run(
                 busy=false;
                 if retried { collect_due=true; }
             }
+            _ = changes.tick() => {
+                let allowed=local.permissions();
+                if allowed!=out.allowed {
+                    out.allowed=allowed;
+                    // Drop revoked functions without waiting for the panel.
+                    // A newly allowed function needs a fresh assignment.
+                    let roles = allowed.roles();
+                    if let Some(previous) = &mut current
+                        && previous.node.as_ref().is_some_and(|node| node.roles().iter().any(|role| !roles.contains(role)))
+                    {
+                        runtime.quiesce().await;
+                        out.collect(runtime, Some(previous), Occasion::Move, events);
+                        if out.leave() && busy {
+                            send.set(session.deliver(None, false));
+                            busy = false;
+                        }
+                        allowed.restrict(previous);
+                        session.persist(previous)?;
+                        attempts = 0;
+                        retry = apply(runtime, previous, &mut attempts, events, source).await;
+                    }
+                    collect_due=true;
+                    poll.set(session.poll(None));
+                }
+            }
             result = &mut poll => {
-                let next=result?;
+                let mut next=result?;
+                // Read once more at the trust boundary, even if a poll
+                // finishes just before the local change notification.
+                local.permissions().restrict(&mut next);
+                events.status.set_network_device(&next.mesh_device);
                 let moved=node_id(current.as_ref())!=node_id(Some(&next));
                 let changed=current.as_ref()!=Some(&next);
                 if moved {
