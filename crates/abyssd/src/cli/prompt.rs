@@ -1,12 +1,59 @@
 //! What moves or asks. All of it needs a person at a terminal: a service, a
 //! pipe and the installer get plain lines and no question.
-use super::view::{BOLD, Mark, Page};
+use super::view::{AMBER, BOLD, GREEN, Mark, Page, RED};
 use abyss_panel::{Code, Error, HttpPolicy};
 use anstream::{AutoStream, ColorChoice};
 use anyhow::{Context, Result, bail};
 use clap::builder::styling::Style;
-use cliclack::ProgressBar;
+use cliclack::{ProgressBar, Theme, ThemeState};
+use console::Emoji;
 use std::io::{self, IsTerminal};
+
+/// The dialogue in the colors of the pages.
+struct Look;
+
+fn tone(color: u8) -> console::Style {
+    console::Style::new().color256(color)
+}
+
+impl Theme for Look {
+    fn bar_color(&self, state: &ThemeState) -> console::Style {
+        match state {
+            ThemeState::Active => console::Style::new(),
+            ThemeState::Submit => console::Style::new().dim(),
+            ThemeState::Cancel => tone(RED),
+            ThemeState::Error(_) => tone(AMBER),
+        }
+    }
+
+    fn state_symbol_color(&self, state: &ThemeState) -> console::Style {
+        match state {
+            ThemeState::Submit => tone(GREEN),
+            _ => self.bar_color(state),
+        }
+    }
+
+    fn radio_symbol(&self, state: &ThemeState, selected: bool) -> String {
+        match state {
+            ThemeState::Active if selected => tone(GREEN).apply_to(Emoji("●", ">")).to_string(),
+            ThemeState::Active => console::Style::new().dim().apply_to(Emoji("○", " ")).to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// Of something that went well.
+    fn active_symbol(&self) -> String {
+        tone(GREEN).apply_to(Emoji("●", "*")).to_string()
+    }
+
+    fn submit_symbol(&self) -> String {
+        Emoji("◇", "o").to_string()
+    }
+
+    fn format_progress_start(&self, template: &str, _grouped: bool, _last: bool) -> String {
+        format!("{{spinner}}  {template}")
+    }
+}
 
 fn moves() -> bool {
     io::stdout().is_terminal() && io::stderr().is_terminal() && !std::env::var("TERM").is_ok_and(|t| t == "dumb")
@@ -29,6 +76,7 @@ pub(super) struct Spinner(Option<ProgressBar>);
 impl Spinner {
     pub fn start(text: &str) -> Self {
         Self(moves().then(|| {
+            cliclack::set_theme(Look);
             let bar = cliclack::spinner();
             bar.start(text);
             bar
@@ -52,6 +100,7 @@ pub(super) struct Dialogue {
 
 impl Dialogue {
     pub fn start(title: &'static str) -> Self {
+        cliclack::set_theme(Look);
         Self {
             title: moves().then_some(title),
             waiting: None,
@@ -147,6 +196,7 @@ pub(super) fn exit(names: &[String], selected: Option<&String>) -> Result<Option
     if !asks() || names.is_empty() {
         return Ok(None);
     }
+    cliclack::set_theme(Look);
     let mut list = cliclack::select("Send the internet traffic of this computer through")
         .max_rows(12)
         .initial_value(selected.unwrap_or(&names[0]).clone());

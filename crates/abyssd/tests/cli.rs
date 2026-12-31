@@ -149,9 +149,9 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
     }));
     let text = read_status(&path, false).await?;
     for line in [
-        "▲ Exit node  ·  Relay",
+        "◆ Exit node  ·  Relay",
         "  Inbound      not listening on 0.0.0.0:443",
-        "             ▲ start error: port[2J is taken",
+        "             ◆ start error: port[2J is taken",
         "  Users        2, 1 online, 1 connection",
         "  Traffic      ↑ 2.0 KiB  ↓ 0 B",
         "  Config       last ok never, generation 7",

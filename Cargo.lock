@@ -216,6 +216,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "cliclack",
+ "console",
  "crabtables",
  "ed25519-dalek",
  "futures-util",

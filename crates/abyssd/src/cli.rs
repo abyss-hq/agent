@@ -79,9 +79,9 @@ fn examples(groups: Examples, notes: &str) -> StyledStr {
     };
     let mut text = String::new();
     for (title, commands) in groups {
-        text += &format!("{HEAD}{title}:{HEAD:#}\n");
+        text += &format!("{DIM}{title}:{DIM:#}\n");
         for (command, purpose) in *commands {
-            text += &format!("  {CODE}{name} {command:<26}{CODE:#}  {DIM}# {purpose}{DIM:#}\n");
+            text += &format!("  {name} {command:<26}  {DIM}# {purpose}{DIM:#}\n");
         }
         text.push('\n');
     }
@@ -485,7 +485,7 @@ enum Details {
 
 mod view;
 pub use view::error;
-use view::{CODE, DIM, HEAD, HELP, Mark, Page};
+use view::{DIM, HELP, Mark, Page};
 mod exit;
 mod prompt;
 pub use exit::exit;
@@ -564,7 +564,7 @@ impl Status {
         }
         let Some(Runtime { uptime_secs, details }) = &self.runtime else {
             page.row("Agent", "does not run");
-            page.row(next, format_args!("{CODE}{command}{CODE:#}"));
+            page.row(next, command);
             return page;
         };
         page.row("Agent", format_args!("runs for {}", span(*uptime_secs as i64)));

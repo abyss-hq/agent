@@ -1,6 +1,6 @@
 use super::{
     Registration, Status, User,
-    view::{CODE, DIM, Mark, Page, clean},
+    view::{DIM, Mark, Page, clean},
 };
 use crate::settings::Settings;
 use abyss_core::StateDir;
@@ -374,7 +374,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
     let mut page = match &name {
         Some(name) => Page::new(
             Mark::good(!ended && notes.is_empty()),
-            format_args!("{name}  {CODE}{}{CODE:#}", field(&doc["address"])),
+            format_args!("{name}  {DIM}{}{DIM:#}", field(&doc["address"])),
         ),
         None => Page::new(Mark::Warn, "Joined, no map of the network yet"),
     };
@@ -461,7 +461,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
             .and_then(|_| lasted(&p["since"], now))
             .map_or_else(String::new, |time| format!("for {time}"));
         let text = format!(
-            "{name:<0$}  {CODE}{address:<1$}{CODE:#}  {path:<2$}  {delay:>3$}  {DIM}{since}{DIM:#}",
+            "{name:<0$}  {DIM}{address:<1$}{DIM:#}  {path:<2$}  {delay:>3$}  {DIM}{since}{DIM:#}",
             widths[0], widths[1], widths[2], widths[3]
         );
         page.item(mark, text);

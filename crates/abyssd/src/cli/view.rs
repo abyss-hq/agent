@@ -1,9 +1,10 @@
-//! How the commands look. A page always holds its colors, and anstream takes
-//! them out where the output is no terminal or `NO_COLOR` is set.
+//! How the commands look: as the console of the panel does, in black and
+//! white, where only a state has a color. A page always holds its colors, and
+//! anstream takes them out where the output is no terminal or `NO_COLOR` is set.
 use anyhow::Result;
 use clap::builder::{
     Styles,
-    styling::{AnsiColor, Style},
+    styling::{Ansi256Color, Style},
 };
 use std::{
     fmt::{self, Display, Write as _},
@@ -12,17 +13,20 @@ use std::{
 
 pub(super) const BOLD: Style = Style::new().bold();
 pub(super) const DIM: Style = Style::new().dimmed();
-pub(super) const HEAD: Style = AnsiColor::Green.on_default().bold();
-pub(super) const CODE: Style = AnsiColor::Cyan.on_default();
 
-pub(super) const HELP: Styles = Styles::styled()
-    .header(HEAD)
-    .usage(HEAD)
-    .literal(CODE.bold())
-    .placeholder(CODE);
+/// The tones of the panel for a state, in the palette that every terminal has.
+pub(super) const GREEN: u8 = 115;
+pub(super) const AMBER: u8 = 180;
+pub(super) const RED: u8 = 210;
 
-/// The state of a thing. Each one has a shape of its own, for eyes and
-/// terminals that do not tell the colors apart.
+const fn tone(color: u8) -> Style {
+    Ansi256Color(color).on_default()
+}
+
+pub(super) const HELP: Styles = Styles::styled().header(DIM).usage(DIM).literal(BOLD).placeholder(DIM);
+
+/// The state of a thing. Each one has the shape that it has in the panel, for
+/// eyes and terminals that do not tell the colors apart.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Mark {
     Good,
@@ -39,8 +43,8 @@ impl Mark {
 impl Display for Mark {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (style, shape) = match self {
-            Self::Good => (AnsiColor::Green.on_default(), "●"),
-            Self::Warn => (AnsiColor::Yellow.on_default(), "▲"),
+            Self::Good => (tone(GREEN), "●"),
+            Self::Warn => (tone(AMBER), "◆"),
             Self::Off => (DIM, "○"),
         };
         write!(f, "{style}{shape}{style:#}")
@@ -105,6 +109,6 @@ pub(super) fn clean(text: &str) -> String {
 }
 
 pub fn error(message: &str) {
-    const RED: Style = AnsiColor::Red.on_default().bold();
-    let _ = writeln!(anstream::stderr().lock(), "{RED}Error{RED:#}  {message}");
+    const STYLE: Style = tone(RED).bold();
+    let _ = writeln!(anstream::stderr().lock(), "{STYLE}Error{STYLE:#}  {message}");
 }
