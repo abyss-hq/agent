@@ -86,6 +86,50 @@ fn policies_and_credentials_must_survive_reloading_safely() {
 }
 
 #[test]
+fn a_relay_over_websocket_shares_its_port_with_one_listener_of_that_kind() {
+    let good = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.websocket.json")).unwrap();
+    let node = good.node.as_ref().unwrap();
+    let (relay, inbound) = (node.relay.as_ref().unwrap(), node.inbound.as_ref().unwrap());
+    assert_eq!(relay.port, inbound.port);
+    let refused = |why: &str, change: fn(&mut Inbound, &mut Relay)| {
+        let mut bad = good.clone();
+        let node = bad.node.as_mut().unwrap();
+        change(node.inbound.as_mut().unwrap(), node.relay.as_mut().unwrap());
+        assert!(matches!(bad.validate(), Err(Error::Invalid(told)) if told == why));
+    };
+    // REALITY does not share it, and neither does a second WebSocket.
+    refused("relay port", |inbound, _| {
+        inbound.transport = Transport {
+            kind: "tcp".into(),
+            ..Default::default()
+        };
+    });
+    refused("profile port or id", |inbound, _| {
+        let path = inbound.transport.path.clone();
+        let profile = &mut inbound.profiles[0];
+        profile.port = inbound.port;
+        profile.transport.kind = "ws".into();
+        profile.transport.path = path;
+    });
+    // A relay with REALITY has the port of an exit node with REALITY.
+    refused("shared REALITY listener", |inbound, relay| {
+        relay.transport.clear();
+        relay.watch = Some(WatchPorts {
+            from: 20_000,
+            to: 20_023,
+        });
+        relay.s4 = 17;
+        relay.target.clone_from(&inbound.target);
+        relay.server_names.clone_from(&inbound.server_names);
+        relay.short_ids.clone_from(&inbound.short_ids);
+    });
+    let mut bad = good.clone();
+    let id = bad.node.as_ref().unwrap().relay.as_ref().unwrap().uuid.clone();
+    bad.users[0].uuid = id;
+    assert!(matches!(bad.validate(), Err(Error::Invalid("relay identity"))));
+}
+
+#[test]
 fn empty_rule_keeps_the_cache_valid_and_disabled_status_is_authoritative() {
     let mut raw: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../protocol/v1/testdata/config.active.json")).unwrap();

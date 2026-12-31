@@ -4,10 +4,6 @@
   "generation": 43,
   "node": {
     "id": "0b0f6f0e-4f8e-4c5e-9d55-0d3b6f1f7a10",
-    "roles": [
-      "exit_node",
-      "relay"
-    ],
     "status": "active",
     "inbound": {
       "port": 8080,
@@ -23,15 +19,6 @@
         "type": "ws",
         "path": "/api/v1/stream"
       },
-      "outbound": {
-        "ip_version": "ipv4",
-        "dns": [
-          "9.9.9.9"
-        ],
-        "block_torrents": true,
-        "block_mail": true
-      },
-      "entries": [],
       "profiles": [
         {
           "id": "direct",
@@ -40,7 +27,16 @@
             "type": "tcp"
           }
         }
-      ]
+      ],
+      "outbound": {
+        "ip_version": "ipv4",
+        "dns": [
+          "9.9.9.9"
+        ],
+        "block_torrents": true,
+        "block_mail": true
+      },
+      "entries": []
     },
     "relay": {
       "transport": "ws",
@@ -61,7 +57,11 @@
           "key": "8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0"
         }
       ]
-    }
+    },
+    "roles": [
+      "exit_node",
+      "relay"
+    ]
   },
   "users": [
     {
