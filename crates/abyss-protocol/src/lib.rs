@@ -77,6 +77,7 @@ pub fn bytes32(s: &str) -> Result<[u8; 32], Error> {
     bytes.and_then(|v| v.try_into().ok()).ok_or(Error::Schema("Bytes32"))
 }
 
+pub mod links;
 mod schema;
 mod snapshot;
 pub use schema::{Error, valid_dns_name};

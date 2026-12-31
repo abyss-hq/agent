@@ -45,6 +45,11 @@ jobs:
 
       - run: cargo xtask check
 
+      - name: Cloudflare Worker
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy --locked -p abyss-cloudflare --target wasm32-unknown-unknown -- -D warnings
+
       # Root in namespaces of its own: two exit nodes, and a router that counts what gets around them.
       - name: Kill switch
         run: |

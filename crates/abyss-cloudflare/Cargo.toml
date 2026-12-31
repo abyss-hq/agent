@@ -1,0 +1,21 @@
+[package]
+name = "abyss-cloudflare"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+abyss-protocol = { path = "../abyss-protocol" }
+http = "1"
+uuid.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-util = { version = "0.3", default-features = false }
+# Enable the browser entropy sources of the Node API's dependencies.
+getrandom = { version = "0.2", features = ["js"] }
+uuid = { workspace = true, features = ["js"] }
+worker = "0.10"

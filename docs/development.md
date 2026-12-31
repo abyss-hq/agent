@@ -58,6 +58,7 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
 | `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, Hysteria 2, egress and per-device usage |
 | `abyss-node` | TCP/UDP Forwarder, Relay, WATCH, Edge and ACME |
+| [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Standalone Edge on Cloudflare Workers, built for WebAssembly |
 | `abyss-wire` | Mesh messages, Noise registration and framed streams |
 | `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
 | `abyss-portmap` | Network observation and UDP mappings via PCP, NAT-PMP and UPnP |
@@ -75,6 +76,7 @@ ABYSS_STOCK_XRAY=/absolute/path/to/xray cargo xtask interop
 
 The first runs rustfmt, Clippy and the tests, then builds the daemon. The second sends TCP
 and UDP through a stock Xray client, and with `ABYSS_STOCK_SINGBOX` through sing-box as well.
+The Worker has a [separate local test](../crates/abyss-cloudflare/README.md#local-checks) in workerd.
 Some tests need root in namespaces of their own, or programs that are not here:
 
 - [exit.md](exit.md#verify): the kill switch, end to end

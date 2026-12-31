@@ -1,0 +1,21 @@
+name = "abyss-cloudflare"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+# Bind each Edge hostname as a custom domain.
+routes = [{ pattern = "links.example.org", custom_domain = true }]
+
+[vars]
+ABYSS_PANEL = "https://panel.example.org"
+
+[build]
+command = "worker-build --release -- --locked"
+
+[triggers]
+crons = ["* * * * *"]
+
+# Subscription paths are credentials.
+[observability]
+enabled = false
