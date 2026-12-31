@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: shared definitions",
+  "description": "Definitions shared by the documents of the node API, version 1 (`/api/node/v1`). Both sides ignore unknown fields, so no object of the API sets `additionalProperties: false`. All times are unix seconds. A `format` is a rule here, not a remark: `uuid`, `ipv4`, `ipv6`, `hostname`, `uri`, and `host-port` of our own. Extensions: `x-ts-ref` (`<module>#<export>`) names a hand-written TypeScript schema, that of an id with a brand of its own, which a generator may use instead of generating one; `x-go-name` and `x-go-type` set the Go name and type of a definition or a property.",
+  "$defs": {
+    "Uuid": {
+      "description": "A UUID: versions 1 to 8 with the RFC 9562 variant, the nil UUID or the max UUID, in either case.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "MachineId": {
+      "description": "The id of a machine: a host of an account whose agent has joined. The agent's identity; it stays when the machine is moved between networks.",
+      "$ref": "#/$defs/Uuid",
+      "x-ts-ref": "./Ids.ts#MachineId"
+    },
+    "NodeId": {
+      "description": "The id of a node: the membership of a machine in one network. A machine that is moved to another network becomes another node.",
+      "$ref": "#/$defs/Uuid",
+      "x-ts-ref": "./Ids.ts#NodeId"
+    },
+    "UnixSeconds": {
+      "description": "Unix seconds.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "x-go-type": "int64"
+    },
+    "NodeRole": {
+      "description": "A node can have several roles. An `exit_node` serves VPN apps over VLESS + REALITY or Hysteria 2. A `relay` carries mesh packets when computers cannot reach each other directly. A `forwarder` passes TCP to an exit node or a relay and UDP to an exit node in the same network. Forwarding needs no REALITY key or user list. An `edge` opens subscription links over HTTPS on the domains of the network.",
+      "type": "string",
+      "enum": ["exit_node", "relay", "forwarder", "edge"]
+    },
+    "NodeVersion": {
+      "description": "What an agent says it runs: `abyssd/<version> xray/<core version>`.",
+      "type": "string",
+      "maxLength": 128
+    },
+    "HostName": {
+      "description": "The host name of a computer, as the agent reads it.",
+      "type": "string",
+      "maxLength": 253
+    },
+    "NetworkId": {
+      "description": "The id of a network.",
+      "$ref": "#/$defs/Uuid",
+      "x-ts-ref": "./Ids.ts#NetworkId"
+    },
+    "Port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "x-go-type": "int"
+    },
+    "Bytes32": {
+      "description": "32 bytes in base64url without padding: a key or a token. The two unused bits of the last character are zero, so 32 bytes have one spelling and two of them are the same exactly when their texts are.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+    },
+    "HostLabel": {
+      "description": "The name of a device or a node, which is one label of a DNS name: 1 to 32 lower-case letters, digits and hyphens, no hyphen at either end.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+    },
+    "MeshIpv4": {
+      "description": "The address of a device in its mesh, in 100.64.0.0/10. A device keeps it for good.",
+      "type": "string",
+      "format": "ipv4",
+      "pattern": "^100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.[0-9.]+$"
+    },
+    "PortRule": {
+      "description": "What may be opened on a device: `22` or `80-443`, these ports of TCP and UDP, and ping; `tcp:443` or `udp:5000-5010`, of one of them; `tcp:*` or `udp:*`, all its ports; `icmp:*`, ping; `*`, every protocol. In a range the first port is not above the last one, and none is above 65535, which the pattern does not say.",
+      "type": "string",
+      "pattern": "^(\\*|icmp:\\*|((tcp|udp):)?([0-9]{1,5}(-[0-9]{1,5})?)|(tcp|udp):\\*)$"
+    },
+    "WatchPorts": {
+      "description": "The UDP ports on which a relay looks where a device comes from: 3 to 64 in a row, from the first to the last. It never answers there.",
+      "type": "object",
+      "required": ["from", "to"],
+      "properties": { "from": { "$ref": "#/$defs/Port" }, "to": { "$ref": "#/$defs/Port" } }
+    },
+    "AwgS4": {
+      "description": "How many random bytes go in front of a packet with data. The lengths of the probes follow from it, so a relay knows it as well.",
+      "type": "integer",
+      "minimum": 12,
+      "maximum": 32,
+      "x-go-type": "int"
+    }
+  }
+}

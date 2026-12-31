@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "revision": "0c1d2e3f.7",
+  "generation": 7,
+  "node": {
+    "id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+    "role": "relay",
+    "status": "active",
+    "relay": {
+      "port": 443,
+      "server_names": [
+        "www.example.com"
+      ],
+      "short_ids": [
+        "6ba85179e30d4fc2"
+      ],
+      "target": "www.example.com:443",
+      "uuid": "063a61c3-7635-4a78-af4a-64804a13d619",
+      "token": "vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM",
+      "watch": {
+        "from": 23808,
+        "to": 23831
+      },
+      "s4": 16
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

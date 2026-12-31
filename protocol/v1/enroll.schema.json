@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: enrollment",
+  "description": "Machines join with a JSON join key request at `POST /api/node/v1/enroll` or with RFC 8628 form requests at `POST /api/node/v1/enroll/code` and `POST /api/node/v1/enroll/token`. Responses are JSON.",
+  "$defs": {
+    "NodeEnrollRequest": {
+      "description": "An agent redeems a join key. The body is at most 4 KiB.",
+      "x-go-name": "EnrollRequest",
+      "type": "object",
+      "required": ["v", "token", "install_id", "hostname", "version"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "token": { "$ref": "#/$defs/JoinKeyString" },
+        "install_id": {
+          "description": "Drawn once by the agent and kept in its state directory before the first request. The backend finds the machine by it within the account: a request repeated after a lost answer, or with another key of the account, gives the same machine.",
+          "$ref": "common.schema.json#/$defs/Uuid"
+        },
+        "hostname": { "$ref": "common.schema.json#/$defs/HostName" },
+        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" }
+      }
+    },
+    "NodeEnrollResponse": {
+      "description": "The machine's identity and its bearer (`Authorization: Bearer <bearer>` of every later request). Each redemption issues a fresh bearer and voids the one before. It names no network: what the machine serves comes with the config.",
+      "x-go-name": "EnrollResponse",
+      "type": "object",
+      "required": ["v", "machine_id", "bearer"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "machine_id": { "$ref": "common.schema.json#/$defs/MachineId" },
+        "bearer": { "$ref": "#/$defs/MachineBearerString" }
+      }
+    },
+    "NodeDeviceCodeRequest": {
+      "description": "An agent without a key asks for a device code. The panel shows the machine details to the person who approves it. The body is at most 4 KiB.",
+      "x-go-name": "DeviceCodeRequest",
+      "type": "object",
+      "required": ["client_id", "install_id", "hostname", "version"],
+      "properties": {
+        "client_id": { "const": "abyssd" },
+        "install_id": {
+          "description": "A persistent installation ID, also required at the token endpoint.",
+          "$ref": "common.schema.json#/$defs/Uuid"
+        },
+        "hostname": { "$ref": "common.schema.json#/$defs/HostName" },
+        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" }
+      }
+    },
+    "NodeDeviceCodeResponse": {
+      "description": "The agent shows `verification_uri_complete` and `user_code`, then polls `/enroll/token` with `device_code` until approval, refusal or expiry.",
+      "x-go-name": "DeviceCodeResponse",
+      "type": "object",
+      "required": [
+        "v",
+        "device_code",
+        "user_code",
+        "verification_uri",
+        "verification_uri_complete",
+        "expires_in",
+        "interval"
+      ],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "device_code": { "$ref": "#/$defs/DeviceCodeString" },
+        "user_code": { "$ref": "#/$defs/UserCode" },
+        "verification_uri": { "$ref": "#/$defs/VerificationUri" },
+        "verification_uri_complete": {
+          "description": "The same page with the code filled in; it still has to be approved there.",
+          "$ref": "#/$defs/VerificationUri"
+        },
+        "expires_in": { "$ref": "#/$defs/CodeLifetime" },
+        "interval": { "$ref": "#/$defs/CodeInterval" }
+      }
+    },
+    "NodeDeviceTokenRequest": {
+      "description": "A form requesting the machine token with the installation ID used at `/enroll/code`. The first poll can be immediate. The body is at most 4 KiB.",
+      "x-go-name": "DeviceTokenRequest",
+      "type": "object",
+      "required": ["client_id", "install_id", "grant_type", "device_code"],
+      "properties": {
+        "client_id": { "const": "abyssd" },
+        "install_id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "grant_type": { "const": "urn:ietf:params:oauth:grant-type:device_code" },
+        "device_code": { "$ref": "#/$defs/DeviceCodeString" }
+      }
+    },
+    "NodeDeviceTokenResponse": {
+      "description": "The machine identity and its new bearer. Successful redemption consumes the code.",
+      "x-go-name": "DeviceTokenResponse",
+      "type": "object",
+      "required": ["v", "machine_id", "token_type", "access_token"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "machine_id": { "$ref": "common.schema.json#/$defs/MachineId" },
+        "token_type": { "const": "Bearer" },
+        "access_token": { "$ref": "#/$defs/MachineBearerString" }
+      }
+    },
+    "NodeDeviceError": {
+      "description": "OAuth error at a code or token endpoint (HTTP 400). On `authorization_pending` wait the current interval. An early poll returns `slow_down` even after approval. Increase the interval by five seconds for that and all subsequent polls. Any other error ends polling.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "string",
+          "enum": [
+            "authorization_pending", "slow_down", "expired_token", "access_denied",
+            "invalid_grant", "invalid_request", "invalid_client", "unsupported_grant_type"
+          ]
+        }
+      }
+    },
+    "UserCode": {
+      "description": "What a person types into the panel. Shown as two groups of four with a hyphen; the panel ignores the hyphen and the case.",
+      "type": "string",
+      "pattern": "^[A-HJ-NP-Z2-9]{8}$"
+    },
+    "VerificationUri": {
+      "description": "The page of the panel that takes the code.",
+      "type": "string",
+      "maxLength": 512
+    },
+    "CodeLifetime": {
+      "description": "Seconds until the code cannot be approved or redeemed any more.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "CodeInterval": {
+      "description": "Seconds between two attempts to redeem the code.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60
+    },
+    "DeviceCodeString": {
+      "description": "A device code: `abyss-md1-<43 base64url characters of 32 random bytes>`. A secret of the agent that asked for it; it is shown to nobody.",
+      "type": "string",
+      "pattern": "^abyss-md1-[A-Za-z0-9_-]{43}$"
+    },
+    "JoinKeyString": {
+      "description": "A join key of an account: `abyss-mj1.` and the base64url (no padding) of the JSON `{\"v\":1,\"url\":\"<node API base URL>\",\"key\":\"<uuid>\",\"secret\":\"<43 base64url characters>\"}`; at most 1024 characters. `key` is the id of the join key, not of a machine: several machines may use one key.",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^abyss-mj1\\.[A-Za-z0-9_-]+$"
+    },
+    "MachineBearerString": {
+      "description": "A machine's bearer: `abyss-mk1-<machine uuid>-<43 base64url characters of a 32-byte secret>`.",
+      "type": "string",
+      "pattern": "^abyss-mk1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

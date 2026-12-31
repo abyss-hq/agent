@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "device_code": "abyss-md1-QbDr1LvzWHHgzjiCU_5bBByhgroML0k9h4Akw07VTYY",
+  "user_code": "WDJBMJHT",
+  "verification_uri": "https://panel.example.com/device",
+  "verification_uri_complete": "https://panel.example.com/device?code=WDJBMJHT",
+  "expires_in": 900,
+  "interval": 61
+}

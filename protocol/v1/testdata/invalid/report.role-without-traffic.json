@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "node_id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+  "boot_id": "77f11486-457d-420e-bf54-5e286bb3fadd",
+  "seq": 12,
+  "from": 1798441200,
+  "to": 1798441260,
+  "users": [
+    {
+      "id": "9e6e8ce2-bc95-4d3f-bb3e-0d30317e3a44",
+      "up": 1200,
+      "down": 64000
+    }
+  ],
+  "traffic": {
+    "up": 7346232,
+    "down": 7492211
+  },
+  "online": 6,
+  "generation": 7,
+  "version": "abyssd/0.3.0 xray/26.11.9",
+  "inbound": {
+    "public_key": "FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg",
+    "link_key": "kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y",
+    "listening": true
+  },
+  "roles": [
+    "exit_node",
+    "forwarder",
+    "relay"
+  ],
+  "by_role": {
+    "exit_node": {
+      "online": 1,
+      "traffic": {
+        "up": 1200,
+        "down": 64000
+      }
+    },
+    "relay": {
+      "online": 3
+    },
+    "forwarder": {
+      "online": 2,
+      "traffic": {
+        "up": 5000,
+        "down": 90000
+      }
+    }
+  }
+}

@@ -1,0 +1,981 @@
+{
+  "seed": "q6pCcS-ebbu0OXBBVWTssVmJLnYLmBM_4kJvB3TCuEI",
+  "signer": "JhD-gkIpBStzYI8qKD88ETu018nfl1wym-rJ7wKECgU",
+  "device": {
+    "id": "aeb6663f-b4d9-4aa9-b4b2-1167d00c3254",
+    "network_id": "1df479c5-6d89-4cfa-9c57-c54ec17a391a",
+    "private_key": "H-sOtfBDX2pYV1HqXeQX1dODB89zwbE43voJpw5AqRc"
+  },
+  "now": 1798441260,
+  "in_force": 1798354800,
+  "cases": [
+    {
+      "name": "a good one",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "FsPSNpdhLlU4lESH2azj36uqHDssgwtDtQ30s103jSz1U6t5dOECR8xbKh-hwsr1M7DDeGFX8SKAuZJ6ZaOHCw"
+      }
+    },
+    {
+      "name": "the device is gone",
+      "taken": {
+        "gone": true,
+        "relays": [],
+        "peers": [],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\"},\"gone\":true}",
+        "signature": "4kDLaOmWAbOsasUxZLKNMBrOHrk1qo-xuoLpO18ynswShwfxSt7neiDAvoeROx8FQAJbA0LJF4S4WUhoY-S6Bg"
+      }
+    },
+    {
+      "name": "a peer with a low-order point as its key",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "e_zt_u7ag43v3udJtMzOEm2WNzA-3EGdN8HNaoJWjQ10PlXkAPR7eiHPFTwF8xwc1Fl3wDviPNGkmE0-NkqHCg"
+      }
+    },
+    {
+      "name": "a peer with the key of the device itself",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "stjI-_hUeQxIRqVi0lbAGVQH9fkIrWJ5LZFWviyxLGFco_VmcM8T2tfMhCOJgtCwNfy9hf_41L5ElxbOPLudCw"
+      }
+    },
+    {
+      "name": "a peer with the key of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "33DFPbMWC-OTvDKMlfDzLGSexU0xOOhTfoM3ZG9DTPeUtHE3QpyQaBX9re95doi87_lRkScJxqHttlTbWDC3Bg"
+      }
+    },
+    {
+      "name": "a peer with the key of a relay",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "eUnE2xIjiXYyrraVBsg0C0jj-Lzvl0yibAx4ZBxrbbSy_ISOLx9eNsJHFFhJxnLhkqleQdyUMm7TYqGuw7poCg"
+      }
+    },
+    {
+      "name": "a peer with a second spelling of its key",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkR\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "ZIj5fRlSvcR49dt1YyF4M8B9rPuYhE5ANYMhh6gmO2Y5XnZE3qEMJOUu5RgmzUtNA1uaDiecTrSJ38sY56XuDQ"
+      }
+    },
+    {
+      "name": "a peer with the bit in its key that X25519 ignores",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwsQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "wKDHq7grab3YHonoM0xyxILEvSn-wOQwwwujFr9YvHDfNwsoF6Ts_32q8nV1QlZN0iEHPPRB09G-YW9hnwuzAQ"
+      }
+    },
+    {
+      "name": "a peer with the address of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"*\"]}]}",
+        "signature": "HVXEiFd5iZza4If4GyLrfx3m_KNbE8s2odR283ajLneXsHYV9IQaTzUutonLGrY_XvvpPwUujNknNtjMsRU4DQ"
+      }
+    },
+    {
+      "name": "a peer with the address of the device itself",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.71.18.40\",\"accepts\":[\"*\"]}]}",
+        "signature": "cWOT951ilu4WThdPs3OZEE8b6P2kG48iyiKBQ1iNTGluO0eD4iYX70mo2-l-Gegl7a89uK2H9P8pqZkoGKG_BQ"
+      }
+    },
+    {
+      "name": "a peer with the id of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "HINxbbxhtPONymrZ5OEpi48nado3WyU-RerVkQk7--KXCA9KzgkzL1EG9_YBOm8g9FfBfdBUZwEokbCdG7dFCg"
+      }
+    },
+    {
+      "name": "a peer with the id of the device itself",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "RKwDyHGUw8ju1C-AA3wZgPKCzv4QCJtQqH7hqtP9SfyszUWeaO0oTR3jPhgnORLR8jLn8yPDYJ58gRoaS85DAw"
+      }
+    },
+    {
+      "name": "a peer with the name of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"phone\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "iIuaWcMRMtMEtFYT-uHRXojaGC2z4PQuhdE3-GPeYTW1heZkNDxHXoL7D-waq13UpKONo62fqXTjxyLcb4CKDA"
+      }
+    },
+    {
+      "name": "a peer with the name of the device itself",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"laptop\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "Dke0lOG6tgR_LOVKY0aOWwOrjdNubxu4A-7fKZrue2Kv3fqTBC6nXberJDp-gq4slAiqMH7TLnMe9xlh0F2eAQ"
+      }
+    },
+    {
+      "name": "a peer with the name of a relay",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          },
+          {
+            "name": "fra-1",
+            "accepts": [
+              "*"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"fra-1\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"*\"]}]}",
+        "signature": "5K7UPM04A1Xy9SNsQ2F8qOwsBUyYHMIzAtPpkE7lNCgzM5FQE8XzhVn54HIJJ6_mPCvTQI67Go80gZ9veb8LDA"
+      }
+    },
+    {
+      "name": "a peer with a rule twice",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          },
+          {
+            "name": "tablet",
+            "accepts": [
+              "22"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]},{\"id\":\"d8140911-782c-4ca1-aad0-afbbd3b12d2b\",\"name\":\"tablet\",\"key\":\"sy7h06GraG8XYkj0YtdfXIFrX9wXfhtSMKUSDHzKwkQ\",\"ipv4\":\"100.99.1.2\",\"accepts\":[\"22\",\"22\"]}]}",
+        "signature": "Hkd6gJTJVZEE7P1xuad7iNfvJfmbzXqlzbdGkVr_mdhOTfqphzu6Mxw-6oN1VUgSIDjWdtUjdSuE6KeupRs7Bg"
+      }
+    },
+    {
+      "name": "a port rule nobody knows",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[\"sctp:9\"]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "DhsFt3y_JX3udn1qlRaqh8qEfTpjtqa2916dU6k4xxiP5fnUl2ErctVwdf4u92d9EnEBnpU7ulXN7iBqL8KUCA"
+      }
+    },
+    {
+      "name": "a relay with a low-order point as its key",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "pIeO1zuY-K0OA8aQ2PhWu73HDoQIyMtrE7YOEYaXdk9Xn3PgmwCpZ-MzRLIMUl757XoFwL0YS2aQqoD3sC0_Aw"
+      }
+    },
+    {
+      "name": "a relay with the key of the device itself",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "UQyKa2xzkjuN2apKgiEid0N31hY2A9V8TuS0NgoqSjhGMDwSzEbGkZLnU0ClWaG1QnPqWJUnsjbJm00Mz-YzBg"
+      }
+    },
+    {
+      "name": "a relay with the key of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "olPwdxQLBzSwBGs8LLPaNcGUV5e5HHu9nvdm500tFa1PCt4whJJHqU9MdROJ8MHLiAsZeOiS1V2AgcMEaT8tDg"
+      }
+    },
+    {
+      "name": "a relay with the id of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"ams-1\",\"path\":3,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "UEIoSzwj3KSe3LdDJiNDlelQw2PoKowSyS3g4oLNF8x7GpwNpV7amr0LlPmNMAhUYKnCwqpfOxuq-SWf0fmFDw"
+      }
+    },
+    {
+      "name": "a relay with the name of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"fra-1\",\"path\":3,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "piXafrKqmXSeiPEVL3VaW1GKu6t9MDxjvGgyIKqi0PJUobSQ1DhhFJ4HNeRrd484QTDsgXUxYdRnniSYArYnAA"
+      }
+    },
+    {
+      "name": "a relay with the path of another",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":2,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "_tUFm68D9XMq_s4hnKytOR0yqbquKpOTJQd2_shM2oQD1mxSmWX2zy9s6t0GQEwZpw8XJgJcLdNsHlIoRqVEDQ"
+      }
+    },
+    {
+      "name": "a relay with two watch ports",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23833}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "JcQmIdFU9mUAyIjqdFLP-uWCxjgXrbawaKX2AJOP6TRp-9gu7igFfhO0-FT_fg7s-B1ttr_9Yp-2-76ZIR7sAw"
+      }
+    },
+    {
+      "name": "two relays at one address",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1",
+          "ams-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "RhOLpP8uzaYL9rc5l3BN-dKomKVum-D-WNuiHzcP_wIqb_fN8U7EUbNKTKcC68Z1QqXiyGw6_dQyR1aRbvLaCQ"
+      }
+    },
+    {
+      "name": "one relay with TCP forwarders",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831},\"entrances\":[{\"address\":\"front.example.net\",\"port\":443},{\"address\":\"198.51.100.7\",\"port\":8443}]}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "AWXjQDOW-t8jSf6RRUJBlsnJDKPamq9MUIsknJLD_6V2EWzzgxdWCWoE6amSxpS_tjgKvUc9vR03gPk4XDioCA"
+      }
+    },
+    {
+      "name": "nine relays",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1",
+          "ams-1",
+          "ams-2",
+          "ams-3",
+          "ams-4",
+          "ams-5",
+          "ams-6",
+          "ams-7"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 1
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}},{\"id\":\"62a81d36-ef92-497f-9249-51982d011594\",\"name\":\"ams-1\",\"path\":3,\"key\":\"0r-PvuiDefX6BRgGJCIOVqHfRwqmTCNRKnsHY-Ap6io\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"d396d8de-00cf-4fc7-8a99-12f33bb0140f\",\"name\":\"ams-2\",\"path\":4,\"key\":\"m2c0euKQRzAK-3ZWJ-uFW9nq9Gg2oZ_EKVFZk0_OP30\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"c6d7599e-624c-470f-a83a-0d367aace48b\",\"name\":\"ams-3\",\"path\":5,\"key\":\"pmSBRJW_t3H_AHmhHsKnbl0f48RB2YXXVKM2e0BUl3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"b3ed7a0d-f2b6-4003-9b09-3cecf61faef2\",\"name\":\"ams-4\",\"path\":6,\"key\":\"MO9wGpiiwcZ4nVIV58P7bQZQAcqqL1QkwRysmMF2gXA\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"3f7246fc-1cd7-452b-9dc8-bd5708dcb1a9\",\"name\":\"ams-5\",\"path\":7,\"key\":\"Uqx5VsRMINyIJW0Ty9mE13AvcmX55GTeD4snrqRgeg4\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"0c58f520-1b21-407c-924e-659355b69ff3\",\"name\":\"ams-6\",\"path\":8,\"key\":\"geztOEOIetcYJuF2Hi4q_o-eDg7tDpchQgv5LCEgrhA\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"0784bee9-fb61-4acc-802b-0e2708f4e9e1\",\"name\":\"ams-7\",\"path\":9,\"key\":\"uc_DtxF782j888LJdJR2RdjlHk76Bhl3hrugRElfo2s\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}},{\"id\":\"54fcd8eb-0b29-4cc1-88fa-bf664a8edd5c\",\"name\":\"ams-8\",\"path\":10,\"key\":\"dLCMivkIeFLzUncDjjj9QZOZKTwYaBuGzDidKrHO_hU\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":8443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23832,\"to\":23855}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "phrrjLbbJ4Hb_ZVAxu9Kdzl4EjYJOLbMWbJa-2BD1rwk_pd11DEIs5vxC_J7mo0X6Ij0W_P0hXr5NklwOykvBA"
+      }
+    },
+    {
+      "name": "null in place of an optional setting",
+      "taken": {
+        "gone": false,
+        "relays": [
+          "fra-1"
+        ],
+        "peers": [
+          {
+            "name": "desktop",
+            "accepts": []
+          },
+          {
+            "name": "phone",
+            "accepts": [
+              "22",
+              "tcp:8000-8100"
+            ]
+          }
+        ],
+        "left_out": 0
+      },
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":null,\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "pIB5h0zadugZr7EEg9PoCfJi8r-2aOXQcw5HMJsxsgZg2hGxfLeFzdQWWYWXSbDjNkQvii21EIIm9QZev19DAw"
+      }
+    },
+    {
+      "name": "a changed byte",
+      "refused": "signature",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-2\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "FsPSNpdhLlU4lESH2azj36uqHDssgwtDtQ30s103jSz1U6t5dOECR8xbKh-hwsr1M7DDeGFX8SKAuZJ6ZaOHCw"
+      }
+    },
+    {
+      "name": "another signer",
+      "refused": "signature",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "wSEVPU1Zd0VcV1Llrz7FZQuOTN8xN8iRwWu60I6g18w2aPKv1-LsxbuC_P9DOY0xD23u1-iD7OEYzhiF4YAODA"
+      }
+    },
+    {
+      "name": "ended",
+      "refused": "expires_at",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798354800,\"expires_at\":1798441260,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "Ft_Cozh7fS9ltmQj3XM-26gvwr5aI9ambtywsM8elgKPQ-qgkDBhmQv7DSdAZYsWdZplhidGaSYxi5KzoJ6ADQ"
+      }
+    },
+    {
+      "name": "longer than 30 days",
+      "refused": "expires_at",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1801033201,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "X0709mQtoAE0uz72bCVa1-Vm6dQctZQOkW_b9GcyGBUwknVboUwmZrRbDFpezjRl5eyuiwvapecexmDFDdbtBw"
+      }
+    },
+    {
+      "name": "11 minutes ahead",
+      "refused": "issued_at",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441920,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "cHK3y_E55OjMT_Sn1m0zvl2DDWMQ5Y0nojc0ETyTvZtM_VCmQcqEbbz5OapVQ8DHSWhC0YTGlt98S8ipzHztBw"
+      }
+    },
+    {
+      "name": "older than the one in force",
+      "refused": "issued_at",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798354799,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "Obx6CJIwl4as2KAWnUZFLjvgRa8DOvVb0eHIvUmjlr7m200_N9_Dmfk9VjHfbbn_aG8FSBD8fA9mUOyMs5y4DQ"
+      }
+    },
+    {
+      "name": "gone before the one in force",
+      "refused": "issued_at",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798354799,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\"},\"gone\":true}",
+        "signature": "SjZa7TtX2apbcdt_ip5W-xJdiGUBOki2wr-AMeZ8F6nPpLDQbZBKZusyNvGJ3XzMjxDYzwhXm8WBU7StkSxsCA"
+      }
+    },
+    {
+      "name": "for another device",
+      "refused": "self",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "yEs2Jz-UGhVyPjxIeP2g0JYCifLSYK0_w3IQgluFT68LiZsOzcJZCbpfKJ5Wp5SHkGdFoLlkuqnUYnehIeE-Aw"
+      }
+    },
+    {
+      "name": "for another key of the device",
+      "refused": "self",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "2SwscYL1IyG92EOfVuvDxoA29ffBqGt4DOXuLTNF9DqF7eh475lqdZVAyi6_RjSJcbg-dhZ-GedfN32rm39ZAQ"
+      }
+    },
+    {
+      "name": "of another network",
+      "refused": "network",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"6752e670-c738-43c2-b353-5f7a52845d4e\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "i_xSJtAehTVgB2ODZs7zEp7Q8_BfWZbUYEwNtFTUT54IMZqlXgqerwxbrzDWcKIdURFAW6MHGZw5MJQRFKxQCw"
+      }
+    },
+    {
+      "name": "without the number of junk packets",
+      "refused": "schema",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "OhCLd-UV6HS2FH2Y2D2yOiyC7XwrzZlbU9qmnmgdRbdmiCB0J2MUVyaSk9PHOrjqMV9O0F8J3m7yGaKCQuCRBA"
+      }
+    },
+    {
+      "name": "a name of two labels",
+      "refused": "schema",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop.home\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "brr9FX2g18bbmZx5v5vbT-cshjUvJIN56vsvRJhF3L3E6YPB-eAm-dI_PBdjumCUmX0yVTn2p2RNUJqXDSKDBQ"
+      }
+    },
+    {
+      "name": "an address outside of the mesh",
+      "refused": "schema",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"192.0.2.7\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "yEsUAXGnDMn6XpEb63guaKkGGsjxIVdEfbFtPgS5pN19iOn_rpCTE9449xcadbFmLrFD5Im70k3gR8fuKtiLCQ"
+      }
+    },
+    {
+      "name": "null in place of the peers",
+      "refused": "schema",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"2096251324-2106251324\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":null}",
+        "signature": "OoahAZXLQ_tUs0n6a-YdfFu4UzSb4BXGITmyyRubTvz2Cl09GG7w87kiJ3CObaMASbLfw0Wj0sPZ-cclu_JrCw"
+      }
+    },
+    {
+      "name": "two types of message in one range",
+      "refused": "awg",
+      "answer": {
+        "v": 1,
+        "revision": "0c1d2e3f.7",
+        "map": "{\"v\":1,\"issued_at\":1798441200,\"expires_at\":1799046000,\"network\":{\"id\":\"1df479c5-6d89-4cfa-9c57-c54ec17a391a\"},\"self\":{\"id\":\"aeb6663f-b4d9-4aa9-b4b2-1167d00c3254\",\"name\":\"laptop\",\"key\":\"Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8\",\"ipv4\":\"100.71.18.40\"},\"awg\":{\"jc\":4,\"jmin\":40,\"jmax\":120,\"s1\":31,\"s2\":57,\"s3\":20,\"s4\":16,\"h1\":\"1020325451-1030325451\",\"h2\":\"1020325451-1030325451\",\"h3\":\"3104815901-3114815901\",\"h4\":\"4001200300-4011200300\",\"i1\":\"<r 90>\",\"i2\":\"<rc 24><r 60>\",\"header_protection_key\":\"428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8\"},\"relays\":[{\"id\":\"f55869e9-aae5-4f10-9206-961f4bcc5f2a\",\"name\":\"fra-1\",\"path\":2,\"key\":\"kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y\",\"token\":\"vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM\",\"reality\":{\"address\":\"203.0.113.5\",\"port\":443,\"server_name\":\"www.example.com\",\"public_key\":\"FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg\",\"short_id\":\"6ba85179e30d4fc2\",\"uuid\":\"063a61c3-7635-4a78-af4a-64804a13d619\"},\"watch\":{\"from\":23808,\"to\":23831}}],\"peers\":[{\"id\":\"63dfddd6-225b-4770-9b06-2b3a8a68ff7b\",\"name\":\"desktop\",\"key\":\"TlF290wMX7Rh8BvQIFz9-IBB26LHJxoaY4kEne1Y_kc\",\"ipv4\":\"100.83.4.17\",\"accepts\":[]},{\"id\":\"e1748aa7-84af-4533-bf78-44b4d1c9e967\",\"name\":\"phone\",\"key\":\"8zynkvkTL0_uC47SL0ouXStpM27yE9gPZkYIwSeUum0\",\"ipv4\":\"100.120.9.3\",\"accepts\":[\"22\",\"tcp:8000-8100\"]}]}",
+        "signature": "_g1ZSda6kbz25ePleOvPN4dzv506TpsWla1UvvAz9ROJnLwo4NkV3Q1HfXIuXlY1ZpAJ9Hxw1TsJ0o0TtfJ5BQ"
+      }
+    }
+  ]
+}

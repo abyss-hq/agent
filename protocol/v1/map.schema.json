@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: the map of a device",
+  "description": "The answer `200` of `GET /api/node/v1/devices/map`: whom a device of a mesh knows, what they may open on it, and the relays between them. The text in `map` is a `#/$defs/DeviceMap`, or a `#/$defs/DeviceGone` when the device is no longer in the network.",
+  "$ref": "#/$defs/DeviceMapAnswer",
+  "$defs": {
+    "DeviceMapAnswer": {
+      "description": "A signed map. What is signed are the bytes of `abyss-map-v1`, a line feed and the text of `map` in UTF-8, so there is no canonical form of the JSON in it, and whoever stores or carries a map keeps the text as it is.",
+      "type": "object",
+      "required": ["v", "revision", "map", "signature"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "revision": {
+          "description": "Sent back as `after`. It is not signed: it only tells the panel which map the device has.",
+          "$ref": "config.schema.json#/$defs/ConfigRevision"
+        },
+        "map": { "description": "At most 2 MiB.", "type": "string", "maxLength": 2097152 },
+        "signature": {
+          "description": "Ed25519, with the key that the device got as `signer` when it joined: 64 bytes in base64url without padding, the unused bits zero.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      }
+    },
+    "DeviceMap": {
+      "description": "Everything a device needs. It takes a map if the signature is right, `network.id`, `self.id` and `self.key` are its own, `issued_at` is not before that of the map in force and at most 10 minutes ahead of its clock, `expires_at` is ahead and at most 30 days after `issued_at`, and all outside of `relays` and `peers` fits this schema. A relay or a peer that does not fit is left out and the rest applies.",
+      "type": "object",
+      "required": ["v", "issued_at", "expires_at", "network", "self", "awg", "relays", "peers"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "issued_at": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "expires_at": {
+          "description": "From then on the device talks to nobody until it gets another map. The panel gives 7 days.",
+          "$ref": "common.schema.json#/$defs/UnixSeconds"
+        },
+        "network": { "$ref": "#/$defs/DeviceMapNetwork" },
+        "self": { "$ref": "#/$defs/DeviceMapSelf" },
+        "awg": { "x-go-name": "AWG", "$ref": "#/$defs/DeviceMapAwg" },
+        "relays": {
+          "description": "Empty while the network has no relay that is ready.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceMapRelay" },
+          "maxItems": 8
+        },
+        "peers": {
+          "description": "The devices this one may reach, or that may reach it, sorted by `id`; never itself.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceMapPeer" },
+          "maxItems": 999
+        }
+      }
+    },
+    "DeviceGone": {
+      "description": "The last map: the device was removed, or its network was. It is signed and checked like every other, but for the key and the end. The device keeps it, closes everything and stops.",
+      "type": "object",
+      "required": ["v", "issued_at", "network", "self", "gone"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "issued_at": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "network": { "$ref": "#/$defs/DeviceMapNetwork" },
+        "self": { "$ref": "#/$defs/DeviceGoneSelf" },
+        "gone": { "const": true }
+      }
+    },
+    "DeviceMapNetwork": {
+      "description": "The network, by its id alone: a new name does not make a new map.",
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "$ref": "common.schema.json#/$defs/NetworkId" } }
+    },
+    "DeviceMapSelf": {
+      "description": "The device the map is for.",
+      "type": "object",
+      "required": ["id", "name", "key", "ipv4"],
+      "properties": {
+        "id": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
+        "key": { "description": "Its WireGuard public key.", "$ref": "common.schema.json#/$defs/Bytes32" },
+        "ipv4": { "$ref": "common.schema.json#/$defs/MeshIpv4" }
+      }
+    },
+    "DeviceGoneSelf": {
+      "description": "The device that is gone.",
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "$ref": "config.schema.json#/$defs/DeviceId" } }
+    },
+    "DeviceMapAwg": {
+      "description": "The settings of AmneziaWG, the same on every device of a network, in the names of its own configuration. The lengths that follow from `s1` to `s4` must tell the kinds of messages apart, and the ranges `h1` to `h4` must neither meet each other nor hold 1 to 4.",
+      "x-go-name": "DeviceMapAWG",
+      "type": "object",
+      "required": [
+        "jc",
+        "jmin",
+        "jmax",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "i1",
+        "header_protection_key"
+      ],
+      "properties": {
+        "jc": {
+          "description": "How many junk packets go before a handshake.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "x-go-type": "int"
+        },
+        "jmin": { "$ref": "#/$defs/AwgJunkLength" },
+        "jmax": { "$ref": "#/$defs/AwgJunkLength" },
+        "s1": { "$ref": "#/$defs/AwgPrefix" },
+        "s2": { "$ref": "#/$defs/AwgPrefix" },
+        "s3": { "$ref": "#/$defs/AwgPrefix" },
+        "s4": { "$ref": "common.schema.json#/$defs/AwgS4" },
+        "h1": { "$ref": "#/$defs/AwgTypeRange" },
+        "h2": { "$ref": "#/$defs/AwgTypeRange" },
+        "h3": { "$ref": "#/$defs/AwgTypeRange" },
+        "h4": { "$ref": "#/$defs/AwgTypeRange" },
+        "i1": { "$ref": "#/$defs/AwgPacket" },
+        "i2": { "$ref": "#/$defs/AwgPacket" },
+        "i3": { "$ref": "#/$defs/AwgPacket" },
+        "i4": { "$ref": "#/$defs/AwgPacket" },
+        "i5": { "$ref": "#/$defs/AwgPacket" },
+        "header_protection_key": {
+          "description": "32 bytes, not all zero.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "AwgJunkLength": {
+      "description": "The shortest and the longest junk packet.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1280,
+      "x-go-type": "int"
+    },
+    "AwgPrefix": {
+      "description": "How many random bytes go in front of a message of the handshake.",
+      "type": "integer",
+      "minimum": 12,
+      "maximum": 64,
+      "x-go-type": "int"
+    },
+    "AwgTypeRange": {
+      "description": "The numbers that stand for one type of message, from the first to the last, each of 32 bits.",
+      "type": "string",
+      "pattern": "^[0-9]{1,10}-[0-9]{1,10}$"
+    },
+    "AwgPacket": {
+      "description": "A packet that goes before a handshake: random bytes `<r N>`, letters `<rc N>` or digits `<rd N>`, together at most 1280. Nothing in it is the same twice.",
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(<(r|rc|rd) [1-9][0-9]{0,3}>)+$"
+    },
+    "DeviceMapRelay": {
+      "description": "A relay as its devices see it.",
+      "type": "object",
+      "required": ["id", "name", "path", "key", "token", "reality", "watch"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
+        "path": {
+          "description": "The number of the way over this relay, the same on both of its ends. 1 is the direct way.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 250,
+          "x-go-type": "int"
+        },
+        "key": {
+          "description": "The X25519 public key with which devices register, not that of REALITY.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "token": { "$ref": "common.schema.json#/$defs/Bytes32" },
+        "reality": { "$ref": "#/$defs/DeviceMapReality" },
+        "watch": { "$ref": "common.schema.json#/$defs/WatchPorts" },
+        "entrances": {
+          "description": "TCP forwarders to try after the relay itself, in order. The REALITY credentials and the IPv4 address for UDP probes are always the relay's.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceMapEntrance" },
+          "maxItems": 64
+        }
+      }
+    },
+    "DeviceMapEntrance": {
+      "description": "The public TCP endpoint of a forwarder leading to this relay.",
+      "type": "object",
+      "required": ["address", "port"],
+      "properties": {
+        "address": { "$ref": "config.schema.json#/$defs/NodeAddress" },
+        "port": { "$ref": "common.schema.json#/$defs/Port" }
+      }
+    },
+    "DeviceMapReality": {
+      "description": "How to reach the VLESS + REALITY inbound of a relay.",
+      "type": "object",
+      "required": ["address", "port", "server_name", "public_key", "short_id", "uuid"],
+      "properties": {
+        "address": {
+          "description": "An IPv4 address and never a name: the watch ports are at the same one.",
+          "type": "string",
+          "format": "ipv4",
+          "pattern": "^[0-9.]+$"
+        },
+        "port": { "$ref": "common.schema.json#/$defs/Port" },
+        "server_name": { "$ref": "config.schema.json#/$defs/DnsName" },
+        "public_key": { "$ref": "common.schema.json#/$defs/Bytes32" },
+        "short_id": { "$ref": "config.schema.json#/$defs/ShortId" },
+        "uuid": { "$ref": "config.schema.json#/$defs/VlessUuid" }
+      }
+    },
+    "DeviceMapPeer": {
+      "description": "Another device.",
+      "type": "object",
+      "required": ["id", "name", "key", "ipv4", "accepts"],
+      "properties": {
+        "id": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
+        "key": { "description": "Its WireGuard public key.", "$ref": "common.schema.json#/$defs/Bytes32" },
+        "ipv4": { "$ref": "common.schema.json#/$defs/MeshIpv4" },
+        "accepts": {
+          "description": "What this peer may open on the device the map is for. Empty: nothing, but the device may open something there. A rule that the agent does not know opens nothing.",
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/PortRule" },
+          "maxItems": 256,
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

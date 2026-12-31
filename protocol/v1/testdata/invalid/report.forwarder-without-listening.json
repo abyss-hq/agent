@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "node_id": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+  "boot_id": "1e2d3c4b-5a69-4788-9a6b-5c4d3e2f1a0b",
+  "seq": 3,
+  "from": 1796400060,
+  "to": 1796400120,
+  "users": [],
+  "traffic": {
+    "up": 52428800,
+    "down": 1073741824
+  },
+  "online": 37,
+  "generation": 43,
+  "version": "abyssd/0.2.0 xray/26.11.9",
+  "inbound": {}
+}

@@ -1,0 +1,574 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: the config snapshot",
+  "description": "The answer `200` of `GET /api/node/v1/config`: what a machine has to serve now.",
+  "$ref": "#/$defs/NodeConfigSnapshot",
+  "$defs": {
+    "NodeConfigSnapshot": {
+      "description": "The full configuration of a machine. A machine outside a network has `node: null`. A change in the network advances `generation`. The list of served devices, sorted by id, is in `users` or `protected_users`. Only enabled exit nodes serve VPN users. With another `node.id` the agent stops serving, reports the last deltas under the old id and starts afresh.",
+      "x-go-name": "Snapshot",
+      "type": "object",
+      "required": ["v", "revision", "generation", "node", "users", "report_interval_sec"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "revision": { "$ref": "#/$defs/ConfigRevision" },
+        "generation": {
+          "description": "Positive, strictly increasing per network; 0 when `node` is null. Another network has its own count, so a moved machine can meet a lower or an equal one.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "node": {
+          "description": "null: the machine is in no network (never added to one, or its node was deleted). The agent serves nobody and waits.",
+          "anyOf": [{ "$ref": "#/$defs/NodeConfigNode" }, { "type": "null" }]
+        },
+        "users": { "type": "array", "items": { "$ref": "#/$defs/NodeUser" }, "maxItems": 20000 },
+        "protected_users": {
+          "description": "Replaces users when the primary VPN listener is paused or any device is denied direct access. In this case users is empty, so an older binary reading the same snapshot serves nobody.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeUser" },
+          "maxItems": 20000
+        },
+        "report_interval_sec": {
+          "description": "Seconds between two reports.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "x-go-type": "int"
+        }
+      }
+    },
+    "ConfigRevision": {
+      "description": "Names a snapshot of one machine. Opaque: the agent sends the one it has back as `after` and never interprets it. It differs whenever the snapshot does, also between two networks with the same `generation`.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+    },
+    "NodeConfigNode": {
+      "description": "The node itself. One with a single role is told by `role`: an exit node has `inbound`, a forwarder has `forward`, a relay has `relay`, an edge has `edge`. One with several has `roles` in its place. A machine gets a role only after its report has named it in `roles`, and several at once only after a report with `by_role`.",
+      "x-go-name": "SnapshotNode",
+      "oneOf": [
+        { "$ref": "#/$defs/NodeConfigExitNode" },
+        { "$ref": "#/$defs/NodeConfigForwarder" },
+        { "$ref": "#/$defs/NodeConfigRelay" },
+        { "$ref": "#/$defs/NodeConfigEdge" },
+        { "$ref": "#/$defs/NodeConfigSeveral" }
+      ]
+    },
+    "NodeConfigExitNode": {
+      "description": "An exit node serves devices on its VLESS + REALITY and Hysteria 2 listeners.",
+      "type": "object",
+      "required": ["id", "role", "status", "inbound"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "role": { "const": "exit_node" },
+        "status": { "$ref": "#/$defs/NodeStatus" },
+        "inbound": { "description": "An exit node only.", "$ref": "#/$defs/NodeInbound" }
+      }
+    },
+    "NodeConfigForwarder": {
+      "description": "A forwarder passes TCP to an exit node or a relay and UDP to an exit node. It needs no user credentials.",
+      "type": "object",
+      "required": ["id", "role", "status", "forward"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "role": { "const": "forwarder" },
+        "status": { "$ref": "#/$defs/NodeStatus" },
+        "forward": {
+          "description": "The primary TCP path, null if absent or unavailable.",
+          "anyOf": [{ "$ref": "#/$defs/NodeForward" }, { "type": "null" }]
+        },
+        "forwards": { "$ref": "#/$defs/NodeForwards" }
+      }
+    },
+    "NodeConfigRelay": {
+      "description": "A relay of a mesh: it passes packets between the devices it is told. It cannot read them, and serves no users.",
+      "type": "object",
+      "required": ["id", "role", "status", "relay"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "role": { "const": "relay" },
+        "status": { "$ref": "#/$defs/NodeStatus" },
+        "relay": { "description": "A relay only.", "$ref": "#/$defs/NodeRelay" }
+      }
+    },
+    "NodeConfigEdge": {
+      "description": "A node that opens the links of its network and does nothing else.",
+      "type": "object",
+      "required": ["id", "role", "status", "edge"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "role": { "const": "edge" },
+        "status": { "$ref": "#/$defs/NodeStatus" },
+        "edge": { "description": "An edge only.", "$ref": "#/$defs/NodeEdge" }
+      }
+    },
+    "NodeConfigSeveral": {
+      "description": "Each role has the settings it has alone. The primary VPN listener and the relay share REALITY with the same `port`, `server_names`, `short_ids` and `target`. The VLESS UUID distinguishes a computer from a VPN app. Forwarding paths have ports of their own. An edge shares TCP port 443 with any other role.",
+      "type": "object",
+      "required": ["id", "roles", "status"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NodeId" },
+        "status": { "$ref": "#/$defs/NodeStatus" },
+        "inbound": { "$ref": "#/$defs/NodeInbound" },
+        "forward": { "anyOf": [{ "$ref": "#/$defs/NodeForward" }, { "type": "null" }] },
+        "forwards": { "$ref": "#/$defs/NodeForwards" },
+        "relay": { "$ref": "#/$defs/NodeRelay" },
+        "edge": { "$ref": "#/$defs/NodeEdge" },
+        "roles": {
+          "description": "Only of a node with several.",
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/NodeRole" },
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true
+        }
+      }
+    },
+    "NodeEdge": {
+      "description": "Where the links of the members are opened, `https://<host>/s/…`, always on TCP port 443. A TLS connection whose name (SNI) is one of `hosts` is the agent's own: it has a certificate for the name and answers with what `POST /links` says. Every other connection on 443 goes where it would go without this role, byte for byte.",
+      "x-go-name": "Edge",
+      "type": "object",
+      "required": ["hosts"],
+      "properties": {
+        "hosts": {
+          "description": "The domains whose DNS record leads to this node by now. For these alone the agent asks for a certificate (ACME, `tls-alpn-01`), and only here. Empty while there is none. A change restarts nothing.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DnsName" },
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      }
+    },
+    "NodeStatus": {
+      "description": "`draining` is served like `active`; a `disabled` node serves nobody and closes every connection.",
+      "type": "string",
+      "enum": ["active", "draining", "disabled"]
+    },
+    "NodeInbound": {
+      "description": "An exit node's primary VLESS + REALITY listener, optional additional listeners, and their shared access and outbound settings.",
+      "x-go-name": "Inbound",
+      "type": "object",
+      "required": [
+        "port",
+        "server_names",
+        "short_ids",
+        "target",
+        "max_time_diff_sec",
+        "transport",
+        "outbound",
+        "entries"
+      ],
+      "properties": {
+        "port": { "$ref": "common.schema.json#/$defs/Port" },
+        "server_names": { "$ref": "#/$defs/ServerNames" },
+        "short_ids": { "$ref": "#/$defs/ShortIds" },
+        "target": { "$ref": "#/$defs/RealityTarget" },
+        "max_time_diff_sec": { "$ref": "#/$defs/MaxTimeDiffSec" },
+        "transport": { "$ref": "#/$defs/NodeTransport" },
+        "paused": {
+          "description": "Stop the primary VLESS listener. Any relay, edge and other profiles stay enabled.",
+          "type": "boolean"
+        },
+        "profiles": {
+          "description": "Additional VPN listeners with the same users, outbound, access rules and, for VLESS, REALITY credentials.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeProfile" },
+          "maxItems": 15
+        },
+        "direct_blocked": {
+          "description": "Devices denied access from any source outside the listed entrances, on every VPN listener.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceId" },
+          "maxItems": 20000
+        },
+        "outbound": { "$ref": "#/$defs/NodeOutbound" },
+        "entries": {
+          "description": "The forwarders in front of this exit node, each `node_id` once. Always an array, empty without any. A change never restarts the instance.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeEntry" },
+          "maxItems": 64
+        }
+      }
+    },
+    "NodeProfileId": {
+      "description": "Stable listener id, unique on this node. primary and forward name the two original listeners.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "NodeProfile": {
+      "x-go-name": "Profile",
+      "type": "object",
+      "required": ["id", "port", "transport"],
+      "properties": {
+        "id": { "$ref": "#/$defs/NodeProfileId" },
+        "port": { "$ref": "common.schema.json#/$defs/Port" },
+        "transport": { "$ref": "#/$defs/NodeProfileTransport" }
+      }
+    },
+    "NodeProfileTransport": {
+      "x-go-name": "ProfileTransport",
+      "oneOf": [
+        { "$ref": "#/$defs/NodeTransportTcp" },
+        { "$ref": "#/$defs/NodeTransportXhttp" },
+        { "$ref": "#/$defs/NodeTransportGrpc" },
+        { "$ref": "#/$defs/NodeTransportHysteria2" }
+      ]
+    },
+    "NodeTransportHysteria2": {
+      "description": "Hysteria2 for VPN applications over QUIC, with TLS. By default the node shows the certificate it made for itself, whatever name a client asks for. An application knows it by the hashes in `inbound.certificate` of the report.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "hysteria2" },
+        "server_name": {
+          "description": "Serve under this name alone, with a certificate that the agent obtains for it on TCP 443.",
+          "$ref": "#/$defs/DnsName"
+        }
+      }
+    },
+    "MaxTimeDiffSec": {
+      "description": "How far the clock of a client may be from the node's, in seconds; 0: it is not looked at.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400,
+      "x-go-type": "int"
+    },
+    "NodeTransport": {
+      "description": "What carries VLESS inside REALITY, by `type`.",
+      "x-go-name": "Transport",
+      "oneOf": [
+        { "$ref": "#/$defs/NodeTransportTcp" },
+        { "$ref": "#/$defs/NodeTransportXhttp" },
+        { "$ref": "#/$defs/NodeTransportGrpc" }
+      ]
+    },
+    "NodeTransportTcp": {
+      "description": "A TCP stream with the flow `xtls-rprx-vision`. No other transport has a flow.",
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "const": "tcp" } }
+    },
+    "NodeTransportXhttp": {
+      "description": "HTTP requests under `path`. In the mode `auto` the node takes every mode a client comes with.",
+      "type": "object",
+      "required": ["type", "path", "mode"],
+      "properties": {
+        "type": { "const": "xhttp" },
+        "path": { "description": "Of `xhttp` only.", "$ref": "#/$defs/HttpPath" },
+        "mode": { "description": "Of `xhttp` only.", "$ref": "#/$defs/XhttpMode" }
+      }
+    },
+    "NodeTransportGrpc": {
+      "description": "gRPC streams of the service `service_name`.",
+      "type": "object",
+      "required": ["type", "service_name"],
+      "properties": {
+        "type": { "const": "grpc" },
+        "service_name": { "description": "Of `grpc` only.", "$ref": "#/$defs/GrpcServiceName" }
+      }
+    },
+    "HttpPath": {
+      "description": "The path XHTTP requests go to: `/` and up to 127 letters, digits or `. _ ~ / -`.",
+      "type": "string",
+      "pattern": "^/[A-Za-z0-9._~/-]{0,127}$"
+    },
+    "XhttpMode": {
+      "type": "string",
+      "enum": ["auto", "packet-up", "stream-up", "stream-one"]
+    },
+    "GrpcServiceName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "NodeOutbound": {
+      "description": "How an exit node connects to the internet for its users.",
+      "x-go-name": "Outbound",
+      "type": "object",
+      "required": ["ip_version", "dns", "block_torrents", "block_mail"],
+      "properties": {
+        "ip_version": { "$ref": "#/$defs/IpVersion" },
+        "dns": {
+          "description": "The DNS servers for names that clients send, in order. Empty: the ones of the machine.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DnsServer" },
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "block_torrents": { "description": "Refuse connections that are recognised as BitTorrent.", "type": "boolean" },
+        "block_mail": { "description": "Refuse TCP connections to port 25.", "type": "boolean" },
+        "site_rules": {
+          "description": "Which sites a user reaches, by their names: the name a client asks for, or the one in the first bytes of a connection to an address (TLS, HTTP, QUIC). The first rule that is for the device and has the name decides; without one the connection passes, and so does every one while this is absent or empty. A DNS query to port 53 passes, and the computers of a relay are not concerned. All rules together have at most 50 000 names, those in `exact` among them, and 8 different lists. A change never restarts the instance and closes no connection.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeSiteRule" },
+          "maxItems": 64
+        }
+      }
+    },
+    "NodeSiteRule": {
+      "description": "One rule. It has `names`, `exact` and `lists`, or one or two of them; `names` and `exact` are at most 20 000 together.",
+      "x-go-name": "SiteRule",
+      "anyOf": [
+        { "$ref": "#/$defs/NodeSiteRuleOfNames" },
+        { "$ref": "#/$defs/NodeSiteRuleOfExact" },
+        { "$ref": "#/$defs/NodeSiteRuleOfLists" }
+      ]
+    },
+    "NodeSiteRuleOfNames": {
+      "description": "A rule with `names`, and maybe more.",
+      "type": "object",
+      "required": ["to", "names"],
+      "properties": {
+        "to": { "$ref": "#/$defs/SiteRuleTo" },
+        "names": { "$ref": "#/$defs/SiteRuleNames" },
+        "exact": { "$ref": "#/$defs/SiteRuleExact" },
+        "lists": { "$ref": "#/$defs/SiteRuleLists" },
+        "devices": { "$ref": "#/$defs/SiteRuleDevices" }
+      }
+    },
+    "NodeSiteRuleOfExact": {
+      "description": "A rule with `exact`, and maybe more.",
+      "type": "object",
+      "required": ["to", "exact"],
+      "properties": {
+        "to": { "$ref": "#/$defs/SiteRuleTo" },
+        "names": { "$ref": "#/$defs/SiteRuleNames" },
+        "exact": { "$ref": "#/$defs/SiteRuleExact" },
+        "lists": { "$ref": "#/$defs/SiteRuleLists" },
+        "devices": { "$ref": "#/$defs/SiteRuleDevices" }
+      }
+    },
+    "NodeSiteRuleOfLists": {
+      "description": "A rule with `lists`, and maybe more.",
+      "type": "object",
+      "required": ["to", "lists"],
+      "properties": {
+        "to": { "$ref": "#/$defs/SiteRuleTo" },
+        "names": { "$ref": "#/$defs/SiteRuleNames" },
+        "exact": { "$ref": "#/$defs/SiteRuleExact" },
+        "lists": { "$ref": "#/$defs/SiteRuleLists" },
+        "devices": { "$ref": "#/$defs/SiteRuleDevices" }
+      }
+    },
+    "SiteRuleTo": {
+      "description": "What becomes of a connection.",
+      "type": "string",
+      "enum": ["allow", "refuse"]
+    },
+    "SiteRuleNames": {
+      "description": "Each with everything below it.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/SiteName" },
+      "maxItems": 20000
+    },
+    "SiteRuleExact": {
+      "description": "Each alone, without what is below it.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/SiteName" },
+      "maxItems": 20000
+    },
+    "SiteRuleLists": {
+      "description": "Block lists, which the agent loads itself, at once and then every day. It keeps one copy of each, serves its users also while it has none, and deletes that of a list that no rule has any more. An exception in a list (`@@`) means that this list does not have the name.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/BlockListUrl" },
+      "maxItems": 8
+    },
+    "SiteRuleDevices": {
+      "description": "Whom the rule is for: the `id` of `users`. Absent: everybody. Empty: nobody. One that is not in `users` is no mistake.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/DeviceId" },
+      "maxItems": 20000
+    },
+    "SiteName": {
+      "description": "A lower-case DNS name of at most 253 characters. One label is a whole zone, such as `com`.",
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "BlockListUrl": {
+      "description": "Where a block list is, over `https://` alone: rules of ad blockers that say a whole name (`||name^`, and `@@||name^` for an exception), or a hosts file. The agent leaves out every other line, and names of a single label such as `com`.",
+      "type": "string",
+      "maxLength": 2048,
+      "format": "uri",
+      "pattern": "^https://([a-z0-9-]+\\.)+[a-z][a-z0-9-]*(:[1-9][0-9]{0,4})?/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$"
+    },
+    "IpVersion": {
+      "description": "Which address of a name is taken. `prefer_*`: the other one where the name has none; `ipv4` and `ipv6`: that one or none. `auto`: as the machine does it.",
+      "type": "string",
+      "enum": ["auto", "prefer_ipv4", "prefer_ipv6", "ipv4", "ipv6"]
+    },
+    "DnsServer": {
+      "description": "An IP address, or the `https://` URL of a DNS-over-HTTPS server.",
+      "type": "string",
+      "maxLength": 253,
+      "anyOf": [
+        { "$ref": "#/$defs/IpAddress" },
+        { "format": "uri", "pattern": "^https://([a-z0-9-]+\\.)+[a-z][a-z0-9-]*(/[A-Za-z0-9._~/-]*)?$" }
+      ]
+    },
+    "NodeEntry": {
+      "description": "One forwarder in front of this exit node. Connections from addresses outside the list of entrances are direct. An address shared by several entrances counts for the first, with blocks from all of them.",
+      "x-go-name": "Entry",
+      "type": "object",
+      "required": ["node_id", "addresses", "blocked"],
+      "properties": {
+        "node_id": { "description": "The forwarder's node.", "$ref": "common.schema.json#/$defs/NodeId" },
+        "addresses": {
+          "description": "The addresses its connections come from, as the exit node sees them.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/IpAddress" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "blocked": {
+          "description": "Sorted device ids denied access on this path. The agent closes open streams and refuses new connections on the affected source addresses.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceId" },
+          "maxItems": 20000,
+          "uniqueItems": true
+        }
+      }
+    },
+    "IpAddress": {
+      "description": "An IPv4 address, or an IPv6 address in lower case without brackets or a zone. No port.",
+      "type": "string",
+      "anyOf": [{ "format": "ipv4", "pattern": "^[0-9.]+$" }, { "format": "ipv6", "pattern": "^[0-9a-f:]+$" }]
+    },
+    "NodeRelay": {
+      "description": "What a relay listens on and for whom. Devices reach it with VLESS + REALITY and prove their WireGuard key inside, so who may connect is `devices` alone; `uuid` and `token` are the same for the whole network.",
+      "x-go-name": "Relay",
+      "type": "object",
+      "required": ["port", "server_names", "short_ids", "target", "uuid", "token", "watch", "s4", "devices"],
+      "properties": {
+        "port": { "description": "The TCP port devices dial.", "$ref": "common.schema.json#/$defs/Port" },
+        "server_names": { "$ref": "#/$defs/ServerNames" },
+        "short_ids": { "$ref": "#/$defs/ShortIds" },
+        "target": { "$ref": "#/$defs/RealityTarget" },
+        "uuid": { "$ref": "#/$defs/VlessUuid" },
+        "token": {
+          "description": "What a device has to know to register, besides its key.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "watch": { "$ref": "common.schema.json#/$defs/WatchPorts" },
+        "s4": { "$ref": "common.schema.json#/$defs/AwgS4" },
+        "devices": {
+          "description": "The devices that may use the relay, sorted by `id`: those of members in status `active` or `on_hold`. A change never restarts anything: who is gone loses the connection, the others keep theirs.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeRelayDevice" },
+          "maxItems": 1000
+        }
+      }
+    },
+    "NodeRelayDevice": {
+      "description": "One device that may use a relay.",
+      "x-go-name": "RelayDevice",
+      "type": "object",
+      "required": ["id", "key"],
+      "properties": {
+        "id": { "$ref": "#/$defs/DeviceId" },
+        "key": { "description": "Its WireGuard public key.", "$ref": "common.schema.json#/$defs/Bytes32" }
+      }
+    },
+    "NodeForward": {
+      "description": "What a forwarder listens on and where it sends every connection.",
+      "x-go-name": "Forward",
+      "type": "object",
+      "required": ["port", "upstream"],
+      "properties": {
+        "port": { "description": "The TCP port clients dial.", "$ref": "common.schema.json#/$defs/Port" },
+        "upstream": { "$ref": "#/$defs/NodeUpstream" }
+      }
+    },
+    "NodeForwards": {
+      "description": "Additional fixed forwarding paths. A primary UDP path belongs here as forward with the legacy forward field null.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/NodeForwardPath" },
+      "maxItems": 16
+    },
+    "NodeForwardPath": {
+      "x-go-name": "ForwardPath",
+      "type": "object",
+      "required": ["id", "network", "port", "upstream"],
+      "properties": {
+        "id": { "$ref": "#/$defs/NodeProfileId" },
+        "network": { "type": "string", "enum": ["tcp", "udp"] },
+        "port": { "$ref": "common.schema.json#/$defs/Port" },
+        "upstream": { "$ref": "#/$defs/NodeUpstream" }
+      }
+    },
+    "NodeUpstream": {
+      "description": "The address and port of the exit node or relay behind a forwarder.",
+      "x-go-name": "Upstream",
+      "type": "object",
+      "required": ["address", "port"],
+      "properties": {
+        "address": { "$ref": "#/$defs/NodeAddress" },
+        "port": { "$ref": "common.schema.json#/$defs/Port" }
+      }
+    },
+    "NodeUser": {
+      "description": "One served device of a member. `id` is the id of the device, not of the member: the only user identifier a node logs or reports, and the \"email\" of the Xray user. `expires_at` is null, or the moment after which the node stops serving the user by its own clock.",
+      "x-go-name": "User",
+      "type": "object",
+      "required": ["id", "uuid", "expires_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/DeviceId" },
+        "uuid": { "$ref": "#/$defs/VlessUuid" },
+        "password": {
+          "description": "Independent credential for Hysteria2, required for each device when such a listener is enabled. 32 bytes encoded as unpadded base64url.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "expires_at": { "anyOf": [{ "$ref": "common.schema.json#/$defs/UnixSeconds" }, { "type": "null" }] }
+      }
+    },
+    "DeviceId": {
+      "description": "The id of a device of a member.",
+      "$ref": "common.schema.json#/$defs/Uuid",
+      "x-ts-ref": "./Ids.ts#DeviceId"
+    },
+    "VlessUuid": {
+      "description": "A VLESS user id: a UUID in lower-case canonical form.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "DnsName": {
+      "description": "A lower-case DNS name of two or more labels, at most 253 characters.",
+      "type": "string",
+      "maxLength": 253,
+      "format": "hostname",
+      "pattern": "^([a-z0-9-]+\\.)+[a-z][a-z0-9-]*$"
+    },
+    "ServerNames": {
+      "description": "The REALITY server names (SNI) an exit node accepts.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/DnsName" },
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "ShortId": {
+      "description": "A REALITY short id: 0 to 16 lower-case hex digits, an even number of them.",
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{2}){0,8}$"
+    },
+    "ShortIds": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ShortId" },
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true
+    },
+    "RealityTarget": {
+      "description": "The REALITY target, `host:port`: a DNS name, an IPv4 address or a bracketed IPv6 address, and a port. The format `host-port` is not one of JSON Schema: it says that both parts have to be right.",
+      "type": "string",
+      "maxLength": 261,
+      "format": "host-port",
+      "pattern": "^(([a-z0-9-]+\\.)+[a-z][a-z0-9-]*|[0-9.]+|\\[[0-9a-f:]+\\]):[1-9][0-9]{0,4}$"
+    },
+    "NodeAddress": {
+      "description": "What clients dial: a DNS name, an IPv4 address or an IPv6 address (lower case, no brackets).",
+      "type": "string",
+      "anyOf": [{ "$ref": "#/$defs/DnsName" }, { "$ref": "#/$defs/IpAddress" }]
+    }
+  }
+}

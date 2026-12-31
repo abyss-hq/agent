@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "revision": "r-43",
+  "generation": 43,
+  "node": {
+    "id": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+    "role": "forwarder",
+    "status": "active",
+    "inbound": {
+      "port": 443,
+      "server_names": [
+        "www.example.com"
+      ],
+      "short_ids": [
+        "6ba85179e30d4fc2"
+      ],
+      "target": "www.example.com:443",
+      "max_time_diff_sec": 0,
+      "transport": {
+        "type": "tcp"
+      },
+      "outbound": {
+        "ip_version": "auto",
+        "dns": [],
+        "block_torrents": false,
+        "block_mail": true
+      },
+      "entries": []
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

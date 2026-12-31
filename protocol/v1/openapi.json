@@ -1,0 +1,329 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Abyss node API",
+    "version": "1",
+    "description": "The channel between the agent of a machine (`abyssd`) and the backend: HTTPS with JSON bodies except for RFC 8628 form requests. The agent enrolls once, with a join key of an account or with a device code that somebody approved in the panel, then long-polls what its machine has to serve and posts a usage and health report every `report_interval_sec`. A node is the machine's membership in one network: the backend assigns, changes and removes it through the configuration, without another enrollment. A device of a mesh is no machine: it joins with a code of its own under `/devices`, gets a bearer of its own and long-polls a signed map there. Both sides ignore unknown JSON fields. All times are unix seconds. The code and token endpoints send JSON on `400`. Other errors have empty bodies. The bodies are defined by the JSON Schema files next to this document."
+  },
+  "servers": [{ "url": "/api/node/v1", "description": "Relative to the node API base URL (the `url` of a join key)." }],
+  "security": [{ "machineBearer": [] }],
+  "paths": {
+    "/config": {
+      "get": {
+        "operationId": "getConfig",
+        "summary": "The machine's configuration snapshot, by long-poll",
+        "description": "Without `after` the backend answers at once. Otherwise it answers `200` as soon as the `revision` of the machine's snapshot differs from `after`, and `204` when it stays the same for up to 25 s. The agent compares nothing: it applies whatever snapshot it gets, also one with a lower or an equal `generation` (another network, a restored database). On process start it asks without `after`, whatever snapshot it has cached. A machine that is in no network gets a snapshot with `node: null`; so does one whose node was deleted. A `204` that arrives in less than 5 s (a draining backend) is followed by a pause of at least 1 s.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The `revision` of the snapshot the agent has; absent while it has none.",
+            "schema": { "$ref": "config.schema.json#/$defs/ConfigRevision" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The snapshot.",
+            "content": {
+              "application/json": { "schema": { "$ref": "config.schema.json#/$defs/NodeConfigSnapshot" } }
+            }
+          },
+          "204": { "description": "Nothing newer than `after` within the hold, or the backend is draining." },
+          "400": { "description": "`after` is not a revision." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "410": { "$ref": "#/components/responses/Gone" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/report": {
+      "post": {
+        "operationId": "postReport",
+        "summary": "A usage and health report",
+        "description": "The backend applies a report iff its `seq` is greater than the last applied `seq` of `(machine, boot_id)` and answers `204` either way. The agent resends the same body under the same `seq` until it gets `204` or a refusal (`400`, `413`, `422`), then continues with `seq + 1`; `410` stops the agent. Any other answer (also `403` or `404`, which usually come from a proxy in front of the backend) keeps the deltas for a retry. An agent with nothing to report, or in no network, still posts every interval. After a move the agent sends what it still holds of the old node once, under the old `node_id`, and gives up on it if that fails: the backend books it on that node, or answers `204` and drops it when the node is gone.",
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 MiB.",
+          "content": {
+            "application/json": { "schema": { "$ref": "report.schema.json#/$defs/NodeReport" } }
+          }
+        },
+        "responses": {
+          "204": { "description": "Applied, or a replayed `seq` that changed nothing." },
+          "400": {
+            "description": "Malformed: the agent logs, drops this report's deltas and continues with `seq + 1`."
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "410": { "$ref": "#/components/responses/Gone" },
+          "413": { "description": "The body is over 4 MiB: treated like `400`." },
+          "422": {
+            "description": "Read and refused for good: treated like `400`. The backend itself does not send it."
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/links": {
+      "post": {
+        "operationId": "openLink",
+        "summary": "A link that somebody opened on a domain of the node",
+        "description": "Only for an `edge`. The answer is meant for the client, whatever its `status`; it says nothing about the agent. When the backend does not answer, or with anything but `200`, the client gets `503` with `Retry-After` and an empty body. Nobody retries: the client does.",
+        "requestBody": {
+          "required": true,
+          "description": "At most 160 KiB.",
+          "content": { "application/json": { "schema": { "$ref": "links.schema.json#/$defs/LinkRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "What the client gets.",
+            "content": { "application/json": { "schema": { "$ref": "links.schema.json#/$defs/LinkAnswer" } } }
+          },
+          "400": { "description": "Malformed." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "description": "The machine serves no link on this `host`, by now or at all." },
+          "410": { "$ref": "#/components/responses/Gone" },
+          "413": { "description": "The body is over 160 KiB." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/enroll": {
+      "post": {
+        "operationId": "enroll",
+        "summary": "Redeem a join key for the machine's bearer",
+        "description": "No `Authorization`. The backend finds the machine by `install_id` within the account of the key and makes one when there is none, so a repeated request after a lost answer gives the same machine, never a second one. Every redemption issues a fresh bearer and voids the machine's one before. A new machine is in no network. One key may enroll several machines.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 KiB.",
+          "content": {
+            "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeEnrollRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The machine's identity and its new bearer, which replaces its previous one at once.",
+            "content": {
+              "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeEnrollResponse" } }
+            }
+          },
+          "400": { "description": "Malformed body." },
+          "403": {
+            "description": "Unknown, expired, revoked or spent key."
+          },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": {
+            "description": "Over the rate: 10 a minute per client address and 300 overall.",
+            "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+          },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/enroll/code": {
+      "post": {
+        "operationId": "requestDeviceCode",
+        "summary": "Ask for a device code",
+        "description": "No `Authorization`. For a machine without a join key: the agent shows the address and the user code of the answer, somebody opens them in the panel, sees which machine asks and from what address, and approves or refuses it. The machine then joins that person's account.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 KiB.",
+          "content": {
+            "application/x-www-form-urlencoded": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceCodeRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A new code.",
+            "content": {
+              "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceCodeResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/DeviceError" },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": {
+            "description": "Over the rate (10 a minute per client address, 300 a minute overall).",
+            "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+          },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/enroll/token": {
+      "post": {
+        "operationId": "requestDeviceToken",
+        "summary": "Redeem a machine code for its bearer",
+        "description": "No `Authorization`. Takes only a `device_code` of `/enroll/code`, with the `install_id` it was asked for with. The first poll can be immediate. Successful redemption consumes the code.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 KiB.",
+          "content": {
+            "application/x-www-form-urlencoded": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceTokenRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The machine identity and its new bearer.",
+            "content": {
+              "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceTokenResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/DeviceError" },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": {
+            "description": "Over the rate of 120 requests a minute per client address or 3000 a minute overall.",
+            "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+          },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/devices/code": {
+      "post": {
+        "operationId": "requestDeviceJoinCode",
+        "summary": "Ask for the code of a device",
+        "description": "No `Authorization`. For a computer that is to join a mesh: the agent shows the address and the user code of the answer, somebody types the code there, sees which computer asks and from what address, and approves it as a device of a member, or refuses it.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 KiB.",
+          "content": {
+            "application/x-www-form-urlencoded": { "schema": { "$ref": "device.schema.json#/$defs/DeviceJoinCodeRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A new code.",
+            "content": {
+              "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceJoinCode" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/DeviceError" },
+          "404": { "description": "Mesh is disabled." },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": {
+            "description": "Over the rate, that of `/enroll/code`.",
+            "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+          },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/devices/token": {
+      "post": {
+        "operationId": "enrollDevice",
+        "summary": "Redeem the code of a device for its bearer",
+        "description": "No `Authorization`. Takes only a `device_code` of `/devices/code`, with the `install_id` it was asked for with. The first poll can be immediate. Successful redemption consumes the code.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "description": "At most 4 KiB.",
+          "content": {
+            "application/x-www-form-urlencoded": { "schema": { "$ref": "device.schema.json#/$defs/DeviceEnrollRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the device is, its bearer and the key that signs its maps.",
+            "content": {
+              "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceEnrolled" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/DeviceError" },
+          "413": { "description": "The body is over 4 KiB." },
+          "429": {
+            "description": "Over the rate of 120 requests a minute per client address or 3000 a minute overall.",
+            "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+          },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
+    "/devices/map": {
+      "get": {
+        "operationId": "getDeviceMap",
+        "summary": "The device's map, by long-poll",
+        "description": "Without `after` the backend answers at once, with a map signed just now. Otherwise it answers `200` as soon as the `revision` of the device's map differs from `after`, and `204` when it stays the same for up to 25 s. The agent asks without `after` when the map it has is a day old, or it would end. A device that was removed gets a last map that says so; a member who is disabled or expired leaves the device a map without relays and peers. Any status that is not listed, `410` too, is a fault on the way: the device keeps its map until that ends and asks again.",
+        "security": [{ "deviceBearer": [] }],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The `revision` of the map the device has; absent while it has none.",
+            "schema": { "$ref": "config.schema.json#/$defs/ConfigRevision" }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "description": "The version of the agent, for the panel to show.",
+            "schema": { "$ref": "common.schema.json#/$defs/NodeVersion" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Another map, maybe the last one. The device checks it, stores it, then applies it.",
+            "content": {
+              "application/json": { "schema": { "$ref": "map.schema.json#/$defs/DeviceMapAnswer" } }
+            }
+          },
+          "204": { "description": "Nothing other than `after` within the hold, or the backend is draining." },
+          "400": { "description": "`after` is not a revision, or `version` is not a version." },
+          "401": {
+            "description": "The bearer is void: the device keeps its map until that ends and asks every 5 min. Only another join helps."
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "deviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`abyss-dk1-<device uuid>-<secret>`: the `access_token` from `/devices/token`. The backend stores only `sha256(secret)`."
+      },
+      "machineBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`abyss-mk1-<machine uuid>-<secret>`: the `bearer` from `/enroll` or `access_token` from `/enroll/token`. The backend stores only `sha256(secret)`."
+      }
+    },
+    "headers": {
+      "RetryAfter": {
+        "description": "Seconds to wait before the next request.",
+        "schema": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "responses": {
+      "DeviceError": {
+        "description": "RFC 8628 error. On `authorization_pending` wait the current interval. An early poll returns `slow_down` even after approval. Increase the interval by five seconds for that and all subsequent polls. Any other error ends polling.",
+        "content": {
+          "application/json": { "schema": { "$ref": "enroll.schema.json#/$defs/NodeDeviceError" } }
+        }
+      },
+      "Unauthorized": {
+        "description": "The bearer is void: the agent keeps serving its cached snapshot and retries with a backoff of up to 5 min (a running agent takes a new `credentials.json` of the same machine at its next `401`)."
+      },
+      "Gone": {
+        "description": "The machine was deleted: the bearer matches a tombstone (kept 30 days). The agent closes every connection, deletes its credentials, its cached snapshot and its REALITY key, and exits with code 3. A deleted node is no `410`: it is a snapshot with `node: null`."
+      },
+      "TooManyRequests": {
+        "description": "Over the rate of the machine or the device: the agent waits `Retry-After`.",
+        "headers": { "Retry-After": { "$ref": "#/components/headers/RetryAfter" } }
+      },
+      "ServerError": {
+        "description": "The agent retries with a backoff of 1 s doubling to 60 s, with jitter. It ends at 15 s where nobody is there: after a network error, and after a status with which a proxy says that it has no answer of the panel (`502`, `503`, `504`, and Cloudflare's `520` to `526` and `530`)."
+      }
+    }
+  }
+}

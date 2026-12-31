@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "node_id": "0b0f6f0e-4f8e-4c5e-9d55-0d3b6f1f7a10",
+  "boot_id": "5f0c2d1e-9a8b-4c7d-8e6f-1a2b3c4d5e6f",
+  "seq": 17,
+  "from": 1796400000,
+  "to": 1796400060,
+  "users": [
+    {
+      "id": "7c1f1a52-7b0e-4a55-8a3c-3d0f7b1e2a90",
+      "up": 10485760,
+      "down": 734003200
+    }
+  ],
+  "online": 12,
+  "generation": 42,
+  "version": "abyssd/0.1.0",
+  "inbound": {
+    "public_key": "Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAc",
+    "listening": true
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "device_id": "aeb6663f-b4d9-4aa9-b4b2-1167d00c3254",
+  "token_type": "Bearer",
+  "access_token": "abyss-dk1-aeb6663f-b4d9-4aa9-b4b2-1167d00c3254-AC083VjMdEGeY-rYz6yhmfsoH-7V4C9ZISr6Brs0M3M",
+  "network": {
+    "id": "1df479c5-6d89-4cfa-9c57-c54ec17a391a",
+    "name": "home"
+  },
+  "signer": "JhD-gkIpBStzYI8qKD88ETu018nfl1wym-rJ7wKECgU",
+  "name": "laptop.home",
+  "ipv4": "100.71.18.40"
+}

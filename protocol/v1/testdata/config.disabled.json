@@ -1,0 +1,40 @@
+{
+  "v": 1,
+  "revision": "3e8d1c2b.9007199254740991",
+  "generation": 9007199254740991,
+  "node": {
+    "id": "3e8d1c2b-0a9f-4e7d-b6c5-4a3f2e1d0c9b",
+    "role": "exit_node",
+    "status": "disabled",
+    "inbound": {
+      "port": 8443,
+      "server_names": [
+        "cdn.example.org",
+        "static.example.org"
+      ],
+      "short_ids": [
+        "",
+        "0123456789abcdef",
+        "a1b2"
+      ],
+      "target": "[2001:db8::1]:443",
+      "max_time_diff_sec": 120,
+      "transport": {
+        "type": "tcp"
+      },
+      "outbound": {
+        "ip_version": "prefer_ipv6",
+        "dns": [
+          "2001:db8::53",
+          "192.0.2.53",
+          "https://dns.example.com/dns-query"
+        ],
+        "block_torrents": true,
+        "block_mail": false
+      },
+      "entries": []
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

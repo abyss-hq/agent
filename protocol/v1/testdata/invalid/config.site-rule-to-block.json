@@ -1,0 +1,83 @@
+{
+  "v": 1,
+  "revision": "0c1d2e3f.7",
+  "generation": 7,
+  "node": {
+    "id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+    "role": "exit_node",
+    "status": "active",
+    "inbound": {
+      "port": 443,
+      "server_names": [
+        "www.example.com"
+      ],
+      "short_ids": [
+        "6ba85179e30d4fc2"
+      ],
+      "target": "www.example.com:443",
+      "max_time_diff_sec": 90,
+      "transport": {
+        "type": "tcp"
+      },
+      "outbound": {
+        "ip_version": "auto",
+        "dns": [],
+        "block_torrents": true,
+        "block_mail": true,
+        "site_rules": [
+          {
+            "to": "allow",
+            "names": [
+              "stats.example.com",
+              "museum"
+            ]
+          },
+          {
+            "to": "refuse",
+            "names": [
+              "casino.example"
+            ],
+            "exact": [
+              "example.org"
+            ],
+            "devices": [
+              "9e6e8ce2-bc95-4d3f-bb3e-0d30317e3a44",
+              "33d8e5b2-8937-4866-875b-c3391908e277"
+            ]
+          },
+          {
+            "to": "allow",
+            "lists": [
+              "https://lists.example.org/more.txt"
+            ]
+          },
+          {
+            "to": "allow",
+            "exact": [
+              "www.example.net"
+            ]
+          },
+          {
+            "to": "block",
+            "names": [
+              "ads.example.net"
+            ],
+            "lists": [
+              "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt",
+              "https://lists.example.org/more.txt"
+            ]
+          }
+        ]
+      },
+      "entries": []
+    }
+  },
+  "users": [
+    {
+      "id": "9e6e8ce2-bc95-4d3f-bb3e-0d30317e3a44",
+      "uuid": "ed77a3fe-a299-4c11-886b-b343e75b15de",
+      "expires_at": null
+    }
+  ],
+  "report_interval_sec": 60
+}

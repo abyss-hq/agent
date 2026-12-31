@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "node_id": null,
+  "boot_id": "b7a6c5d4-e3f2-4a1b-9c8d-7e6f5a4b3c2d",
+  "seq": 1,
+  "from": 1796400000,
+  "to": 1796400060,
+  "users": [],
+  "traffic": {
+    "up": 0,
+    "down": 0
+  },
+  "online": 0,
+  "generation": 0,
+  "version": "abyssd/0.1.0",
+  "inbound": {
+    "listening": false
+  }
+}

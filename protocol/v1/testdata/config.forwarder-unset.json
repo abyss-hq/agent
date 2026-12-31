@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "revision": "6f5e4d3c.44",
+  "generation": 44,
+  "node": {
+    "id": "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c",
+    "role": "forwarder",
+    "status": "draining",
+    "forward": null
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

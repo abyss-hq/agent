@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "host": "links.example.org",
+  "path": "/s/../rpc",
+  "method": "GET",
+  "client": "203.0.113.77",
+  "headers": [
+    {
+      "name": "user-agent",
+      "value": "Happ/3.4.1/ios"
+    },
+    {
+      "name": "accept",
+      "value": "*/*"
+    },
+    {
+      "name": "x-hwid",
+      "value": "3f1c9a7e52"
+    }
+  ]
+}

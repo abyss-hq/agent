@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "revision": "5e6f7a8b.12",
+  "generation": 12,
+  "node": {
+    "id": "8a1f4c52-6b0d-4e37-9c28-71d5e0a3b694",
+    "role": "edge",
+    "status": "active",
+    "edge": {
+      "hosts": [
+        "links.example.org",
+        "www.example.net"
+      ]
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

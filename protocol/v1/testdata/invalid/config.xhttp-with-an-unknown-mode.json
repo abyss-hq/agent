@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "revision": "0b0f6f0e.42",
+  "generation": 42,
+  "node": {
+    "id": "0b0f6f0e-4f8e-4c5e-9d55-0d3b6f1f7a10",
+    "role": "exit_node",
+    "status": "active",
+    "inbound": {
+      "port": 443,
+      "server_names": [
+        "www.example.com"
+      ],
+      "short_ids": [
+        "6ba85179e30d4fc2"
+      ],
+      "target": "www.example.com:443",
+      "max_time_diff_sec": 0,
+      "transport": {
+        "type": "xhttp",
+        "path": "/a",
+        "mode": "stream-down"
+      },
+      "outbound": {
+        "ip_version": "auto",
+        "dns": [],
+        "block_torrents": false,
+        "block_mail": true
+      },
+      "entries": []
+    }
+  },
+  "users": [
+    {
+      "id": "7c1f1a52-7b0e-4a55-8a3c-3d0f7b1e2a90",
+      "uuid": "c2a4f6e8-1b3d-4f5a-8c7e-9d0b1a2c3e4f",
+      "expires_at": 1798761600
+    },
+    {
+      "id": "9a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+      "uuid": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "expires_at": null
+    }
+  ],
+  "report_interval_sec": 60
+}

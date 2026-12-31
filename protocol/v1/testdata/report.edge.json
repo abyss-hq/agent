@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "node_id": "8a1f4c52-6b0d-4e37-9c28-71d5e0a3b694",
+  "boot_id": "2f3e4d5c-6b7a-4899-8a7b-6c5d4e3f2a1b",
+  "seq": 8,
+  "from": 1796400060,
+  "to": 1796400120,
+  "users": [],
+  "traffic": {
+    "up": 0,
+    "down": 0
+  },
+  "online": 0,
+  "generation": 12,
+  "version": "abyssd/0.7.0 xray/26.12.1",
+  "inbound": {
+    "listening": true
+  },
+  "roles": [
+    "exit_node",
+    "relay",
+    "forwarder",
+    "edge"
+  ],
+  "by_role": {},
+  "edge": [
+    {
+      "host": "links.example.org",
+      "until": 1804176000,
+      "problem": "limited"
+    },
+    {
+      "host": "www.example.net",
+      "problem": "refused"
+    }
+  ]
+}

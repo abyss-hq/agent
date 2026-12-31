@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "revision": "0c1d2e3f.7",
+  "generation": 7,
+  "node": {
+    "id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+    "role": "relay",
+    "status": "active",
+    "inbound": {
+      "port": 443,
+      "server_names": [
+        "www.example.com"
+      ],
+      "short_ids": [
+        "6ba85179e30d4fc2"
+      ],
+      "target": "www.example.com:443",
+      "max_time_diff_sec": 0,
+      "transport": {
+        "type": "tcp"
+      },
+      "outbound": {
+        "ip_version": "auto",
+        "dns": [],
+        "block_torrents": false,
+        "block_mail": true
+      },
+      "entries": [
+        {
+          "node_id": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+          "addresses": [
+            "203.0.113.7"
+          ],
+          "blocked": []
+        },
+        {
+          "node_id": "6f5e4d3c-2b1a-4098-8765-43210fedcba9",
+          "addresses": [
+            "198.51.100.20",
+            "2001:db8:1::20"
+          ],
+          "blocked": [
+            "9a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d"
+          ]
+        }
+      ]
+    }
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

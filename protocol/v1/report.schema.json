@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: the usage and health report",
+  "description": "The body of `POST /api/node/v1/report`.",
+  "$ref": "#/$defs/NodeReport",
+  "$defs": {
+    "NodeReport": {
+      "description": "One usage and health report. `boot_id` is drawn at every process start; `seq` starts at 1 for a `boot_id` and grows by one for each report the agent is done with (accepted, refused for good or, after a move, given up), also across nodes. The backend applies a report only when `seq` is greater than the last one it applied for `(machine, boot_id)`. `users` lists only non-zero deltas, one item per user and entrance (only an exit node has any); what does not fit into one report follows in the next one at once; `traffic` is the whole node's byte deltas since the previous accepted report (what an exit node adds to it is the sum of the report's `users`); `generation` is the snapshot the node serves; `online` counts the users (devices) with an open connection at `to` (for a forwarder: its open client connections; for a relay: the devices connected to it). Without a node (`node_id: null`) the report says only that the agent is well: no users, zero `traffic`, `online` and `generation`, not listening.",
+      "x-go-name": "Report",
+      "type": "object",
+      "required": [
+        "v",
+        "node_id",
+        "boot_id",
+        "seq",
+        "from",
+        "to",
+        "users",
+        "traffic",
+        "online",
+        "generation",
+        "version",
+        "inbound"
+      ],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "node_id": {
+          "description": "The node the deltas, `online`, `generation` and `inbound` belong to. After a move the last report of the old node still carries the old id. null while the machine is in no network, or before the agent's first snapshot.",
+          "anyOf": [{ "$ref": "common.schema.json#/$defs/NodeId" }, { "type": "null" }]
+        },
+        "boot_id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "from": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "to": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "users": { "type": "array", "items": { "$ref": "#/$defs/NodeReportUser" }, "maxItems": 20000 },
+        "traffic": { "$ref": "#/$defs/NodeTraffic" },
+        "online": { "type": "integer", "minimum": 0, "maximum": 1000000, "x-go-type": "int" },
+        "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" },
+        "inbound": { "$ref": "#/$defs/NodeReportInbound" },
+        "inbounds": {
+          "description": "Readiness of each configured VPN and forwarding listener. Its presence, including an empty array, announces support for profiles, protected_users, direct_blocked and UDP forwarding.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeReportProfile" },
+          "maxItems": 32,
+          "x-go-type": "*[]ReportProfile"
+        },
+        "roles": {
+          "description": "The roles this agent can serve, each once, at every report. Absent from an agent that knows `exit_node` and `forwarder` only. The items are open: a newer agent may name a role the backend does not know, which it ignores.",
+          "type": "array",
+          "items": { "type": "string", "maxLength": 32 },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "by_role": { "$ref": "#/$defs/NodeReportRoles" },
+        "edge": {
+          "description": "The certificates of an edge: one item for each of its `hosts`, once the agent has one or has asked for one. Absent without the role.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeReportEdge" },
+          "maxItems": 8
+        },
+        "block_lists": {
+          "description": "The block lists of an exit node: one item for each that its `site_rules` have, also when several rules have it. Absent without any.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeReportBlockList" },
+          "maxItems": 8
+        },
+        "host": { "$ref": "#/$defs/NodeReportHost" },
+        "logs": {
+          "description": "What the agent wrote to its own log since the previous accepted report, oldest first. When more was written than fits, the oldest lines are left out. Never contains a secret, a user id or a client's address.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/NodeReportLog" },
+          "maxItems": 100
+        }
+      }
+    },
+    "NodeReportProfile": {
+      "x-go-name": "ReportProfile",
+      "type": "object",
+      "required": ["id", "ready"],
+      "properties": {
+        "id": { "$ref": "config.schema.json#/$defs/NodeProfileId" },
+        "ready": { "type": "boolean" }
+      }
+    },
+    "NodeReportUser": {
+      "description": "Byte deltas of one user on one way in since the previous accepted report: `up` client → internet, `down` internet → client. `id` is the id of a device, as in the snapshot; ids the backend does not know are ignored, so any UUID is well-formed here. A user has one item per entrance it came through and one without `via`; `(id, via)` is unique in a report.",
+      "x-go-name": "ReportUser",
+      "type": "object",
+      "required": ["id", "up", "down"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "via": {
+          "description": "The entrance: the `node_id` of the entry that listed the source address when the stream started. Absent for direct traffic. The entry may have left the config since.",
+          "$ref": "common.schema.json#/$defs/NodeId"
+        },
+        "up": { "$ref": "#/$defs/ByteCount" },
+        "down": { "$ref": "#/$defs/ByteCount" }
+      }
+    },
+    "NodeTraffic": {
+      "description": "Byte deltas of the whole node since the previous accepted report: `up` client → internet, `down` internet → client. For a relay `up` is what it took from devices and `down` what it delivered to them.",
+      "x-go-name": "Traffic",
+      "type": "object",
+      "required": ["up", "down"],
+      "properties": {
+        "up": { "$ref": "#/$defs/ByteCount" },
+        "down": { "$ref": "#/$defs/ByteCount" }
+      }
+    },
+    "NodeReportRoles": {
+      "description": "`online` and `traffic` by role, one item for each role of the node, whose sums are those of the report; empty without a node. An edge is not counted and has none. An agent that sends it at every report can serve several roles at once; from any other a node with one role needs none.",
+      "x-go-name": "ReportRoles",
+      "type": "object",
+      "properties": {
+        "exit_node": { "$ref": "#/$defs/NodeReportRole" },
+        "relay": { "$ref": "#/$defs/NodeReportRole" },
+        "forwarder": { "$ref": "#/$defs/NodeReportRole" }
+      }
+    },
+    "NodeReportRole": {
+      "x-go-name": "ReportRole",
+      "type": "object",
+      "required": ["online", "traffic"],
+      "properties": {
+        "online": { "type": "integer", "minimum": 0, "maximum": 1000000, "x-go-type": "int" },
+        "traffic": { "$ref": "#/$defs/NodeTraffic" }
+      }
+    },
+    "NodeReportEdge": {
+      "description": "The certificate of one domain. Both fields together: the one there is still holds, and the next one could not be had.",
+      "x-go-name": "ReportEdge",
+      "type": "object",
+      "required": ["host"],
+      "properties": {
+        "host": { "$ref": "config.schema.json#/$defs/DnsName" },
+        "until": {
+          "description": "When the certificate ends. Absent while there is none.",
+          "$ref": "common.schema.json#/$defs/UnixSeconds"
+        },
+        "problem": { "description": "Why the last request got none.", "$ref": "#/$defs/CertificateProblem" }
+      }
+    },
+    "CertificateProblem": {
+      "description": "`unreachable`: the authority did not answer. `refused`: it did not find this node at the domain, or a record of the domain forbids it. `limited`: it was asked too often. The log has its words.",
+      "type": "string",
+      "enum": ["unreachable", "refused", "limited"]
+    },
+    "NodeReportBlockList": {
+      "description": "What there is of one block list. `loaded` and `problem` together: the copy of then is in force, and the last attempt brought no newer one.",
+      "x-go-name": "ReportBlockList",
+      "type": "object",
+      "required": ["url", "names"],
+      "properties": {
+        "url": { "description": "As in the configuration.", "$ref": "config.schema.json#/$defs/BlockListUrl" },
+        "names": {
+          "description": "How many names it has now, without its exceptions; 0 while it has never been loaded.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000,
+          "x-go-type": "int"
+        },
+        "loaded": {
+          "description": "When the agent last had it from its address, or heard there that it is still the same. Absent while it has never been loaded.",
+          "$ref": "common.schema.json#/$defs/UnixSeconds"
+        },
+        "problem": { "description": "Why the last attempt failed. Absent when it did not.", "$ref": "#/$defs/BlockListProblem" }
+      }
+    },
+    "BlockListProblem": {
+      "description": "`unreachable`: no answer, or one that broke off. `refused`: an error in place of the list, or a redirect to an address without `https`. `too_large`: more than 32 MB. `empty`: no name in it. `shrunk`: less than half of the names of the copy in force. The agent tries again by itself.",
+      "type": "string",
+      "enum": ["unreachable", "refused", "too_large", "empty", "shrunk"]
+    },
+    "NodeReportInbound": {
+      "description": "The node's public keys and the combined readiness of its listeners.",
+      "x-go-name": "ReportInbound",
+      "type": "object",
+      "required": ["listening"],
+      "properties": {
+        "public_key": {
+          "description": "The REALITY public key. Of an exit node and of a relay, absent for a node that only forwards and without a node.",
+          "$ref": "#/$defs/RealityPublicKey"
+        },
+        "link_key": {
+          "description": "The X25519 public key with which devices register at a relay. Of a relay, absent for the others.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "certificate": { "$ref": "#/$defs/NodeReportCertificate" },
+        "listening": { "description": "Whether every inbound that the node should have accepts connections, that of an edge too.", "type": "boolean" }
+      }
+    },
+    "NodeReportCertificate": {
+      "description": "The certificate that the node made for itself, for Hysteria2 without a server name. It stays the same for as long as the machine is this node. Absent until a listener needs it.",
+      "x-go-name": "ReportCertificate",
+      "type": "object",
+      "required": ["sha256", "key_sha256"],
+      "properties": {
+        "sha256": {
+          "description": "Of the whole certificate in DER: `pinSHA256` of a link, `pinnedPeerCertSha256` of Xray, `fingerprint` of Mihomo.",
+          "$ref": "#/$defs/Sha256"
+        },
+        "key_sha256": {
+          "description": "Of its public key in DER (SubjectPublicKeyInfo): `certificate_public_key_sha256` of sing-box, which writes it in base64.",
+          "$ref": "#/$defs/Sha256"
+        }
+      }
+    },
+    "Sha256": {
+      "description": "A SHA-256 hash, 64 lower-case hexadecimal digits.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "NodeReportHost": {
+      "description": "The machine, as the agent reads it once at its start. Absent when the agent cannot tell; the backend then keeps what it knew.",
+      "x-go-name": "ReportHost",
+      "type": "object",
+      "required": ["os", "arch", "cpus", "memory"],
+      "properties": {
+        "os": {
+          "description": "The distribution and its version, or the kernel's name.",
+          "type": "string",
+          "maxLength": 128
+        },
+        "arch": {
+          "description": "The processor architecture as Go names it: amd64, arm64.",
+          "type": "string",
+          "maxLength": 32
+        },
+        "cpus": {
+          "description": "Logical processors.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "x-go-type": "int"
+        },
+        "memory": { "description": "Total memory in bytes.", "$ref": "#/$defs/ByteCount" }
+      }
+    },
+    "NodeReportLog": {
+      "description": "One line of the agent's own log.",
+      "x-go-name": "ReportLog",
+      "type": "object",
+      "required": ["at", "level", "text"],
+      "properties": {
+        "at": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "level": { "type": "string", "enum": ["debug", "info", "warn", "error"] },
+        "text": { "description": "The message with its attributes.", "type": "string", "maxLength": 500 }
+      }
+    },
+    "ByteCount": {
+      "description": "A number of bytes, at most 2^53 − 1.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "RealityPublicKey": {
+      "description": "An X25519 public key, base64url without padding, 43 characters.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

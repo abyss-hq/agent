@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "host": "links.example.org",
+  "path": "/s/q3Zt0VbW9mJc7Yl5Xn2RkP8sHd4Gf6Ta1UeLiOwBvEg",
+  "method": "GET",
+  "client": "203.0.113.77",
+  "headers": [
+    {
+      "name": "User-Agent",
+      "value": "Happ/3.4.1/ios"
+    },
+    {
+      "name": "accept",
+      "value": "*/*"
+    },
+    {
+      "name": "x-hwid",
+      "value": "3f1c9a7e52"
+    }
+  ]
+}

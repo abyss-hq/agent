@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "node_id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+  "boot_id": "77f11486-457d-420e-bf54-5e286bb3fadd",
+  "seq": 12,
+  "from": 1798441200,
+  "to": 1798441260,
+  "users": [],
+  "traffic": {
+    "up": 7340032,
+    "down": 7338211
+  },
+  "online": 3,
+  "generation": 7,
+  "version": "abyssd/0.3.0 xray/26.11.9",
+  "inbound": {
+    "public_key": "FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg",
+    "link_key": "kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y",
+    "listening": true
+  },
+  "roles": [
+    "exit_node",
+    "forwarder",
+    "relay"
+  ]
+}

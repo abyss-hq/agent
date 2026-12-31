@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "node_id": "0b0f6f0e-4f8e-4c5e-9d55-0d3b6f1f7a10",
+  "boot_id": "5f0c2d1e-9a8b-4c7d-8e6f-1a2b3c4d5e6f",
+  "seq": 17,
+  "from": 1796400000,
+  "to": 1796400060,
+  "users": [
+    {
+      "id": "7c1f1a52-7b0e-4a55-8a3c-3d0f7b1e2a90",
+      "up": 10485760,
+      "down": 734003200
+    },
+    {
+      "id": "7c1f1a52-7b0e-4a55-8a3c-3d0f7b1e2a90",
+      "via": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+      "up": 2097152,
+      "down": 52428800
+    },
+    {
+      "id": "9a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+      "via": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+      "up": 4096,
+      "down": 8192
+    }
+  ],
+  "traffic": {
+    "up": 12587008,
+    "down": 786440192
+  },
+  "online": 12,
+  "generation": 42,
+  "version": "abyssd/0.1.0",
+  "inbound": {
+    "public_key": "Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAc",
+    "certificate": {
+      "sha256": "e8e2d387fdbffeb38e9c9065cf30a97ee23c0e3d32ee6f78ffae40966befccc9",
+      "key_sha256": "4d8946705ab360346a78dcba879dccb8d7b4a62dbfbfcf283e3dd852abc51661"
+    },
+    "listening": false
+  },
+  "inbounds": [
+    {
+      "id": "primary",
+      "ready": true
+    },
+    {
+      "id": "web",
+      "ready": true
+    },
+    {
+      "id": "quic",
+      "ready": false
+    },
+    {
+      "id": "own",
+      "ready": true
+    }
+  ]
+}

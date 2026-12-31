@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "issued_at": 1798441200,
+  "expires_at": 1799046000,
+  "network": {
+    "id": "1df479c5-6d89-4cfa-9c57-c54ec17a391a"
+  },
+  "self": {
+    "id": "aeb6663f-b4d9-4aa9-b4b2-1167d00c3254",
+    "name": "laptop",
+    "key": "Ble967KqKVngF6lR4QIEwGiU-SXkjOURE0D-_-zVhS8",
+    "ipv4": "100.71.18.40"
+  },
+  "awg": {
+    "jc": 4,
+    "jmin": 40,
+    "jmax": 120,
+    "s1": 31,
+    "s2": 57,
+    "s3": 20,
+    "s4": 16,
+    "h1": "1020325451-1030325451",
+    "h2": "2096251324-2106251324",
+    "h3": "3104815901-3114815901",
+    "h4": "4001200300-4011200300",
+    "i1": "<r 90>",
+    "i2": "<rc 24><r 60>",
+    "header_protection_key": "428f4872b24dffc994c2dc29711d3913d89c41675de9419eacf7391a26bec9c8"
+  },
+  "relays": [
+    {
+      "id": "f55869e9-aae5-4f10-9206-961f4bcc5f2a",
+      "name": "fra-1",
+      "path": 2,
+      "key": "kjUcmRcqja8TAEWT84rK9JUs4XuYzAWtGe2OXNMyf3Y",
+      "token": "vy1i2uKNTCXHvXjZQan9Q5zg7giwC9aovKmn-3oytQM",
+      "reality": {
+        "address": "203.0.113.5",
+        "port": 443,
+        "server_name": "www.example.com",
+        "public_key": "FK50quW-0kCrJUJ7H56vAEdXW_scoZhdMJBgJhkP-Gg",
+        "short_id": "6ba85179e30d4fc2",
+        "uuid": "063a61c3-7635-4a78-af4a-64804a13d619"
+      },
+      "watch": {
+        "from": 23808,
+        "to": 23831
+      }
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Abyss node API v1: the join of a device",
+  "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON.",
+  "$defs": {
+    "DeviceJoinCodeRequest": {
+      "description": "A computer asks for a code. What it says of itself is shown to the person who approves it. The body is at most 4 KiB. A `public_key` that is no usable point, or has the top bit of its last byte set, is refused with `400`: no device would take it out of a map.",
+      "type": "object",
+      "required": ["client_id", "install_id", "hostname", "version", "public_key"],
+      "properties": {
+        "client_id": { "const": "abyssd" },
+        "install_id": {
+          "description": "Drawn once by the agent and kept in its state directory before the first request. The enrollment that follows has to name the same one.",
+          "$ref": "common.schema.json#/$defs/Uuid"
+        },
+        "hostname": { "$ref": "common.schema.json#/$defs/HostName" },
+        "version": { "$ref": "common.schema.json#/$defs/NodeVersion" },
+        "public_key": {
+          "description": "The WireGuard public key of the device, by which the others will know it.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        }
+      }
+    },
+    "DeviceJoinCode": {
+      "description": "The agent shows `verification_uri` and `user_code`, then polls `/devices/token` with `device_code` until approval, refusal or expiry. No link carries the code: whoever types it knows which computer it is from.",
+      "type": "object",
+      "required": [
+        "v",
+        "device_code",
+        "user_code",
+        "verification_uri",
+        "verification_uri_complete",
+        "expires_in",
+        "interval"
+      ],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "device_code": { "$ref": "#/$defs/DeviceJoinCodeString" },
+        "user_code": { "$ref": "enroll.schema.json#/$defs/UserCode" },
+        "verification_uri": { "$ref": "enroll.schema.json#/$defs/VerificationUri" },
+        "verification_uri_complete": {
+          "description": "The same as `verification_uri`: here it has no code in it.",
+          "$ref": "enroll.schema.json#/$defs/VerificationUri"
+        },
+        "expires_in": { "$ref": "enroll.schema.json#/$defs/CodeLifetime" },
+        "interval": { "$ref": "enroll.schema.json#/$defs/CodeInterval" }
+      }
+    },
+    "DeviceEnrollRequest": {
+      "description": "A form requesting the device token with the installation ID used at `/devices/code`. The first poll can be immediate. The body is at most 4 KiB.",
+      "type": "object",
+      "required": ["client_id", "install_id", "grant_type", "device_code"],
+      "properties": {
+        "client_id": { "const": "abyssd" },
+        "install_id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "grant_type": { "const": "urn:ietf:params:oauth:grant-type:device_code" },
+        "device_code": { "$ref": "#/$defs/DeviceJoinCodeString" }
+      }
+    },
+    "DeviceEnrolled": {
+      "description": "The device identity, its bearer and its network. Successful redemption consumes the code.",
+      "type": "object",
+      "required": ["v", "device_id", "token_type", "access_token", "network", "signer", "name", "ipv4"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "device_id": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "token_type": { "const": "Bearer" },
+        "access_token": { "$ref": "#/$defs/DeviceBearerString" },
+        "network": { "$ref": "#/$defs/DeviceEnrolledNetwork" },
+        "signer": {
+          "description": "The Ed25519 public key of the network. The device takes only maps that it signed, and never another key without a join.",
+          "$ref": "common.schema.json#/$defs/Bytes32"
+        },
+        "name": { "$ref": "common.schema.json#/$defs/HostLabel" },
+        "ipv4": { "$ref": "common.schema.json#/$defs/MeshIpv4" }
+      }
+    },
+    "DeviceEnrolledNetwork": {
+      "description": "The network the device has joined. Its name is for people and may change later.",
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/NetworkId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "DeviceJoinCodeString": {
+      "description": "The code of a device: `abyss-dd1-<43 base64url characters of 32 random bytes>`. A secret of the agent that asked for it; it is shown to nobody. Only `/devices/token` takes it.",
+      "type": "string",
+      "pattern": "^abyss-dd1-[A-Za-z0-9_-]{43}$"
+    },
+    "DeviceBearerString": {
+      "description": "A device's bearer: `abyss-dk1-<device uuid>-<43 base64url characters of a 32-byte secret>`.",
+      "type": "string",
+      "pattern": "^abyss-dk1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

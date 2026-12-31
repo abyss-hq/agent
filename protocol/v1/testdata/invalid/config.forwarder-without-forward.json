@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "revision": "r-43",
+  "generation": 43,
+  "node": {
+    "id": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+    "role": "forwarder",
+    "status": "active"
+  },
+  "users": [],
+  "report_interval_sec": 60
+}
