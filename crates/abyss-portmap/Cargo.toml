@@ -1,0 +1,18 @@
+[package]
+name = "abyss-portmap"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+abyss-core = { path = "../abyss-core" }
+crab_nat = "0.8.2"
+igd-next = { version = "0.18", default-features = false, features = ["aio_tokio"] }
+netdev = { version = "0.48.2", default-features = false, features = ["gateway"] }
+tokio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+libc = "0.2.192"
+system-configuration = "0.8"
