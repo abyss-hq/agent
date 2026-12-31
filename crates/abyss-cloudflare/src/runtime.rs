@@ -8,7 +8,7 @@ use worker::{
     ResponseBuilder, ScheduleContext, ScheduledEvent, event, js_sys, web_sys,
 };
 
-use crate::{MAX_DOCUMENT, active_hosts, answer, heartbeat, panel_base, subscription};
+use crate::{MAX_DOCUMENT, active_hosts, answer, object, panel_base, relay_credential, subscription};
 
 // Requests in the same isolate share the panel's rate limit. Keep only a
 // deadline, never credentials, host assignments or subscription data.
@@ -20,13 +20,13 @@ fn retry_after() -> u32 {
     ((RETRY_AT.get() - js_sys::Date::now()) / 1000.0).ceil() as u32
 }
 
-struct Panel {
+pub(crate) struct Panel {
     base: String,
     bearer: String,
 }
 
 impl Panel {
-    fn new(env: &Env) -> Option<Self> {
+    pub fn new(env: &Env) -> Option<Self> {
         let base = panel_base(&env.var("ABYSS_PANEL").ok()?.to_string())?;
         let bearer = env.secret("ABYSS_BEARER").ok()?.to_string();
         if bearer.is_empty() || !bearer.bytes().all(|b| b.is_ascii_graphic()) {
@@ -35,7 +35,7 @@ impl Panel {
         Some(Self { base, bearer })
     }
 
-    async fn send(&self, path: &str, body: Option<&[u8]>) -> Option<Response> {
+    pub async fn send(&self, path: &str, body: Option<&[u8]>) -> Option<Response> {
         if retry_after() > 0 {
             return None;
         }
@@ -68,11 +68,12 @@ impl Panel {
         Some(response)
     }
 
-    async fn snapshot(&self) -> Option<Snapshot> {
-        // With no 'after' the panel returns the current assignment immediately.
-        let response = self.send("config", None).await?;
-        let bytes = document(response, 1 << 20).await?;
-        Snapshot::from_panel(&bytes).ok()
+    /// With no 'after' the panel returns the current assignment immediately.
+    /// The error is the status, where there is an answer.
+    pub async fn config(&self) -> Result<Vec<u8>, Option<u16>> {
+        let response = self.send("config", None).await.ok_or(None)?;
+        let status = response.status_code();
+        document(response, 1 << 20).await.ok_or(Some(status))
     }
 }
 
@@ -93,12 +94,24 @@ async fn document(mut response: Response, limit: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Nothing else from outside reaches the Durable Object.
+pub(crate) fn is_websocket(req: &Request) -> bool {
+    let upgrade = req.headers().get("upgrade").ok().flatten();
+    upgrade.is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
+}
+
 async fn serve(req: Request, env: &Env) -> Result<Response, StatusCode> {
     let unavailable = StatusCode::SERVICE_UNAVAILABLE;
     let uri = req.inner().url().parse().map_err(|_| StatusCode::NOT_FOUND)?;
+    if is_websocket(&req) {
+        relay_credential(&uri).ok_or(StatusCode::NOT_FOUND)?;
+        let relay = object::stub(env).ok_or(unavailable)?;
+        return relay.fetch_with_request(req).await.map_err(|_| unavailable);
+    }
     let link = subscription(&req.inner().method(), &uri, &HeaderMap::from(req.headers()))?;
     let panel = Panel::new(env).ok_or(unavailable)?;
-    let config = panel.snapshot().await.ok_or(unavailable)?;
+    let config = panel.config().await.map_err(|_| unavailable)?;
+    let config = Snapshot::from_panel(&config).map_err(|_| unavailable)?;
     if !active_hosts(&config).contains(&link.host) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -139,18 +152,16 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
     Ok(builder.empty())
 }
 
+/// The Durable Object holds what a report counts, so it sends the report.
 async fn report(env: &Env) -> Option<()> {
-    let panel = Panel::new(env)?;
-    let snapshot = panel.snapshot().await?;
-    let now = (js_sys::Date::now() / 1000.0) as u64;
-    let body = heartbeat(&snapshot, now).encode().ok()?;
-    let response = panel.send("report", Some(&body)).await?;
+    let relay = object::stub(env)?;
+    let response = relay.fetch_with_str("https://relay/").await.ok()?;
     (response.status_code() == 204).then_some(())
 }
 
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     if report(&env).await.is_none() {
-        worker::console_error!("Edge heartbeat failed");
+        worker::console_error!("Report to the panel failed");
     }
 }

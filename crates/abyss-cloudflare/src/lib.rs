@@ -1,14 +1,19 @@
-//! Cloudflare Workers implementation of the Edge role.
+//! The roles Edge and Relay in Cloudflare Workers.
 #![forbid(unsafe_code)]
 
 use std::net::IpAddr;
 
-use abyss_protocol::{LinkAnswer, LinkRequest, Report, ReportEdge, Snapshot, links, valid_dns_name};
+use abyss_protocol::{LinkAnswer, LinkRequest, Snapshot, links, valid_dns_name};
 use http::{HeaderMap, HeaderValue, Response, StatusCode, Uri, header};
 use uuid::Uuid;
 
+mod machine;
+#[cfg(target_arch = "wasm32")]
+mod object;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
+
+pub use machine::Machine;
 
 pub const MAX_DOCUMENT: usize = 17 << 20;
 
@@ -74,13 +79,21 @@ pub fn subscription(method: &str, uri: &Uri, headers: &HeaderMap) -> Result<Subs
     })
 }
 
-/// A Worker is registered as a dedicated Edge machine. Never serve a
-/// disabled, reassigned or unassigned machine, even on a routed domain.
+/// The credential in the path of a relay, `/<uuid>`. Everything else is
+/// refused before it wakes the Durable Object.
+pub fn relay_credential(uri: &Uri) -> Option<Uuid> {
+    let path = uri.path().strip_prefix('/')?;
+    let id: Uuid = path.parse().ok()?;
+    (uri.scheme_str() == Some("https") && id.to_string() == path).then_some(id)
+}
+
+/// Never serve a disabled, reassigned or unassigned machine, even on a
+/// routed domain.
 pub fn active_hosts(snapshot: &Snapshot) -> &[String] {
     snapshot
         .node
         .as_ref()
-        .filter(|n| n.role == "edge" && n.status != "disabled")
+        .filter(|n| n.status != "disabled")
         .and_then(|n| n.edge.as_ref())
         .map_or(&[], |edge| edge.hosts.as_slice())
 }
@@ -106,32 +119,4 @@ pub fn answer(raw: &[u8], head: bool) -> Option<Response<Vec<u8>>> {
         *response.body_mut() = answer.body.into_bytes();
     }
     Some(response)
-}
-
-/// One scheduled invocation is one short-lived agent with no traffic deltas.
-/// Cloudflare owns TLS. Do not invent expiry times for its certificates.
-pub fn heartbeat(snapshot: &Snapshot, now: u64) -> Report {
-    let hosts = active_hosts(snapshot);
-    let mut report = Report {
-        v: 1,
-        version: concat!("abyss-cloudflare/", env!("CARGO_PKG_VERSION")).into(),
-        boot_id: Uuid::new_v4().to_string(),
-        seq: 1,
-        from: now,
-        to: now,
-        node_id: snapshot.node.as_ref().map(|n| n.id.clone()),
-        generation: snapshot.generation,
-        roles: vec!["edge".into()],
-        by_role: Some(Default::default()),
-        edge: hosts
-            .iter()
-            .map(|host| ReportEdge {
-                host: host.clone(),
-                ..Default::default()
-            })
-            .collect(),
-        ..Default::default()
-    };
-    report.inbound.listening = !hosts.is_empty();
-    report
 }

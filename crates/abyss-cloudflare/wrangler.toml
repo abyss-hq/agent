@@ -4,11 +4,22 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 preview_urls = false
 
-# Bind each Edge hostname as a custom domain.
+# Bind each hostname of an Edge and of a Relay as a custom domain.
 routes = [{ pattern = "links.example.org", custom_domain = true }]
 
 [vars]
 ABYSS_PANEL = "https://panel.example.org"
+# Where the Durable Object is created, for example near the devices of a relay.
+# It never moves afterwards.
+# ABYSS_LOCATION = "weur"
+
+[[durable_objects.bindings]]
+name = "ABYSS_RELAY"
+class_name = "RelayObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayObject"]
 
 [build]
 command = "worker-build --release -- --locked"
@@ -16,6 +27,6 @@ command = "worker-build --release -- --locked"
 [triggers]
 crons = ["* * * * *"]
 
-# Subscription paths are credentials.
+# The paths of subscriptions and of a relay are credentials.
 [observability]
 enabled = false

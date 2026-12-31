@@ -1,9 +1,7 @@
-use abyss_cloudflare::{active_hosts, answer, heartbeat, panel_base, subscription};
-use abyss_protocol::{LinkRequest, Report, Snapshot};
+use abyss_cloudflare::{answer, panel_base, subscription};
+use abyss_protocol::LinkRequest;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 
-const ASSIGNED: &[u8] = include_bytes!("../../../protocol/v1/testdata/config.edge.json");
-const IDLE: &[u8] = include_bytes!("../../../protocol/v1/testdata/config.idle.json");
 const ANSWER: &[u8] = include_bytes!("../../../protocol/v1/testdata/link-answer.app.json");
 
 fn headers() -> HeaderMap {
@@ -103,34 +101,6 @@ fn reject_non_links_before_contacting_the_panel() {
         subscription("GET", &uri, &headers).err(),
         Some(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE)
     );
-}
-
-#[test]
-fn assignment_and_heartbeat_follow_the_panel() {
-    let mut snapshot = Snapshot::decode(ASSIGNED).unwrap();
-    let report = heartbeat(&snapshot, 1796400120);
-    Report::decode(&report.encode().unwrap()).unwrap();
-    assert_eq!(report.roles, ["edge"]);
-    assert_eq!(
-        report.node_id.as_deref(),
-        Some(snapshot.node.as_ref().unwrap().id.as_str())
-    );
-    assert_eq!(report.generation, snapshot.generation);
-    assert!(report.inbound.listening);
-    assert_eq!(report.edge.len(), 2);
-    assert_eq!(report.edge[0].host, "links.example.org");
-    assert_eq!(report.edge[0].until, 0);
-    snapshot.node.as_mut().unwrap().status = "draining".into();
-    assert_eq!(active_hosts(&snapshot).len(), 2);
-    snapshot.node.as_mut().unwrap().status = "disabled".into();
-    assert!(active_hosts(&snapshot).is_empty());
-    assert!(!heartbeat(&snapshot, 1796400121).inbound.listening);
-    let idle = Snapshot::decode(IDLE).unwrap();
-    let report = heartbeat(&idle, 1796400122);
-    report.validate().unwrap();
-    assert!(report.node_id.is_none());
-    assert!(!report.inbound.listening);
-    assert!(active_hosts(&idle).is_empty());
 }
 
 #[test]
