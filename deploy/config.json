@@ -1,0 +1,5 @@
+{
+  "state_dir": "/var/lib/abyssd",
+  "status_socket": "/run/abyssd/abyssd.sock",
+  "listen": "0.0.0.0"
+}

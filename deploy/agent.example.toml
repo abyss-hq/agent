@@ -1,0 +1,13 @@
+# Pass this file explicitly with --config. Registration creates credentials
+# in state_dir. Keep the directory private and separate for each identity.
+state_dir = "/var/lib/abyssd"
+panel = "https://panel.example.org"
+# hostname = "node-1"
+# ca = "/etc/abyss/panel-ca.pem"
+
+[run]
+# Select the intended interface before serving remote clients.
+listen = "127.0.0.1"
+edge_port = 443
+# Enable ACME only after routing TLS-ALPN-01 challenges to this host.
+# acme_directory = "https://acme-v02.api.letsencrypt.org/directory"

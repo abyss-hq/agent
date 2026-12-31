@@ -1,0 +1,216 @@
+//! Reconcile physical listeners independently. Retire all obsolete sockets
+//! before opening replacements, including when two profiles swap ports.
+use super::*;
+use std::collections::BTreeSet;
+
+impl Manager {
+    pub(super) async fn stop_primary(&mut self) {
+        if let Some(r) = self.live.relay.take() {
+            r.shutdown();
+            if let Some(s) = self.live.primary.take() {
+                s.shutdown().await;
+            }
+            self.relay_bytes += r.take_usage();
+        } else if let Some(s) = self.live.primary.take() {
+            s.shutdown().await;
+        }
+    }
+
+    pub(super) async fn retire(&mut self, node: &SnapshotNode) {
+        let Some(previous) = self.live.shape.as_ref() else {
+            return;
+        };
+        let keep_primary =
+            config::same_primary(previous, node) && self.live.primary.as_ref().is_some_and(Server::is_running);
+        let keep: BTreeSet<_> = node
+            .inbound
+            .iter()
+            .flat_map(|i| &i.profiles)
+            .filter(|p| config::same_profile(previous, node, p))
+            .map(|p| p.id.as_str())
+            .collect();
+        let forwards: BTreeSet<_> = config::forwards(node)
+            .filter(|f| config::forwards(previous).any(|old| old == *f))
+            .map(|f| f.id)
+            .collect();
+        if !keep_primary {
+            self.stop_primary().await;
+        } else if let Some(primary) = &self.live.primary {
+            primary.set_exit(node.inbound.as_ref().is_some_and(|i| !i.paused));
+        }
+        let stopped = |id: &String, s: &mut Server| !keep.contains(id.as_str()) || !s.is_running();
+        for (_, server) in self.live.profiles.extract_if(.., stopped) {
+            server.shutdown().await;
+        }
+        let stopped = |id: &String, q: &mut Quic| {
+            !keep.contains(id.as_str()) || q.server.as_ref().is_some_and(|s| !s.is_running())
+        };
+        for (_, q) in self.live.quic.extract_if(.., stopped) {
+            if let Some(server) = q.server {
+                server.shutdown().await;
+            }
+        }
+        let stopped = |id: &String, f: &mut Forwarder| !forwards.contains(id) || f.is_finished();
+        for (_, f) in self.live.forward.extract_if(.., stopped) {
+            if let Ok(traffic) = f.shutdown().await {
+                self.forwarded += traffic;
+            }
+        }
+    }
+
+    async fn listen(&self, listener: Listener, port: u16) -> Result<Server> {
+        if port == self.opts.edge_port {
+            let shared = self.live.shared.as_ref().context("shared TCP port unavailable")?;
+            listener.serve_incoming(self.addr(port), shared.register())
+        } else {
+            listener.bind(self.addr(port)).await
+        }
+    }
+
+    async fn primary(&mut self, node: &SnapshotNode, reality: Reality, devices: Vec<[u8; 32]>) -> Result<()> {
+        if !config::primary(node) {
+            return Ok(());
+        }
+        if let Some(relay) = &self.live.relay {
+            relay.set_devices(devices);
+            return Ok(());
+        }
+        if self.live.primary.is_some() {
+            return Ok(());
+        }
+        let mut listener = Listener::new(reality, self.accounts.clone());
+        let port = if let Some(inbound) = &node.inbound {
+            let t = &inbound.transport;
+            listener.transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
+            listener.exit = !inbound.paused;
+            inbound.port
+        } else {
+            listener.exit = false;
+            node.relay.as_ref().context("missing relay")?.port
+        };
+        let mut relay = None;
+        if let Some(r) = &node.relay {
+            let key = self.live.link.context("link.key")?;
+            let hub = Relay::new(key, decode_key(&r.token)?, devices)?;
+            hub.watch_or_retry(self.opts.listen, r.watch.from, r.watch.to, r.s4.try_into()?)
+                .await?;
+            relay = Some(hub.clone());
+            listener.relay = Some((
+                r.uuid.parse()?,
+                Arc::new(move |stream| {
+                    let hub = hub.clone();
+                    Box::pin(async move {
+                        hub.serve(stream).await?;
+                        Ok(())
+                    })
+                }),
+            ));
+        }
+        let server = self.listen(listener, port).await?;
+        self.live.primary = Some(server);
+        self.live.relay = relay;
+        Ok(())
+    }
+
+    async fn profile(&mut self, p: &api::Profile, reality: &Reality, node: &str) -> Result<()> {
+        let t = &p.transport;
+        if t.kind != "hysteria2" {
+            if !self.live.profiles.contains_key(&p.id) {
+                let mut listener = Listener::new(reality.clone(), self.accounts.clone());
+                listener.transport = transport(&t.kind, &t.service_name, &t.path, &t.mode)?;
+                let server = self.listen(listener, p.port).await?;
+                self.live.profiles.insert(p.id.clone(), server);
+            }
+            return Ok(());
+        }
+        if self.live.quic.contains_key(&p.id) {
+            return Ok(());
+        }
+        let mut q = Quic {
+            port: p.port,
+            name: t.server_name.clone(),
+            server: None,
+            fingerprint: String::new(),
+        };
+        if q.name.is_empty() {
+            let (cert, key) = {
+                let _guard = self.state.lock()?;
+                self.check_identity()?;
+                keys::certificate(&self.state, node, || Hysteria::self_signed("localhost"))?
+            };
+            let (sha256, key_sha256) = Hysteria::fingerprints(&cert)?;
+            self.live.inbound.certificate = Some(api::ReportCertificate { sha256, key_sha256 });
+            q.server = Some(Hysteria::bind(self.addr(p.port), self.accounts.clone(), cert, key).await?);
+        }
+        self.live.quic.insert(p.id.clone(), q);
+        Ok(())
+    }
+
+    async fn forward(&mut self, f: api::ForwardPath, own: &[IpAddr]) -> Result<()> {
+        if self.live.forward.contains_key(&f.id) {
+            return Ok(());
+        }
+        let proto = match f.network.as_str() {
+            "tcp" => Protocol::Tcp,
+            "udp" => Protocol::Udp,
+            _ => bail!("unknown forwarding protocol"),
+        };
+        let mut cfg = ForwardConfig::new(proto, self.addr(f.port), f.upstream.address, f.upstream.port);
+        cfg.own = own.to_vec();
+        cfg.allow_private = self.opts.lab_private;
+        let server = if proto == Protocol::Tcp && f.port == self.opts.edge_port {
+            let shared = self.live.shared.as_ref().context("shared TCP port unavailable")?;
+            Forwarder::start_incoming(cfg, shared.register()).await?
+        } else {
+            Forwarder::start(cfg).await?
+        };
+        self.live.forward.insert(f.id, server);
+        Ok(())
+    }
+
+    pub(super) async fn activate(&mut self, node: &SnapshotNode, own: &[IpAddr], devices: Vec<[u8; 32]>) -> Result<()> {
+        let mut failed = vec![];
+        if self.prepare_edge(node).await.is_err() {
+            failed.push(self.opts.edge_port);
+        }
+        if let Some(reality) = self.live.reality.clone() {
+            if self.primary(node, reality.clone(), devices).await.is_err() {
+                let port = node
+                    .inbound
+                    .as_ref()
+                    .map(|i| i.port)
+                    .or_else(|| node.relay.as_ref().map(|r| r.port));
+                failed.extend(port);
+            }
+            for p in node.inbound.iter().flat_map(|i| &i.profiles) {
+                if self.profile(p, &reality, &node.id).await.is_err() {
+                    failed.push(p.port);
+                }
+            }
+        }
+        if self.ensure_certificates().await.is_err() {
+            failed.extend(self.live.quic.values().filter(|q| q.server.is_none()).map(|q| q.port));
+        }
+        for f in config::forwards(node) {
+            let port = f.port;
+            if self.forward(f, own).await.is_err() {
+                failed.push(port);
+            }
+        }
+        failed.sort_unstable();
+        failed.dedup();
+        let pending = self.live.quic.values().any(|q| q.server.is_none());
+        self.live.error = if !failed.is_empty() {
+            format!(
+                "cannot start listener on port(s) {}",
+                failed.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+            )
+        } else if pending {
+            "waiting for TLS certificate".into()
+        } else {
+            String::new()
+        };
+        ensure!(failed.is_empty(), "{}", self.live.error);
+        Ok(())
+    }
+}

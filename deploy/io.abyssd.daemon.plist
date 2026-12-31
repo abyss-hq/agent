@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.abyssd.daemon</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/abyssd</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- It ends with 0 when it is told to, or when the panel has removed this computer. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>ExitTimeOut</key>
+	<integer>10</integer>
+	<!-- Without this macOS slows down what it takes for work in the background. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<!-- 0077 -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardErrorPath</key>
+	<string>/var/log/abyssd.log</string>
+</dict>
+</plist>

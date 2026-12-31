@@ -1,0 +1,205 @@
+//! Device mode. Only signed, identity-bound manifests can change the live
+//! mesh. A stale response never advances the revision we poll with.
+mod poll;
+mod portmap;
+mod report;
+mod tun;
+use crate::VERSION;
+use abyss_core::{StateDir, now};
+use abyss_device::{Device, DeviceHandle, MTU};
+use abyss_panel::{Client, DeviceCredentials, Wireguard};
+use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay, VerifiedMap};
+use anyhow::{Context, Result, ensure};
+use std::{collections::HashMap, future::Future, net::Ipv4Addr, num::NonZeroU16, sync::Arc, time::Duration};
+use tokio::{
+    net::UdpSocket,
+    sync::mpsc,
+    task::{AbortHandle, JoinSet},
+    time::Instant,
+};
+
+pub use report::peer_status;
+pub use tun::MeshTun;
+
+const REFRESH_AFTER: Duration = Duration::from_secs(86_400);
+
+async fn reconnect(handle: DeviceHandle, path: u8) {
+    let _ = handle
+        .maintain_monitored(path, |relay: DeviceMapRelay, index| async move {
+            let reality = relay.reality;
+            let (server, port) = if index == 0 {
+                (reality.address, reality.port)
+            } else {
+                let e = &relay.entrances[index - 1];
+                (e.address.clone(), e.port)
+            };
+            let proxy = abyss_proxy::Client {
+                server,
+                port,
+                name: reality.server_name,
+                public_key: abyss_proxy::decode_key(&reality.public_key)?,
+                short_id: reality.short_id,
+                uuid: uuid::Uuid::parse_str(&reality.uuid)?,
+            };
+            proxy.relay_monitored().await
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct Runtime {
+    status: crate::cli::RuntimeStatus,
+    interface: String,
+    tun: Option<Arc<MeshTun>>,
+    io: JoinSet<Result<()>>,
+    connections: JoinSet<()>,
+    paths: HashMap<u8, AbortHandle>,
+    portmap: Option<portmap::PortMap>,
+    // The last signed map is independent of the TUN lifetime. A failed
+    // bind must never keep an older set of permissions in force.
+    map: Option<Box<DeviceMap>>,
+    handle: Option<DeviceHandle>,
+    ended: bool,
+    retry: Option<Instant>,
+    tunnel_error: Option<&'static str>,
+}
+
+impl Runtime {
+    async fn stop_connections(&mut self) {
+        self.paths.clear();
+        self.connections.shutdown().await;
+        if let Some(lease) = self.portmap.take() {
+            lease.stop().await;
+        }
+    }
+
+    async fn stop(&mut self) {
+        self.status.waiting();
+        self.handle.take();
+        self.tun.take();
+        self.interface.clear();
+        self.io.shutdown().await;
+        self.stop_connections().await;
+    }
+
+    async fn open(&mut self, key: &Wireguard, map: &DeviceMap) -> Result<DeviceHandle> {
+        let device = Device::new(key.private_key, map)?;
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, key.listen_port))
+            .await
+            .context("bind Mesh UDP socket")?;
+        let tun = MeshTun::open(device.ipv4(), MTU as u16)?;
+        let (to_device, from_tun) = mpsc::channel(512);
+        let (to_tun, from_device) = mpsc::channel(512);
+        let handle = device.handle();
+        self.interface = tun.name()?;
+        self.tun = Some(tun.clone());
+        self.status.set_mesh(device.ipv4(), handle.clone());
+        eprintln!("Mesh interface {} is ready", self.interface);
+        self.io.spawn(tun.run(to_device, from_device));
+        self.io.spawn(device.run(socket, from_tun, to_tun));
+        Ok(handle)
+    }
+
+    fn failed(&mut self, reason: &'static str) {
+        if self.tunnel_error != Some(reason) {
+            eprintln!("{reason}, retrying");
+        }
+        self.tunnel_error = Some(reason);
+        self.retry = Some(Instant::now() + Duration::from_secs(5));
+    }
+
+    async fn update(&self, handle: &DeviceHandle, map: &DeviceMap) -> Result<()> {
+        // Validate all peers and switch the packet filter before allowing
+        // the kernel to originate traffic with the new source address.
+        handle.apply(map.clone()).await?;
+        if self.map.as_ref().is_none_or(|old| old.this.ipv4 != map.this.ipv4) {
+            let address = map.this.ipv4.parse()?;
+            self.tun.as_ref().context("missing Mesh TUN")?.set_address(address)?;
+            self.status.set_mesh(address, handle.clone());
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, key: &Wireguard, map: Box<DeviceMap>) {
+        if self.ended || self.map.as_ref().is_some_and(|old| old.expires_at <= now()) {
+            self.stop_connections().await;
+        }
+        self.ended = false;
+        self.retry = None;
+        if let Some(handle) = &self.handle
+            && self.update(handle, &map).await.is_err()
+        {
+            self.stop().await;
+        }
+        if self.handle.is_none() {
+            match self.open(key, &map).await {
+                Ok(handle) => self.handle = Some(handle),
+                Err(_) => {
+                    self.map = Some(map);
+                    self.failed("Cannot start the Mesh tunnel");
+                    return;
+                }
+            }
+        }
+        self.tunnel_error = None;
+        let handle = self.handle.as_ref().expect("opened above");
+        if self.portmap.is_none()
+            && let Some(port) = NonZeroU16::new(key.listen_port)
+        {
+            self.portmap = Some(portmap::PortMap::start(handle.clone(), port));
+        }
+        self.paths.retain(|path, worker| {
+            if map.relays.iter().any(|r| r.path == *path) {
+                !worker.is_finished()
+            } else {
+                worker.abort();
+                false
+            }
+        });
+        while self.connections.try_join_next().is_some() {}
+        for relay in &map.relays {
+            self.paths
+                .entry(relay.path)
+                .or_insert_with(|| self.connections.spawn(reconnect(handle.clone(), relay.path)));
+        }
+        self.map = Some(map);
+    }
+
+    // Wall time may advance across sleep, or be corrected after boot. The
+    // device independently enforces expiry on every packet.
+    async fn tend(&mut self, key: &Wireguard) {
+        let Some(map) = self.map.as_ref() else { return };
+        if map.expires_at <= now() {
+            if !self.ended {
+                self.ended = true;
+                self.stop_connections().await;
+            }
+        } else if self.ended || self.retry.is_some_and(|at| Instant::now() >= at) {
+            let map = self.map.take().unwrap();
+            self.apply(key, map).await;
+        }
+    }
+}
+
+/// A network outage retains a previously authenticated map until expiry.
+/// Expiry removes all grants while keeping the private interface. Only a
+/// signed Gone document can remove the computer from the network.
+pub async fn run(
+    state: &StateDir,
+    client: Client,
+    credentials: DeviceCredentials,
+    status: crate::cli::RuntimeStatus,
+    stop: impl Future<Output = ()>,
+) -> Result<()> {
+    ensure!(client.url() == credentials.url, "device belongs to a different panel");
+    let mut runtime = Runtime {
+        status,
+        ..Runtime::default()
+    };
+    let result = poll::run(&mut runtime, state, client, credentials, stop).await;
+    runtime.stop().await;
+    runtime.status.set_info(serde_json::json!({
+        "name":"","address":"","panel":{},"map":{},"peers":[],"relays":[],"notes":[],"mesh":null
+    }));
+    result
+}

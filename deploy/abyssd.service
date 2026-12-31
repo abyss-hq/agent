@@ -1,0 +1,29 @@
+[Unit]
+Description=Abyss agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=abyssd
+Group=abyssd
+StateDirectory=abyssd
+StateDirectoryMode=0700
+RuntimeDirectory=abyssd
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/abyssd
+Restart=on-failure
+RestartSec=5s
+# The panel has deleted this machine or removed this computer; not a transient failure.
+RestartPreventExitStatus=3
+TimeoutStopSec=10s
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

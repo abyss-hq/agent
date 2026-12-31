@@ -1,0 +1,909 @@
+use abyss_core::StateDir;
+use abyss_device::{Device, DeviceHandle, public_key};
+use abyss_node::relay::Relay;
+use abyss_panel::{Client, DeviceCredentials};
+use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay};
+use abyss_proxy::{Access, Accounts, Listener, Reality};
+use abyssd::{cli::RuntimeStatus, computer};
+use anyhow::{Context, Result};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use ed25519_dalek::{Signer, SigningKey};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UdpSocket},
+    sync::mpsc,
+    task::JoinSet,
+    time::{Duration, sleep, timeout},
+};
+use uuid::Uuid;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+async fn attach(handle: DeviceHandle, relay: DeviceMapRelay) {
+    let settings = relay.reality;
+    let client = abyss_proxy::Client {
+        server: settings.address,
+        port: settings.port,
+        name: settings.server_name,
+        short_id: settings.short_id,
+        public_key: abyss_proxy::decode_key(&settings.public_key).unwrap(),
+        uuid: settings.uuid.parse().unwrap(),
+    };
+    let stream = client.relay().await.unwrap();
+    let _ = handle.attach(relay.path, stream).await;
+}
+
+struct Pair {
+    relay: Relay,
+    server: abyss_proxy::Server,
+    accounts: Accounts,
+    secret: [u8; 32],
+    uuid: Uuid,
+}
+
+impl Pair {
+    async fn new() -> Result<Self> {
+        let hub = Relay::new([33; 32], [44; 32], [public_key([11; 32]), public_key([22; 32])])?;
+        let secret = abyss_proxy::new_key();
+        let uuid = Uuid::new_v4();
+        let reality = Reality {
+            private: secret,
+            names: vec!["test.example".into()],
+            short_ids: vec!["aabb".into()],
+            target: "127.0.0.1:1".into(),
+            max_time_diff_sec: 120,
+        };
+        let accounts = Accounts::new(Access::default())?;
+        let mut listener = Listener::new(reality, accounts.clone());
+        listener.exit = false;
+        let relay = hub.clone();
+        listener.relay = Some((
+            uuid,
+            Arc::new(move |stream| {
+                let hub = relay.clone();
+                Box::pin(async move {
+                    hub.serve(stream).await?;
+                    Ok(())
+                })
+            }),
+        ));
+        let server = listener.bind("127.0.0.1:0".parse()?).await?;
+        Ok(Self {
+            relay: hub,
+            server,
+            accounts,
+            secret,
+            uuid,
+        })
+    }
+
+    fn map(&self, me: u8, other: u8) -> Result<DeviceMap> {
+        let mut map = serde_json::from_str::<DeviceMap>(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+        map.issued_at = now();
+        map.expires_at = now() + 3600;
+        map.this.ipv4 = format!("100.65.0.{me}");
+        map.this.key = URL_SAFE_NO_PAD.encode(public_key([me; 32]));
+        map.peers.truncate(1);
+        map.peers[0].ipv4 = format!("100.65.0.{other}");
+        map.peers[0].key = URL_SAFE_NO_PAD.encode(public_key([other; 32]));
+        map.peers[0].accepts = vec!["udp:443".into()];
+        let relay = &mut map.relays[0];
+        relay.key = URL_SAFE_NO_PAD.encode(public_key([33; 32]));
+        relay.token = URL_SAFE_NO_PAD.encode([44; 32]);
+        relay.reality.server_name = "test.example".into();
+        relay.reality.short_id = "aabb".into();
+        relay.reality.public_key = abyss_proxy::public_key(self.secret);
+        relay.reality.uuid = self.uuid.to_string();
+        relay.reality.address = "127.0.0.1".into();
+        relay.reality.port = self.server.local_addr().port();
+        Ok(map)
+    }
+}
+
+#[tokio::test]
+async fn two_computers_over_reality_only() -> Result<()> {
+    // No watch ports or manual direct path. Revocation must disconnect
+    // the active relay lane without an Exit node usage record.
+    let pair = Pair::new().await?;
+    let hub = &pair.relay;
+    let accounts = &pair.accounts;
+    let mut tasks = JoinSet::new();
+    let mut hosts = vec![];
+    for (me, other) in [(11, 22), (22, 11)] {
+        let map = pair.map(me, other)?;
+        let device = Device::new([me; 32], &map)?;
+        let handle = device.handle();
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let (to_device, rx) = mpsc::channel(8);
+        let (tx, from_device) = mpsc::channel(8);
+        tasks.spawn(async move {
+            device.run(socket, rx, tx).await.unwrap();
+        });
+        tasks.spawn(attach(handle.clone(), map.relays[0].clone()));
+        hosts.push((handle, to_device, from_device));
+    }
+    timeout(Duration::from_secs(10), async {
+        while hub.online() != 2
+            || hosts[0].0.status().await.unwrap().relays != 1
+            || hosts[1].0.status().await.unwrap().relays != 1
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("native REALITY relay registration")?;
+    let packet = vec![
+        0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0, 100, 65, 0, 11, 100, 65, 0, 22, 0xc3, 0x50, 1, 0xbb, 0, 12, 0, 0,
+        b't', b'e', b's', b't',
+    ];
+    hosts[0].1.send(packet.clone()).await?;
+    assert_eq!(timeout(Duration::from_secs(4), hosts[1].2.recv()).await?, Some(packet));
+    assert_eq!(hosts[0].0.status().await?.direct, 0);
+    assert_eq!(accounts.online(), 0);
+    assert!(accounts.take_usage().is_empty());
+    assert!(hub.take_usage().up > 0);
+    hub.set_devices([public_key([11; 32])]);
+    timeout(Duration::from_secs(3), async {
+        while hub.online() != 1 || hosts[1].0.status().await.unwrap().relays != 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("revocation did not close Mesh lane")?;
+    tasks.shutdown().await;
+    hub.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+struct Panel {
+    listener: TcpListener,
+    signer: SigningKey,
+    credentials: DeviceCredentials,
+}
+
+#[tokio::test]
+async fn status_reports_only_usable_paths_and_explains_a_missing_direct_route() -> Result<()> {
+    let pair = Pair::new().await?;
+    let map = pair.map(11, 22)?;
+    let device = Device::new([11; 32], &map)?;
+    let handle = device.handle();
+    let socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let (_to, rx) = mpsc::channel(1);
+    let (tx, _from) = mpsc::channel(1);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move { device.run(socket, rx, tx).await.unwrap() });
+    tasks.spawn(attach(handle.clone(), map.relays[0].clone()));
+    let (mut p, mut relays) = timeout(Duration::from_secs(5), async {
+        loop {
+            let mut details = handle.details().await.unwrap();
+            if details.peers[0].path == "relay" && details.relays[0].entrance.is_some() {
+                break (details.peers.remove(0), details.relays);
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    tasks.shutdown().await;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    let summary = computer::peer_status;
+    assert_eq!(summary(&p, &[])["reason"], "no relay in this network yet");
+    assert_eq!(summary(&p, &relays)["reason"], "asleep");
+    p.name = "desktop".into();
+    p.delay = Duration::from_millis(64);
+    p.traffic.last_rx = Some(Duration::ZERO);
+    p.peer_rx = Some(Duration::from_millis(300));
+    for (state, reason, expected) in [
+        ("calling", None, "looking for a direct path"),
+        ("punching", None, "looking for a direct path"),
+        ("looking", None, "looking for a direct path"),
+        ("waiting", Some("udp-closed"), "UDP is closed here"),
+        ("waiting", Some("peer-udp-closed"), "UDP is closed at desktop"),
+        ("waiting", Some("no-answer"), "desktop does not answer"),
+        ("waiting", Some("no-way"), "the routers did not let it through"),
+        ("waiting", None, "direct path lost 2 min ago"),
+    ] {
+        p.direct.state = state;
+        p.direct.reason = reason;
+        p.direct.lost = Some(Duration::from_secs(120));
+        let view = summary(&p, &relays);
+        assert_eq!(view["path"], "relay");
+        assert_eq!(view["delay_ms"], 64.);
+        assert_eq!(view["reason"], expected);
+        assert!(view.get("wg_rx_age_ms").is_none() && view.get("peer_reported_rx_age_ms").is_none());
+    }
+    p.degraded = true;
+    p.paths[0].blocked = Some((Duration::from_secs(47), "data-blocked"));
+    let blocked = summary(&p, &relays);
+    assert_eq!(blocked["path"], "");
+    assert!(blocked.get("relay").is_none());
+    assert_eq!(blocked["reason"], "no selectable path");
+    assert_eq!(blocked["blocked_path"], format!("relay:{}", relays[0].name));
+    assert_eq!(blocked["block_reason"], "data-blocked");
+    assert_eq!(blocked["wg_rx_age_ms"], 0);
+    assert_eq!(blocked["peer_reported_rx_age_ms"], 300);
+    p.degraded = false;
+    p.paths[0].blocked = None;
+    relays[0].entrance = None;
+    let disconnected = summary(&p, &relays);
+    assert_eq!(disconnected["path"], "");
+    assert_eq!(disconnected["reason"], "no path");
+    assert_eq!(disconnected["delay_ms"], 0.);
+    p.path = "direct";
+    p.relay = None;
+    p.paths[0].id = 1;
+    p.paths[0].last_pong = None;
+    assert_eq!(summary(&p, &relays)["path"], "");
+    p.paths[0].last_pong = Some(Duration::ZERO);
+    let direct = summary(&p, &relays);
+    assert_eq!(direct["path"], "direct");
+    assert!(direct.get("reason").is_none());
+    Ok(())
+}
+
+impl Panel {
+    async fn new(state: &StateDir, map: &DeviceMap) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let signer = SigningKey::from_bytes(&[52; 32]);
+        let credential = json!({
+            "url":url,
+            "device_id":map.this.id,
+            "network_id":map.network.id,
+            "bearer":format!("abyss-dk1-{}-{}",map.this.id,"x".repeat(43)),
+            "signer":URL_SAFE_NO_PAD.encode(signer.verifying_key().to_bytes()),
+            "token_sha256":"0".repeat(64),
+        });
+        state.write("credentials.json", &serde_json::to_vec(&credential)?)?;
+        let port = UdpSocket::bind("127.0.0.1:0").await?.local_addr()?.port();
+        let key = json!({"private_key":URL_SAFE_NO_PAD.encode([11;32]),"listen_port":port});
+        state.write("wireguard.json", &serde_json::to_vec(&key)?)?;
+        Ok(Self {
+            listener,
+            signer,
+            credentials: DeviceCredentials::load(state)?,
+        })
+    }
+
+    fn signed(&self, map: Value, revision: &str) -> Result<Vec<u8>> {
+        let map = serde_json::to_string(&map)?;
+        let signature = self.signer.sign(format!("abyss-map-v1\n{map}").as_bytes());
+        Ok(DeviceMapAnswer {
+            v: 1,
+            map,
+            revision: revision.into(),
+            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+        }
+        .encode()?)
+    }
+
+    async fn poll(&self) -> Result<TcpStream> {
+        Ok(self.request().await?.0)
+    }
+
+    async fn request(&self) -> Result<(TcpStream, String)> {
+        let (mut conn, _) = self.listener.accept().await?;
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            header.push(conn.read_u8().await?);
+            assert!(header.len() < 16384);
+        }
+        assert!(header.starts_with(b"GET /api/node/v1/devices/map?"));
+        Ok((conn, String::from_utf8(header)?))
+    }
+
+    fn gone(&self, issued: u64) -> Result<Vec<u8>> {
+        self.signed(
+            json!({
+                "v":1, "issued_at":issued, "gone":true,
+                "network":{"id":self.credentials.network_id},
+                "self":{"id":self.credentials.device_id}
+            }),
+            "removed",
+        )
+    }
+
+    async fn respond(mut conn: TcpStream, body: &[u8]) -> Result<()> {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        conn.write_all(head.as_bytes()).await?;
+        conn.write_all(body).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn signed_removal_stops_the_computer_and_persists_without_tun() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("state"))?;
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    let panel = Panel::new(&state, &map).await?;
+    let answer = panel.signed(
+        json!({
+            "v":1,"issued_at":now(),"gone":true,
+            "network":{"id":map.network.id},"self":{"id":map.this.id}
+        }),
+        "removed",
+    )?;
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        std::future::pending(),
+    );
+    let send = async { Panel::respond(panel.poll().await?, &answer).await };
+    let (stopped, completed) = timeout(Duration::from_secs(5), async { tokio::join!(daemon, send) }).await?;
+    completed?;
+    assert!(matches!(
+        stopped.unwrap_err().downcast_ref::<abyss_panel::Error>(),
+        Some(abyss_panel::Error::DeviceRemoved)
+    ));
+    let stored = state.read("map.json")?.context("removal not saved")?;
+    assert_eq!(DeviceMapAnswer::decode(&stored)?, DeviceMapAnswer::decode(&answer)?);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn status(dir: &std::path::Path) -> Result<Value> {
+    let data = reqwest::Client::builder()
+        .no_proxy()
+        .unix_socket(dir.join("status.sock"))
+        .build()?
+        .get("http://unix/v1/status")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    Ok(serde_json::from_slice(&data)?)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires an isolated Linux network namespace with a TUN"]
+async fn kernel_tun_through_reality_and_relay() -> Result<()> {
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?,
+        "use an isolated network namespace"
+    );
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let mut map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let runtime = RuntimeStatus::default();
+    let _endpoint = abyssd::cli::Server::start(&state, &dir, runtime.clone())?;
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime,
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let pending = panel.poll().await?;
+        let mut peer_map = pair.map(22, 11)?;
+        let peer = Device::new([22; 32], &peer_map)?;
+        let handle = peer.handle();
+        let (to_peer, rx) = mpsc::channel(4);
+        let (tx, mut from_peer) = mpsc::channel(4);
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            peer.run(socket, rx, tx).await.unwrap();
+        });
+        tasks.spawn(attach(handle.clone(), peer_map.relays[0].clone()));
+        while pair.relay.online() != 2
+            || handle.status().await?.relays != 1
+            || status(&dir).await?["relays"][0]["connected"] != true
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+        // Idle peers sleep until there is traffic. This first application
+        // packet must wake both ends without any extra probes from the test.
+        let application = UdpSocket::bind("100.65.0.11:0").await?;
+        application.send_to(b"native", "100.65.0.22:443").await?;
+        let snapshot = timeout(Duration::from_secs(7), async {
+            loop {
+                let view = status(&dir).await?;
+                // The first selected path is published after a short window
+                // in which probes on other candidate paths can also arrive.
+                if view["mesh"]["peers"][0]["paths"][0]["state"] == "up"
+                    && view["mesh"]["events"]
+                        .as_array()
+                        .is_some_and(|events| events.iter().any(|e| e["type"] == "switch"))
+                {
+                    return Ok::<_, anyhow::Error>(view);
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .context("the peer did not confirm a path through the Relay")??;
+        assert_eq!(snapshot["map"]["source"], "disk");
+        use base64::engine::general_purpose::STANDARD;
+        use sha2::{Digest, Sha256};
+        assert_eq!(snapshot["mesh"]["public_key"], STANDARD.encode(public_key([11; 32])));
+        let short = format!("{:x}", Sha256::digest(public_key([22; 32])));
+        assert_eq!(snapshot["mesh"]["peers"][0]["public_key"], &short[..8]);
+        assert_eq!(snapshot["relays"][0]["delay_ms"], snapshot["mesh"]["router"]["rtt_ms"]);
+        assert_eq!(snapshot["mesh"]["tun"]["mtu"], abyss_device::MTU);
+        assert_eq!(snapshot["mesh"]["lanes"][0]["state"], "ready");
+        assert_eq!(snapshot["mesh"]["lanes"][0]["extra"]["entrance_index"], 0);
+        let extra = &snapshot["mesh"]["lanes"][0]["extra"];
+        assert!(extra["tcp_mss"].as_u64().unwrap() > 0);
+        assert!(extra["tcp_bytes_sent"].as_u64().unwrap() > 0);
+        assert!(extra["tcp_notsent_bytes"].is_number());
+        assert!(extra["writes"].as_u64().unwrap() > 0);
+        assert!(extra["write_bytes"].as_u64().unwrap() > 0);
+        assert!(extra["write_wait_us"].is_number());
+        assert!(extra["queue_bytes"].as_u64().unwrap() <= 1 << 20);
+        assert!(extra["queue_frames"].as_u64().unwrap() <= 1024);
+        assert_eq!(snapshot["mesh"]["lanes"][0]["connects"], 1);
+        assert!(snapshot["mesh"]["filter"]["rules"].as_u64().unwrap() > 0);
+        assert!(snapshot["mesh"]["bind"]["probes_in"].is_number());
+        assert!(snapshot.get("exit").is_none());
+        assert!(snapshot.get("gateway").is_none());
+        assert!(
+            snapshot["mesh"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["type"] == "switch" && e["to"] == format!("relay:{}", map.relays[0].name))
+        );
+        assert_eq!(snapshot["mesh"]["peers"][0]["paths"][0]["id"], 2);
+        assert!(snapshot["mesh"]["peers"][0]["paths"][0]["probes_sent"].is_number());
+        let stats = &snapshot["mesh"]["peers"][0];
+        assert!(stats["switches"].is_number());
+        assert!(stats["direct"]["state"].is_string());
+        assert!(stats["paths"][0]["cost_ms"].is_number());
+        assert!(stats["paths"][0]["last_pong_ago_ms"].is_number());
+        assert_eq!(snapshot["mesh"]["router"]["mapped"], false);
+        assert_eq!(snapshot["relays"][0]["entrance_index"], 0);
+        assert_eq!(snapshot["peers"][0]["address"], "100.65.0.22");
+        for secret in [
+            &URL_SAFE_NO_PAD.encode([11_u8; 32]),
+            &map.peers[0].key,
+            &map.relays[0].key,
+            &map.relays[0].token,
+            &map.relays[0].reality.uuid,
+        ] {
+            assert!(!snapshot.to_string().contains(secret));
+        }
+        let mut packet = timeout(Duration::from_secs(4), from_peer.recv())
+            .await?
+            .context("peer stopped")?;
+        assert_eq!(&packet[28..], b"native");
+        packet[12..20].rotate_left(4);
+        packet[20..24].rotate_left(2);
+        packet[26..28].fill(0);
+        to_peer.send(packet).await?;
+        let mut response = [0; 16];
+        let (n, source) = timeout(Duration::from_secs(4), application.recv_from(&mut response)).await??;
+        assert_eq!(&response[..n], b"native");
+        assert_eq!(source, "100.65.0.22:443".parse()?);
+        // Move the direct entrance to a closed loopback address. Traffic
+        // should resume through the signed Forwarder, with the same TUN,
+        // UDP application socket and peer AWG session.
+        use abyss_node::forwarder::{ForwardConfig, Forwarder, Protocol};
+        let mut config = ForwardConfig::new(
+            Protocol::Tcp,
+            "127.0.0.1:0".parse()?,
+            "127.0.0.1",
+            pair.server.local_addr().port(),
+        );
+        config.allow_private = true;
+        let forwarder = Forwarder::start(config).await?;
+        map.relays[0].reality.address = "127.0.0.2".into();
+        map.relays[0].entrances = serde_json::from_value(json!([{
+            "address":"127.0.0.1","port":forwarder.local_addr().port(),
+        }]))?;
+        let mut offered = serde_json::to_value(&map)?;
+        offered["peers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"key":"must stay out of status"}));
+        let update = panel.signed(offered, "through-forwarder")?;
+        Panel::respond(pending, &update).await?;
+        let pending = panel.poll().await?;
+        while status(&dir).await?["relays"][0]["entrance_index"] != 1 {
+            sleep(Duration::from_millis(30)).await;
+        }
+        let updated = status(&dir).await?;
+        assert_eq!(updated["map"]["source"], "panel");
+        assert_eq!(updated["map"]["left_out"], 1);
+        assert_eq!(updated["map"]["why_left_out"], json!(["peers[1]: it has another form"]));
+        assert!(!updated.to_string().contains("must stay out of status"));
+        assert!(updated["mesh"]["lanes"][0]["extra"]["tcp_mss"].as_u64().unwrap() > 0);
+        assert_eq!(updated["mesh"]["tun"], snapshot["mesh"]["tun"]);
+        assert_eq!(forwarder.online(), 1);
+        application.send_to(b"forwarded", "100.65.0.22:443").await?;
+        let packet = timeout(Duration::from_secs(4), from_peer.recv())
+            .await?
+            .context("peer stopped")?;
+        assert_eq!(&packet[28..], b"forwarded");
+        assert!(forwarder.take_usage().up > 0);
+
+        // A signed change to our own IP must not tear down either the
+        // kernel interface or the live REALITY lane through the Forwarder.
+        let index = |view: &Value| -> Result<String> {
+            let name = view["mesh"]["tun"]["name"].as_str().context("missing TUN")?;
+            let result = std::process::Command::new("ip")
+                .args(["-o", "link", "show", "dev", name])
+                .output()?;
+            assert!(result.status.success());
+            let out = String::from_utf8(result.stdout)?;
+            Ok(out.split_once(':').context("no interface index")?.0.to_owned())
+        };
+        let original_index = index(&updated)?;
+        map.this.ipv4 = "100.65.0.33".into();
+        let update = panel.signed(serde_json::to_value(&map)?, "moved")?;
+        Panel::respond(pending, &update).await?;
+        let pending = panel.poll().await?;
+        let moved = status(&dir).await?;
+        assert_eq!(moved["address"], map.this.ipv4);
+        assert_eq!(moved["mesh"]["tun"]["addresses"], json!(["100.65.0.33/10"]));
+        assert_eq!(index(&moved)?, original_index);
+        assert_eq!(moved["mesh"]["lanes"][0]["since"], updated["mesh"]["lanes"][0]["since"]);
+        assert_eq!(moved["mesh"]["filter"]["conntrack"], 0);
+        assert_eq!(forwarder.online(), 1);
+        assert!(UdpSocket::bind("100.65.0.11:0").await.is_err());
+        peer_map.peers[0].ipv4.clone_from(&map.this.ipv4);
+        handle.apply(peer_map).await?;
+        let moved_app = UdpSocket::bind("100.65.0.33:0").await?;
+        moved_app.send_to(b"moved", "100.65.0.22:443").await?;
+        let packet = timeout(Duration::from_secs(4), from_peer.recv())
+            .await?
+            .context("peer stopped")?;
+        assert_eq!(&packet[12..16], &[100, 65, 0, 33]);
+        assert_eq!(&packet[28..], b"moved");
+
+        map.peers.clear();
+        let update = panel.signed(serde_json::to_value(&map)?, "without-peers")?;
+        Panel::respond(pending, &update).await?;
+        while status(&dir).await?["peers"] != json!([]) {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let cleared = status(&dir).await?;
+        assert_eq!(cleared["map"]["left_out"], 0);
+        assert!(cleared["map"].get("why_left_out").is_none());
+        assert_eq!(pair.relay.online(), 2);
+        assert_eq!(forwarder.online(), 1);
+        stop.send(()).unwrap();
+        tasks.shutdown().await;
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(20), async { tokio::try_join!(daemon, exercise) }).await??;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires a TUN and an isolated dummy LAN as described in docs/mesh.md"]
+async fn signed_removal_releases_the_mesh_socket_mapping() -> Result<()> {
+    use std::net::Ipv4Addr;
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?
+    );
+    let ip = Ipv4Addr::new(192, 168, 103, 1);
+    let network = abyss_portmap::Network::current();
+    assert_eq!(network.interface, "lan");
+    assert_eq!(network.gateway, Some(ip));
+    assert!(network.router().is_some());
+    let gateway = UdpSocket::bind((ip, 5351)).await?;
+    let pair = Pair::new().await?;
+    let map = pair.map(11, 22)?;
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let port = abyss_panel::Wireguard::load(&state)?.listen_port;
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        std::future::pending(),
+    );
+    let exercise = async {
+        let mut poll = Some(panel.poll().await?);
+        let mut nonce = None;
+        for (round, duration) in [3600_u32, 3600, 0].into_iter().enumerate() {
+            let mut packet = [0; 128];
+            let (n, from) = gateway.recv_from(&mut packet).await?;
+            assert_eq!(n, 60);
+            assert_eq!(&packet[..2], &[2, 1]);
+            assert_eq!(&packet[4..8], &duration.to_be_bytes());
+            assert_eq!(packet[36], 17);
+            assert_eq!(&packet[40..42], &port.to_be_bytes());
+            let id = packet[24..36].to_vec();
+            if let Some(previous) = nonce.replace(id.clone()) {
+                assert_eq!(previous, id);
+            }
+            packet[1] |= 128;
+            packet[8..24].fill(0);
+            packet[11] = 7;
+            packet[44..60].copy_from_slice(&Ipv4Addr::new(1, 1, 1, 1).to_ipv6_mapped().octets());
+            gateway.send_to(&packet[..n], from).await?;
+            if round == 0 {
+                // The local routes and gateway address stay unchanged.
+                // A new authenticated lane must renew this exact PCP lease
+                // now, without waiting for the twenty-minute timer.
+                assert_eq!(pair.relay.online(), 1);
+                pair.relay.set_devices([]);
+                assert_eq!(pair.relay.online(), 0);
+                pair.relay.set_devices([public_key([11; 32])]);
+            } else if let Some(pending) = poll.take() {
+                assert_eq!(pair.relay.online(), 1);
+                let gone = panel.signed(
+                    json!({
+                        "v":1,"issued_at":now(),"gone":true,
+                        "network":{"id":map.network.id},"self":{"id":map.this.id}
+                    }),
+                    "removed",
+                )?;
+                Panel::respond(pending, &gone).await?;
+            }
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let (stopped, completed) = timeout(Duration::from_secs(8), async { tokio::join!(daemon, exercise) }).await?;
+    completed?;
+    assert!(matches!(
+        stopped.unwrap_err().downcast_ref::<abyss_panel::Error>(),
+        Some(abyss_panel::Error::DeviceRemoved)
+    ));
+    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).await?;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn corrupt_unauthenticated_cache_can_be_repaired_by_signed_removal() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", br#"{"v":1,"revision":"damaged""#)?;
+    let gone = panel.gone(now())?;
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        std::future::pending(),
+    );
+    let answer = async {
+        let (connection, header) = panel.request().await?;
+        assert!(!header.contains("after="));
+        Panel::respond(connection, &gone).await
+    };
+    let (result, sent) = timeout(Duration::from_secs(5), async { tokio::join!(daemon, answer) }).await?;
+    sent?;
+    assert!(matches!(
+        result.unwrap_err().downcast_ref::<abyss_panel::Error>(),
+        Some(abyss_panel::Error::DeviceRemoved)
+    ));
+    assert!(panel.credentials.removed(&state));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_removal_allows_only_one_request_even_with_a_bad_clock() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    let panel = Panel::new(&state, &map).await?;
+    let gone = panel.gone(now() + 3600)?;
+    state.write("map.json", &gone)?;
+    assert!(panel.credentials.removed(&state));
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        std::future::pending(),
+    );
+    let answer = async {
+        let stale = panel.gone(now())?;
+        Panel::respond(panel.poll().await?, &stale).await
+    };
+    let (result, sent) = timeout(Duration::from_secs(3), async { tokio::join!(daemon, answer) }).await?;
+    sent?;
+    assert!(matches!(
+        result.unwrap_err().downcast_ref::<abyss_panel::Error>(),
+        Some(abyss_panel::Error::DeviceRemoved)
+    ));
+    assert_eq!(state.read("map.json")?.unwrap(), gone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_bearer_interrupts_local_backoff_without_polling_once_a_second() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
+    let panel = Panel::new(&state, &map).await?;
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        RuntimeStatus::default(),
+        std::future::pending(),
+    );
+    let answer = async {
+        for _ in 0..3 {
+            let (mut connection, header) = panel.request().await?;
+            assert!(header.contains(&panel.credentials.bearer));
+            connection
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await?;
+        }
+        // Third backoff is 3.2..4.8 seconds. Changing only the token
+        // should wake the local credential check before the deadline.
+        assert!(timeout(Duration::from_millis(1350), panel.poll()).await.is_err());
+        let mut credentials: Value = serde_json::from_slice(&state.read("credentials.json")?.unwrap())?;
+        let new = format!("abyss-dk1-{}-{}", panel.credentials.device_id, "b".repeat(43));
+        credentials["bearer"] = json!(new);
+        state.write("credentials.json", &serde_json::to_vec(&credentials)?)?;
+        let (connection, header) = timeout(Duration::from_millis(1500), panel.request()).await??;
+        assert!(header.contains(&new));
+        Panel::respond(connection, &panel.gone(now())?).await
+    };
+    let (result, sent) = timeout(Duration::from_secs(11), async { tokio::join!(daemon, answer) }).await?;
+    sent?;
+    assert!(matches!(
+        result.unwrap_err().downcast_ref::<abyss_panel::Error>(),
+        Some(abyss_panel::Error::DeviceRemoved)
+    ));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires TUN and isolated Linux networking"]
+async fn an_expired_map_leaves_the_same_tun_alone_until_renewal() -> Result<()> {
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?
+    );
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let mut map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    map.expires_at = now() + 4;
+    let mut signed = serde_json::to_value(&map)?;
+    // A client ignores unknown fields of the panel without acting on them.
+    signed["gateway"] = json!({"clients":[{}]});
+    signed["internet"] = json!({"exits":[{}],"sites":[]});
+    state.write("map.json", &panel.signed(signed, "cached")?)?;
+    let runtime = RuntimeStatus::default();
+    let _endpoint = abyssd::cli::Server::start(&state, &dir, runtime.clone())?;
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime,
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let (mut pending, header) = panel.request().await?;
+        assert!(header.contains("after=cached"));
+        while pair.relay.online() != 1 || status(&dir).await?["relays"][0]["connected"] != true {
+            sleep(Duration::from_millis(25)).await;
+        }
+        let before = status(&dir).await?;
+        let application = UdpSocket::bind("100.65.0.11:0").await?;
+        let tunnel = before["mesh"]["tun"].clone();
+        assert_eq!(tunnel["addresses"], json!(["100.65.0.11/10"]));
+        assert!(before.get("gateway").is_none() && before.get("internet").is_none());
+        assert!(TcpListener::bind("100.65.0.11:1080").await.is_ok());
+        while status(&dir).await?["map"]["ended"] != true || pair.relay.online() != 0 {
+            sleep(Duration::from_millis(25)).await;
+        }
+        let ended = status(&dir).await?;
+        assert_eq!(ended["mesh"]["tun"], tunnel);
+        assert_eq!(ended["runtime"]["peers"], 0);
+        assert_eq!(ended["peers"], json!([]));
+        assert_eq!(ended["relays"], json!([]));
+        assert_eq!(ended["mesh"]["filter"]["rules"], 0);
+        application.send_to(b"no-grant", "100.65.0.22:443").await?;
+        pending
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await?;
+        let (pending, header) = panel.request().await?;
+        assert!(!header.contains("after="));
+        map.issued_at = now();
+        map.expires_at = now() + 3600;
+        Panel::respond(pending, &panel.signed(serde_json::to_value(&map)?, "renewed")?).await?;
+        while pair.relay.online() != 1 || status(&dir).await?["relays"][0]["connected"] != true {
+            sleep(Duration::from_millis(25)).await;
+        }
+        let resumed = status(&dir).await?;
+        assert_eq!(resumed["mesh"]["tun"], tunnel);
+        assert_eq!(resumed["runtime"]["peers"], 1);
+        assert_eq!(resumed["map"]["ended"], false);
+        application.send_to(b"back", "100.65.0.22:443").await?;
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(17), async { tokio::try_join!(daemon, exercise) }).await??;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires TUN and isolated Linux networking"]
+async fn a_busy_udp_port_recovers_while_the_panel_holds_the_poll() -> Result<()> {
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?
+    );
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let mut map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    map.issued_at = now() - 86_401;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "old")?)?;
+    let port = abyss_panel::Wireguard::load(&state)?.listen_port;
+    let busy = UdpSocket::bind(("0.0.0.0", port)).await?;
+    let runtime = RuntimeStatus::default();
+    let _endpoint = abyssd::cli::Server::start(&state, &dir, runtime.clone())?;
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime,
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let (_pending, header) = panel.request().await?;
+        assert!(!header.contains("after="));
+        while !status(&dir).await?["map"]["error"].is_string() {
+            sleep(Duration::from_millis(30)).await;
+        }
+        assert_eq!(status(&dir).await?["address"], map.this.ipv4);
+        drop(busy);
+        while pair.relay.online() != 1 || status(&dir).await?["relays"][0]["connected"] != true {
+            sleep(Duration::from_millis(30)).await;
+        }
+        assert!(status(&dir).await?["map"]["error"].is_null());
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(14), async { tokio::try_join!(daemon, exercise) }).await??;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
