@@ -38,6 +38,31 @@
         }
       }
     },
+    "/upgrade": {
+      "post": {
+        "operationId": "postUpgrade",
+        "summary": "Check for an administrator-selected release on a managed Linux host",
+        "description": "Probe and check take just the local version. Apply takes the id of a fresh offer, failed also takes a fixed error code. Apply is one-time and needs a 200 response with the same id and version. The normal report confirms the running version.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "report.schema.json#/$defs/AgentUpgradeRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "An offer, or confirmation of that exact offer.",
+            "content": { "application/json": { "schema": { "$ref": "report.schema.json#/$defs/AgentUpgradeOffer" } } }
+          },
+          "204": { "description": "Eligible, but no replacement authorized." },
+          "400": { "description": "Malformed request." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "description": "This machine is not provider-managed." },
+          "410": { "$ref": "#/components/responses/Gone" },
+          "413": { "description": "Body exceeds 4 KiB." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
     "/report": {
       "post": {
         "operationId": "postReport",

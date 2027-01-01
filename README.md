@@ -47,7 +47,8 @@ Open the displayed address and type the code. For a new Linux device the
 panel can offer a choice of owner. A network device allows all server
 functions by default. A personal device starts with all of them denied.
 A Mac joins as a personal device. Running the installer again updates the
-agent and service permissions without changing the owner.
+agent and service permissions without changing the owner. On managed Linux
+servers the panel can also request a [specific newer release](docs/install.md#managed-agent-updates).
 
 An administrator selects functions in the panel. Local permissions take
 precedence. On Linux, to let an administrator assign just the Mesh service

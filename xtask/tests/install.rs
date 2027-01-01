@@ -19,7 +19,18 @@ fn fixture(root: &Path) -> io::Result<()> {
         fs::create_dir(root.join(dir))?;
     }
     let tools = root.join("tools");
-    for exe in ["cat", "sha256sum", "sed", "mkdir", "mktemp", "mv", "chmod", "ln", "rm"] {
+    for exe in [
+        "flock",
+        "cat",
+        "sha256sum",
+        "sed",
+        "mkdir",
+        "mktemp",
+        "mv",
+        "chmod",
+        "ln",
+        "rm",
+    ] {
         symlink(format!("/usr/bin/{exe}"), tools.join(exe))?;
     }
     for exe in ["sleep", "systemctl", "useradd"] {
@@ -39,10 +50,19 @@ fn fixture(root: &Path) -> io::Result<()> {
         &tools.join("curl"),
         r#"while [ "$1" != -o ]; do shift; done
 case "$3" in
+https://panel.invalid/agent/managed-updates.py) file="$ROOT/managed-updates.py" ;;
 https://github.com/abyss-hq/agent/releases/latest/download/*) file="$ROOT/agent/${3##*/}" ;;
 *) exit 1 ;;
 esac
 if [ "$2" = - ]; then cat "$file"; else cat "$file" >"$2"; fi"#,
+    )?;
+    executable(
+        &tools.join("python3"),
+        r#"[ "$1" = -I ] && [ "$3" = --enable ] && [ "$4" = https://panel.invalid ] && [ ! -e "$ROOT/manual" ] && [ ! -e "$ROOT/personal" ] && echo confirmed >"$ROOT/updates.json""#,
+    )?;
+    fs::write(
+        root.join("managed-updates.py"),
+        include_bytes!("../../deploy/managed-updates.py"),
     )?;
     let candidate = root.join("candidate");
     executable(
@@ -77,6 +97,9 @@ esac"#,
         ("bin_dir", "bin"),
         ("unit_dir", "units"),
         ("state_dir", "state"),
+        ("update_lock", "update.lock"),
+        ("update_binding", "updates.json"),
+        ("python", "tools/python3"),
         ("systemd_dir", "systemd"),
         ("sysctl_file", "sysctl/agent.conf"),
         ("sysctl_dirs", "sysctl"),
@@ -200,5 +223,67 @@ fn uninstalling_never_leaves_a_block_without_the_way_to_lift_it() -> io::Result<
     fs::remove_file(root.join("deny"))?;
     assert!(install(root, &["--uninstall"])?.status.success());
     assert!(!root.join("bin/abyssd").exists() && !guard.exists() && !root.join("state/exit.json").exists());
+    Ok(())
+}
+
+#[test]
+fn managed_updates_need_confirmation_and_keep_the_existing_agent() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    let args = ["--url", "https://panel.invalid", "--enable-updates"];
+    let timer = root.join("units/abyssd-updates.timer");
+    assert!(!install(root, &args)?.status.success());
+    assert!(install(root, &["--url", "https://panel.invalid"])?.status.success());
+    assert!(!timer.exists());
+    fs::remove_dir_all(root.join("agent"))?;
+    let agent = fs::read(root.join("bin/abyssd"))?;
+    let identity = fs::read(root.join("state/credentials.json"))?;
+    fs::write(root.join("manual"), "")?;
+    assert!(!install(root, &args)?.status.success());
+    assert!(!timer.exists());
+    fs::remove_file(root.join("manual"))?;
+    let enabled = install(root, &args)?;
+    assert!(enabled.status.success(), "{}", String::from_utf8_lossy(&enabled.stderr));
+    assert!(timer.exists());
+    assert_eq!(fs::read(root.join("bin/abyssd"))?, agent);
+    assert_eq!(fs::read(root.join("state/credentials.json"))?, identity);
+    assert!(fs::read_to_string(root.join("units/abyssd-updates.service"))?.contains(" -I "));
+    assert!(install(root, &["--uninstall"])?.status.success());
+    assert!(!timer.exists());
+    assert!(!root.join("updates.json").exists());
+    assert!(!root.join("bin/abyssd-updates.py").exists());
+    Ok(())
+}
+
+#[test]
+fn cloud_boot_verifies_the_updater_separately_and_never_rejoins_on_its_failure() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root)?;
+    let args = ["--url", "https://panel.invalid", "abyss-mj1.test", "--managed"];
+    let timer = root.join("units/abyssd-updates.timer");
+    assert!(!install(root, &["--managed", "--device"])?.status.success());
+    let helper = root.join("managed-updates.py");
+    let original = fs::read(&helper)?;
+    fs::write(&helper, "bad checksum")?;
+    let first = install(root, &args)?;
+    assert!(first.status.success());
+    assert!(String::from_utf8_lossy(&first.stderr).contains("checksum"));
+    assert!(root.join("bin/abyssd").exists());
+    assert!(!timer.exists());
+    fs::write(helper, &original)?;
+    assert!(install(root, &args)?.status.success());
+    assert!(timer.exists());
+    assert_eq!(fs::read(root.join("bin/abyssd-updates.py"))?, original);
+    Ok(())
+}
+
+#[test]
+fn managed_updates_verify_the_release_and_identity_offline() -> io::Result<()> {
+    let output = Command::new("python3")
+        .args(["-I", "-B", "tests/managed_updates.py"])
+        .output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     Ok(())
 }

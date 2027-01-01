@@ -4,6 +4,7 @@
 #   curl -fsSL <panel>/install.sh | sudo sh
 #   curl -fsSL <panel>/install.sh | sudo sh -s -- <join key>            for scripts
 #   curl -fsSL <panel>/install.sh | sudo sh -s -- --device              to require a personal device
+#   curl -fsSL <panel>/install.sh | sudo sh -s -- --enable-updates      managed Linux hosts only
 #   curl -fsSL <panel>/install.sh | sudo sh -s -- --uninstall [--purge]
 #
 # A Mac joins as a personal device. On Linux the owner is chosen in the panel.
@@ -32,6 +33,11 @@ sysctl_dirs='/etc/sysctl.d /run/sysctl.d /usr/local/lib/sysctl.d /usr/lib/sysctl
 sysctl_conf=/etc/sysctl.conf
 tw_reuse=/proc/sys/net/ipv4/tcp_tw_reuse
 service=abyssd
+updates=abyssd-updates
+update_sha256='4caf1f99d79178dc07d371263a0808e8252de9fddcc4c0bb4319221a86cc3ba4'
+update_binding=/etc/abyssd-updates.json
+update_lock=/run/abyssd-install.lock
+python=/usr/bin/python3
 # It blocks the internet at boot if this computer has selected an exit.
 guard_file=abyssd-guard.service
 log_hint="journalctl -u $service"
@@ -54,7 +60,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 
 cleanup() {
 	[ -z "$tmp" ] || rm -f "$tmp"
-	rm -f "$unit_dir/.$unit_file.new" "$unit_dir/.$guard_file.new"
+	rm -f "$unit_dir/.$unit_file.new" "$unit_dir/.$guard_file.new" "$unit_dir/.$updates.service.new" "$unit_dir/.$updates.timer.new"
 }
 
 # fetch writes the document at $1 to the file $2, or to stdout for "-".
@@ -110,7 +116,76 @@ start_linux() {
 	systemctl is-active --quiet "$service" || die "the service stopped again: see $log_hint"
 }
 
+# The agent service has no write permission to /usr/local/bin.
+# Confirm eligibility with the host's own panel before registering a timer.
+enable_updates() {
+	case $url in
+	https://*) url=${url%/} ;;
+	*) die "managed updates require the HTTPS address of the panel" ;;
+	esac
+	has flock || die "managed updates need flock"
+	[ -x "$python" ] && [ -x "$bin_dir/abyssd" ] && [ -f "$unit_dir/$unit_file" ] ||
+		die "managed updates need Python 3 and the installed Linux agent"
+	tmp=$(mktemp "$bin_dir/.abyssd-updates.XXXXXX")
+	fetch "$url/agent/managed-updates.py" "$tmp" || die "cannot fetch the managed updater"
+	got=$(sha256 <"$tmp")
+	[ "${got%% *}" = "$update_sha256" ] || die "wrong checksum of the managed updater"
+	"$python" -I "$tmp" --enable "$url" || die "the panel must confirm this managed machine"
+	chmod 0600 "$tmp"
+	mv -f "$tmp" "$bin_dir/$updates.py"
+	tmp=''
+	cat >"$unit_dir/.$updates.service.new" <<EOF
+[Unit]
+Description=Apply the selected Abyss agent release
+After=network-online.target
+ConditionPathExists=$update_binding
+
+[Service]
+Type=oneshot
+ExecStart=$python -I $bin_dir/$updates.py
+TimeoutStartSec=8min
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ProtectSystem=full
+ReadWritePaths=$bin_dir
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+EOF
+	cat >"$unit_dir/.$updates.timer.new" <<EOF
+[Unit]
+Description=Check for requested Abyss agent updates
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+RandomizedDelaySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+	mv -f "$unit_dir/.$updates.service.new" "$unit_dir/$updates.service"
+	mv -f "$unit_dir/.$updates.timer.new" "$unit_dir/$updates.timer"
+	systemctl daemon-reload
+	systemctl enable --now "$updates.timer"
+	echo "Managed updates enabled. Only versions selected in the panel will be installed."
+}
+
+disable_updates() {
+	[ "$mac" = no ] && [ -e "$unit_dir/$updates.timer" ] || return 0
+	systemctl disable --now "$updates.timer" || die "cannot disable managed updates"
+	rm -f "$unit_dir/$updates.service" "$unit_dir/$updates.timer" "$bin_dir/$updates.py" "$update_binding"
+	systemctl daemon-reload
+}
+
 uninstall() {
+	disable_updates
 	if [ -e "$unit_dir/$unit_file" ]; then
 		if [ "$mac" = yes ]; then
 			stop_mac
@@ -167,6 +242,8 @@ forget_ports() {
 
 # set_by_others: the administrator or the system has a value of its own.
 set_by_others() {
+	# Each directory supplies its own glob.
+	# shellcheck disable=SC2086
 	for file in "$sysctl_conf" $(printf "%s/*.conf " $sysctl_dirs); do
 		[ "$file" != "$sysctl_file" ] && [ -r "$file" ] || continue
 		[ -z "$(sed -n '/^[[:space:]]*-\{0,1\}net[./]ipv4[./]tcp_tw_reuse[[:space:]]*=/p' "$file")" ] || return 0
@@ -270,6 +347,7 @@ install_agent() {
 		# Both owners can use Mesh. Most kernels load TUN themselves.
 		if has modprobe; then modprobe tun >/dev/null 2>&1 || true; fi
 		if is_device; then
+			disable_updates
 			forget_ports
 		else
 			reuse_ports
@@ -296,7 +374,7 @@ install_agent() {
 }
 
 main() {
-	key='' device='' remove=no purge=no
+	key='' device='' remove=no purge=no managed=no enable=no
 	while [ $# -gt 0 ]; do
 		arg=$1
 		shift
@@ -312,11 +390,13 @@ main() {
 			shift
 			;;
 		--device) device=--device ;;
+		--managed) managed=yes ;;
+		--enable-updates) enable=yes ;;
 		--uninstall) remove=yes ;;
 		--purge) purge=yes ;;
 		abyss-mj1.*) key=$arg ;;
 		# Not repeated: it may be a damaged key.
-		*) die "unknown argument: expected --url <panel>, --from <source>, a join key (abyss-mj1.…), --device, or --uninstall [--purge]" ;;
+		*) die "unknown argument: expected --url <panel>, --from <source>, a join key (abyss-mj1.…), --device, --managed, --enable-updates, or --uninstall [--purge]" ;;
 		esac
 	done
 	[ "$purge" = no ] || [ "$remove" = yes ] || die "--purge goes with --uninstall"
@@ -336,10 +416,37 @@ main() {
 	if [ "$mac" = no ] && { [ ! -d "$systemd_dir" ] || ! has systemctl; }; then
 		die "systemd is needed: this system does not run it"
 	fi
+	if [ "$enable$managed" != nono ]; then
+		[ "$mac" = no ] && [ -z "$device" ] && [ "$remove" = no ] ||
+			die "managed updates are only for Linux servers"
+		[ "$enable" = no ] || { [ -z "$key" ] && [ "$managed" = no ]; } ||
+			die "--enable-updates only configures an existing agent"
+	fi
 	umask 022
+	if [ "$mac" = no ] && { has flock || [ "$enable" = yes ] || [ -e "$unit_dir/$updates.timer" ]; }; then
+		exec 9>"$update_lock"
+		flock -w 60 9 || die "another agent installation is in progress"
+	fi
 	trap cleanup EXIT
 	trap 'exit 1' HUP INT TERM
-	if [ "$remove" = yes ]; then uninstall; else install_agent; fi
+	if [ "$remove" = yes ]; then
+		uninstall
+	elif [ "$enable" = yes ]; then
+		enable_updates
+	else
+		install_agent
+		if [ "$managed" = yes ]; then
+			# Do not repeat a successful enrollment if only the updater failed.
+			# An explicit subshell keeps errexit for each step of setup.
+			set +e
+			(set -e; trap cleanup EXIT; enable_updates)
+			result=$?
+			set -e
+			if [ "$result" != 0 ]; then
+				echo "The agent is installed. Retry --enable-updates separately." >&2
+			fi
+		fi
+	fi
 }
 
 # Braces: a last line that was cut short is a syntax error, not a call.

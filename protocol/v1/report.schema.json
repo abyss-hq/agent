@@ -4,6 +4,35 @@
   "description": "The body of `POST /api/node/v1/report`.",
   "$ref": "#/$defs/NodeReport",
   "$defs": {
+    "AgentRelease": {
+      "description": "A stable abyssd release, without a leading v. Compare all three components numerically.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$"
+    },
+    "AgentUpgradeFailure": {
+      "type": "string",
+      "enum": ["download", "verification", "restart", "interrupted"]
+    },
+    "AgentUpgradeRequest": {
+      "description": "The Linux updater of a provider-managed machine. Probe checks eligibility. Check advertises the updater and asks for work. Apply confirms the offer immediately before replacement. Failure identifies that same offer. No credentials in the body.",
+      "type": "object",
+      "required": ["action", "version"],
+      "properties": {
+        "action": { "type": "string", "enum": ["probe", "check", "apply", "failed"] },
+        "version": { "$ref": "#/$defs/AgentRelease" },
+        "id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "error": { "$ref": "#/$defs/AgentUpgradeFailure" }
+      }
+    },
+    "AgentUpgradeOffer": {
+      "description": "One selected release of abyss-hq/agent. Download locations and commands are never taken from the panel.",
+      "type": "object",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "version": { "$ref": "#/$defs/AgentRelease" }
+      }
+    },
     "NodeReport": {
       "description": "One usage and health report. `boot_id` is drawn at every process start; `seq` starts at 1 for a `boot_id` and grows by one for each report the agent is done with (accepted, refused for good or, after a move, given up), also across nodes. The backend applies a report only when `seq` is greater than the last one it applied for `(machine, boot_id)`. `users` lists only non-zero deltas, one item per user and entrance (only an exit node has any); what does not fit into one report follows in the next one at once; `traffic` is the whole node's byte deltas since the previous accepted report (what an exit node adds to it is the sum of the report's `users`); `generation` is the snapshot the node serves; `online` counts the users (devices) with an open connection at `to` (for a forwarder: its open client connections; for a relay: the devices connected to it). Without a node (`node_id: null`) the report says only that the agent is well: no users, zero `traffic`, `online` and `generation`, not listening.",
       "x-go-name": "Report",

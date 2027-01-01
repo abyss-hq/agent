@@ -71,6 +71,33 @@ The installer verifies the executable and joins before replacing the running ser
 
 Both Linux units run as `abyssd` with `CAP_NET_ADMIN` for the Mesh interface and `CAP_NET_BIND_SERVICE` for privileged ports. Personal devices also get `abyssd-guard.service` to restore the kill switch before networking starts. The macOS installer uses the launchd job `io.abyssd.daemon`.
 
+## Managed agent updates
+
+On a Linux network device managed through an infra provider, the panel adds
+`--managed` to the first installation command. To enable the same updater on
+an existing machine, use your panel address and run
+
+```sh
+curl -fsSL https://panel.example.com/install.sh | sudo sh -s -- --enable-updates
+```
+
+This checks the current agent's identity with the panel and leaves its binary,
+credentials and service in place. It requires systemd, Python 3.8 or later,
+`flock`, and HTTPS access to the panel and GitHub. The panel refuses personal
+devices and machines without a provider binding.
+
+The `abyssd-updates.timer` unit checks once a minute for a version selected by a
+network administrator. The root-owned helper pins the panel address and machine
+ID. It only accepts a higher stable release from `abyss-hq/agent`, verifies its
+SHA256SUMS entry and binary version, and confirms the same request with the panel
+immediately before replacement. The agent continues to run as `abyssd`. Its
+next report confirms the running version. If you have stopped the agent, start
+it first. A new release alone never triggers an installation.
+
+Inspect the updater with `sudo journalctl -u abyssd-updates.service`. To stop
+checking, run `sudo systemctl disable --now abyssd-updates.timer`. Uninstalling
+the agent also removes the updater and its binding.
+
 ## Local permissions
 
 By default, the network's devices allow all server functions. Personal devices deny all of them, including on Linux. An administrator still needs to assign each allowed function. A device can join Mesh with no functions assigned.
