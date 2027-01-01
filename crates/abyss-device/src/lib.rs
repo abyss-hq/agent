@@ -848,7 +848,7 @@ impl Device {
                 }
             }
             Command::NetworkChanged(done) => {
-                self.refresh_network(sockets.local(self.network.vpn_only));
+                self.refresh_network(sockets.local());
                 let _ = done.send(());
             }
             Command::Status(tx) => {
@@ -954,8 +954,8 @@ impl Device {
             "expected IPv4 VPN socket"
         );
         let mut buf = vec![0; 65535];
-        let mut sockets = network::Sockets::new(socket)?;
-        self.network = sockets.local(self.network.vpn_only);
+        let mut sockets = network::Sockets::new(socket, self.network.vpn_only)?;
+        self.network = sockets.local();
         let mut refresh = monotonic() + Duration::from_secs(30);
         let mut clock = tokio::time::interval(Duration::from_millis(50));
         clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -993,7 +993,7 @@ impl Device {
                 _ = clock.tick() => {
                     if self.expired() { continue }
                     if monotonic() >= refresh {
-                        self.check_network(sockets.local(self.network.vpn_only));
+                        self.check_network(sockets.local());
                         refresh = monotonic() + Duration::from_secs(30);
                     }
                     self.tick(&tun_tx)

@@ -63,3 +63,15 @@ async fn work(name: &str, args: &[&str], input: &str) -> Result<Output> {
     );
     Ok(out)
 }
+
+/// Everything in the text takes effect at once, or nothing does.
+#[cfg(target_os = "linux")]
+pub async fn nft(rules: &str) -> Result<()> {
+    use crabtables::{
+        AsyncSocket,
+        lang::{compile::compile, parse::parse},
+    };
+    let (batch, _) = compile(&parse(rules)?)?;
+    AsyncSocket::new()?.commit(&batch).await?;
+    Ok(())
+}

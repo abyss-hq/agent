@@ -30,9 +30,11 @@ impl MeshTun {
         Self::create(address, mtu, DeviceBuilder::new())
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn inside_vpn(address: Ipv4Addr, mtu: u16) -> Result<Arc<Self>> {
-        Self::create(address, mtu, DeviceBuilder::new().name(super::mesh_pf::MESH_TUN))
+        let builder = DeviceBuilder::new();
+        #[cfg(target_os = "macos")]
+        let builder = builder.name(super::mesh_pf::MESH_TUN);
+        Self::create(address, mtu, builder)
     }
 
     fn create(address: Ipv4Addr, mtu: u16, builder: DeviceBuilder) -> Result<Arc<Self>> {

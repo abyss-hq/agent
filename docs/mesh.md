@@ -28,42 +28,80 @@ preserves established AmneziaWG sessions, Direct paths and Relay connections.
 Applications bound to the previous IP need to bind again. If the OS rejects
 the update the daemon reopens the tunnel with the new map.
 
-## macOS with another VPN
+## With another VPN
 
-The agent checks the unscoped internet routes, including split defaults,
-and the routes to public relay IPs in the signed map. An external `utun`
-on those routes automatically becomes the uplink for Mesh. An idle tunnel
-or the Mesh subnet alone does not trigger this. A tunnel name does not
+Mesh works while another VPN carries the traffic of the computer, on Linux,
+macOS and Windows. It then goes through that VPN as well.
+
+The agent looks at where the system would send packets for the internet, in
+both of its halves, and for the public relay IPs in the signed map. If that is
+the interface of a VPN, it automatically becomes the uplink for Mesh. An idle
+tunnel or the Mesh subnet alone does not trigger this. A tunnel name does not
 identify a VPN provider or prove that it protects traffic.
 
+| | Interfaces that count as a VPN |
+| --- | --- |
+| Linux | TUN and TAP, WireGuard, AmneziaWG, OpenVPN DCO, XFRM and VTI, as the routes and policy rules apply to the user of the agent |
+| macOS | `utun` on an unscoped default route or split default, or on the route to a relay |
+| Windows | Wintun, WireGuard, OpenVPN DCO, tunnels of the system and `TAP-` adapters |
+
+PPP does not count, because an ordinary connection to a provider can use it.
+Neither does IPsec without an interface. Mesh then follows the routes, as it
+does before Linux 5.7, where the service may not bind a socket to an interface.
+
 The agent binds the IPv4 UDP socket and each Relay TCP connection to that
-interface index. It stops router port mapping and omits LAN, physical IPv6
+interface. It stops router port mapping and omits LAN, physical IPv6
 and mapped addresses from peer discovery. A peer may learn the public IPv4
 endpoint a Relay observed. Direct can still work through the VPN. If UDP
 cannot get through, a common Relay can carry the packets. System DNS and
-the panel client continue to use macOS routing and the external VPN's
-firewall.
+the panel client continue to use the routes of the system and the external
+VPN's firewall.
 
-When a tunnel disappears or the routes point to conflicting tunnels,
-the agent pauses Mesh and checks again. After using a VPN it waits for
-an eligible tunnel for the rest of that daemon session. Starting the
-daemon without a VPN permits ordinary physical networking again.
+When the VPN goes away, Mesh takes the ordinary network within a few seconds,
+and returns once the VPN is back. The peers then learn the real addresses of
+the computer again. Who does not want that needs the kill switch of the VPN:
+if it stays on without the tunnel, it also stops the agent, which keeps trying.
+When the routes point to different tunnels at the same time, the agent pauses
+Mesh and checks again.
 
-Some VPNs use Packet Filter (PF) to block packets on every other tunnel.
-When PF is active and a compatible VPN policy permits the selected uplink
+### VPNs that block everything else
+
+A kill switch also stops programs on the way into the Mesh interface. An
+exception for it is safe: what enters that interface ends in the agent, which
+encrypts it for a signed peer and sends it through the VPN. Mesh access rules
+still apply, and port 53 stays with the rules of the VPN.
+
+**Linux.** wg-quick, Mullvad and others let packets with their own mark pass.
+The agent finds the mark in the policy rules and sets it on ICMP, TCP and UDP
+between `100.64.0.0/10` and the Mesh interface, in the nftables table
+`inet abyss_mesh`. Mullvad also gets
+[its mark for connections](https://mullvad.net/en/help/split-tunneling-with-linux-advanced).
+The agent changes no rule of the VPN and removes the table on shutdown, map
+expiry or loss of the uplink. A kill switch without a mark needs a rule of its
+own, such as `iptables -I OUTPUT -o abyss0 -j ACCEPT`.
+
+**macOS.** Some VPNs use Packet Filter (PF) to block packets on every other
+tunnel. When PF is active and a compatible VPN policy permits the selected uplink
 and blocks other traffic, the system agent automatically installs its own
 filter rules under `com.apple/io.abyssd.mesh`. This is a limited exception
 to that block. It applies only on the agent's inner `utun519` between
 this device and specific peers in the signed map. It covers ICMP echo,
-TCP and UDP, except port 53. Mesh access rules still apply. The agent
+TCP and UDP, except port 53. The agent
 removes its rules on shutdown, map expiry or loss of the uplink. It leaves
 the VPN's rules, external routes and existing PF states in place.
-
 Other PF layouts and Network Extension filters can still block Mesh.
-Check both the path reported by the agents and a service on the peer.
-For a local check, compare `route -n get default`, `route -n get PEER_IP`
-and the interfaces in `nettop -n -p abyssd -l 1 -x`. Check the source
-seen at the remote end separately.
+
+**Windows.** A program cannot make an exception to the block of another one
+that stands first in the filtering platform, as those of WireGuard and Mullvad
+do. Allow it in the VPN: clear "Block untunneled traffic" in WireGuard, or
+exclude the program that uses the Mesh in Mullvad.
+
+On Linux and Windows `abyss status` says when the VPN blocks connections to the
+Mesh. In general, check both the path reported by the agents and a service on
+the peer. For a local check on macOS, compare `route -n get default`,
+`route -n get PEER_IP` and the interfaces in `nettop -n -p abyssd -l 1 -x`. On
+Linux compare `ip route get PEER_IP` with `ss -uanp`, where the Mesh socket
+names the interface. Check the source seen at the remote end separately.
 
 ## Port rules and connection tracking
 
@@ -395,6 +433,19 @@ unshare -n sh -ec 'ip link set lo up
   cargo test --offline --locked -p abyssd --test computer kernel_tun_through_reality_and_relay -- --ignored
   cargo test --offline --locked -p abyssd --test computer an_expired_map -- --ignored
   cargo test --offline --locked -p abyssd --test computer a_busy_udp -- --ignored'
+```
+
+These two put another VPN next to the Mesh, each in a namespace of its own.
+The first asks for the way of a packet by route, policy rule, mark and user.
+The second runs the agent through a TUN behind the kill switches of wg-quick
+and Mullvad, turns the VPN off and on again. On Windows
+`another_vpn_carries_the_mesh_on_windows` does the same. It needs an
+administrator, and the path of `wintun.dll` in `ABYSS_WINTUN`.
+
+```sh
+cargo test --locked -p abyssd --test mesh_vpn --test computer --no-run
+unshare -n cargo test --offline --locked -p abyssd --test mesh_vpn -- --ignored
+unshare -n cargo test --offline --locked -p abyssd --test computer another_vpn -- --ignored
 ```
 
 When the agent is told to stop it says so to the panel. This test needs a

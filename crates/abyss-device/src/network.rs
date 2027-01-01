@@ -53,6 +53,8 @@ pub(super) struct Sockets {
     primary: UdpSocket,
     v6: Option<UdpSocket>,
     bound: SocketAddr,
+    /// The caller has bound the socket to the interface of a VPN.
+    vpn_only: bool,
     #[cfg(windows)]
     card: card::Card,
 }
@@ -127,7 +129,7 @@ fn ipv6(port: u16) -> io::Result<UdpSocket> {
 }
 
 impl Sockets {
-    pub fn new(primary: UdpSocket) -> io::Result<Self> {
+    pub fn new(primary: UdpSocket, vpn_only: bool) -> io::Result<Self> {
         let bound = primary.local_addr()?;
         #[cfg(target_os = "linux")]
         pktinfo::enable(&primary, bound.is_ipv6())?;
@@ -136,6 +138,7 @@ impl Sockets {
             primary,
             v6: None,
             bound,
+            vpn_only,
             #[cfg(windows)]
             card: card::Card::default(),
         })
@@ -179,7 +182,7 @@ impl Sockets {
             &self.primary
         };
         #[cfg(windows)]
-        if !addr.ip().is_loopback() {
+        if !self.vpn_only && !addr.ip().is_loopback() {
             self.card.follow(socket, addr.is_ipv6());
         }
         #[cfg(target_os = "linux")]
@@ -204,10 +207,10 @@ impl Sockets {
         let _ = source;
         lost
     }
-    pub fn local(&mut self, vpn_only: bool) -> Local {
-        if vpn_only {
+    pub fn local(&mut self) -> Local {
+        if self.vpn_only {
             return Local {
-                vpn_only,
+                vpn_only: true,
                 port: self.bound.port(),
                 ..Default::default()
             };
@@ -234,7 +237,7 @@ impl Sockets {
         };
         own.sort_unstable();
         Local {
-            vpn_only,
+            vpn_only: false,
             own,
             port: self.bound.port(),
             mapped: None,

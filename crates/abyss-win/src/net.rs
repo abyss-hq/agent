@@ -5,7 +5,8 @@ use windows_sys::Win32::{
     NetworkManagement::{
         IpHelper::{
             ConvertInterfaceAliasToLuid, ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToIndex, GetIfEntry2,
-            GetIpInterfaceEntry, InitializeIpInterfaceEntry, MIB_IF_ROW2, MIB_IPINTERFACE_ROW,
+            GetIpInterfaceEntry, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, InitializeIpInterfaceEntry, MIB_IF_ROW2,
+            MIB_IPINTERFACE_ROW,
         },
         Ndis::NET_LUID_LH,
     },
@@ -85,18 +86,30 @@ pub fn metric(index: u32, ipv6: bool) -> Option<u32> {
     (code == ERROR_SUCCESS && row.Connected).then_some(row.Metric)
 }
 
-/// Whether the interface belongs to hardware that a cable or a radio connects.
-pub fn is_physical(index: u32) -> bool {
-    /// The third bit of the flags.
-    const CONNECTOR_PRESENT: u8 = 1 << 2;
+fn interface(index: u32) -> Option<MIB_IF_ROW2> {
     let mut row = MIB_IF_ROW2 {
         InterfaceIndex: index,
         ..Default::default()
     };
     // SAFETY: the row is valid for the call.
-    unsafe {
-        GetIfEntry2(&mut row) == ERROR_SUCCESS && row.InterfaceAndOperStatusFlags._bitfield & CONNECTOR_PRESENT != 0
-    }
+    (unsafe { GetIfEntry2(&mut row) } == ERROR_SUCCESS).then_some(row)
+}
+
+/// Whether the interface belongs to hardware that a cable or a radio connects.
+pub fn is_physical(index: u32) -> bool {
+    /// The third bit of the flags.
+    const CONNECTOR_PRESENT: u8 = 1 << 2;
+    interface(index).is_some_and(|row| row.InterfaceAndOperStatusFlags._bitfield & CONNECTOR_PRESENT != 0)
+}
+
+/// The name of the interface, if it belongs to a VPN. PPP does not count: an
+/// ordinary connection to a provider can use it.
+pub fn tunnel(index: u32) -> Option<String> {
+    let row = interface(index)?;
+    let text = |text: &[u16]| String::from_utf16_lossy(text.split(|unit| *unit == 0).next().unwrap_or_default());
+    // An older driver of OpenVPN and others calls itself a network card.
+    let vpn = matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL) || text(&row.Description).starts_with("TAP-");
+    vpn.then(|| text(&row.Alias))
 }
 
 /// The index of the interface that people see under this name.

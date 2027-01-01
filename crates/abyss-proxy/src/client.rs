@@ -1,7 +1,7 @@
 //! Native VLESS client. Mesh uses it for a relay lane, the internet exit of
 //! a computer for its TCP and UDP flows.
 use crate::{Target, decode_short};
-use abyss_core::TcpMonitor;
+use abyss_core::{TcpMonitor, uplink};
 use anyhow::Result;
 use meow_common::{Metadata, Network, ProxyAdapter, ProxyConn, ProxyPacketConn};
 #[cfg(not(windows))]
@@ -16,14 +16,16 @@ use meow_transport::{
     tls::{RealityConfig, TlsConfig, TlsLayer},
     ws::{WsConfig, WsLayer},
 };
-#[cfg(target_os = "macos")]
-use std::num::NonZeroU32;
 use std::{
     net::SocketAddr,
+    num::NonZeroU32,
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpSocket, TcpStream},
+};
 use uuid::Uuid;
 
 /// The dialer of the crate does not choose a network card.
@@ -46,28 +48,20 @@ impl TcpDialer for Direct {
 #[derive(Default)]
 struct RelayDialer {
     monitor: OnceLock<TcpMonitor>,
-    #[cfg(target_os = "macos")]
     interface: Option<NonZeroU32>,
 }
 
-#[cfg(target_os = "macos")]
-async fn bound_relay(host: &str, port: u16, interface: NonZeroU32) -> std::io::Result<tokio::net::TcpStream> {
-    use socket2::SockRef;
-    use tokio::net::TcpSocket;
-
+async fn bound_relay(host: &str, port: u16, interface: NonZeroU32) -> std::io::Result<TcpStream> {
     let addresses = meow_common::resolve_host_all(host, port).await?;
     // Apply the same constraint to every candidate before the first SYN.
     meow_common::connect_tcp_candidates(addresses, |address| async move {
         let address = meow_common::canonical_socket_addr(address);
         let socket = if address.is_ipv4() {
-            let socket = TcpSocket::new_v4()?;
-            SockRef::from(&socket).bind_device_by_index_v4(Some(interface))?;
-            socket
+            TcpSocket::new_v4()?
         } else {
-            let socket = TcpSocket::new_v6()?;
-            SockRef::from(&socket).bind_device_by_index_v6(Some(interface))?;
-            socket
+            TcpSocket::new_v6()?
         };
+        uplink::through(&socket, interface, address.is_ipv6())?;
         let stream = socket.connect(address).await?;
         stream.set_nodelay(true)?;
         Ok(stream)
@@ -78,14 +72,13 @@ async fn bound_relay(host: &str, port: u16, interface: NonZeroU32) -> std::io::R
 #[async_trait::async_trait]
 impl TcpDialer for RelayDialer {
     async fn dial(&self, host: &str, port: u16, internal: bool) -> std::io::Result<Box<dyn Stream>> {
-        #[cfg(target_os = "macos")]
         if let Some(interface) = self.interface {
             let tcp = bound_relay(host, port, interface).await?;
             let _ = self.monitor.set(TcpMonitor::capture(&tcp));
             return Ok(Box::new(tcp));
         }
         let stream = Direct.dial(host, port, internal).await?;
-        if let Some(tcp) = stream.as_ref().as_any().downcast_ref::<tokio::net::TcpStream>() {
+        if let Some(tcp) = stream.as_ref().as_any().downcast_ref::<TcpStream>() {
             let _ = self.monitor.set(TcpMonitor::capture(tcp));
         }
         Ok(stream)
@@ -204,7 +197,6 @@ impl Client {
     }
 
     /// Dial only through the selected VPN interface, including retries on other addresses.
-    #[cfg(target_os = "macos")]
     pub async fn relay_monitored_on(&self, interface: NonZeroU32) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
         self.relay_with(RelayDialer {
             interface: Some(interface),

@@ -5,15 +5,13 @@
 //!
 //! Everything installed here outlives the daemon, except for the TUN. The
 //! rules without it block the internet until `close` or `recover`.
-use super::{Interface, tool::run};
+use super::{
+    Interface,
+    tool::{nft, run},
+};
 use abyss_core::StateDir;
 use anyhow::{Context, Result, bail, ensure};
-use crabtables::{
-    AsyncMonitor, AsyncSocket, Chain, Family as Net, Rule,
-    lang::{compile::compile, parse::parse},
-    monitor::Event,
-    udata,
-};
+use crabtables::{AsyncMonitor, AsyncSocket, Chain, Family as Net, Rule, monitor::Event, udata};
 use serde_json::{Value, json};
 use std::{fs, sync::Arc, time::Duration};
 use tokio::{sync::Notify, time::sleep};
@@ -135,13 +133,6 @@ fn ruleset(uid: u32, open: Option<Open>) -> String {
     out + "}\n"
 }
 
-/// Everything in the text takes effect at once, or nothing does.
-async fn apply(rules: &str) -> Result<()> {
-    let (batch, _) = compile(&parse(rules)?)?;
-    AsyncSocket::new()?.commit(&batch).await?;
-    Ok(())
-}
-
 /// Sharing a name with another program is no permission to flush its rules.
 async fn filter(uid: u32) -> Result<Option<(Vec<Chain>, Vec<Rule>)>> {
     let mut nft = AsyncSocket::new()?;
@@ -228,7 +219,7 @@ async fn uninstall(uid: u32) -> Result<()> {
         }
     }
     if found.filter.is_some() {
-        apply(&format!("delete table inet {NFT}")).await?;
+        nft(&format!("delete table inet {NFT}")).await?;
     }
     Ok(())
 }
@@ -361,7 +352,7 @@ impl Guard {
             mesh: self.mesh.as_ref().map(|mesh| mesh.1),
             dns: self.dns,
         };
-        apply(&ruleset(uid, Some(open)))
+        nft(&ruleset(uid, Some(open)))
             .await
             .context("Cannot install the firewall")?;
         self.installed = current(uid).await?;
@@ -404,7 +395,7 @@ impl Guard {
 
 async fn block(uid: u32) -> Result<()> {
     filter(uid).await?;
-    apply(&ruleset(uid, None)).await
+    nft(&ruleset(uid, None)).await
 }
 
 /// Block everything before the network starts.
