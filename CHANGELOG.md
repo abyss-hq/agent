@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/abyss-hq/agent/compare/v0.6.0...v0.6.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **release:** build the agent for Windows with its generator complete ([b623606](https://github.com/abyss-hq/agent/commit/b623606b9f3654003e5433b24e01b617d008db6f))
+
 ## [0.6.0](https://github.com/abyss-hq/agent/compare/v0.5.0...v0.6.0) (2027-01-01)
 
 
