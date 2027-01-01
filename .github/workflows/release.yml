@@ -143,7 +143,8 @@ jobs:
       - name: Rust and the assembler
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-msvc
+          # BoringSSL gets wrong bindings from a generator that cannot format them.
+          rustup toolchain install "$RUST" --profile minimal --component rustfmt --target x86_64-pc-windows-msvc
           rustup default "$RUST"
           choco install nasm --version 3.1.0 --no-progress -y
           echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
