@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.0](https://github.com/abyss-hq/agent/compare/v0.5.0...v0.6.0) (2027-01-01)
+
+
+### Features
+
+* **cli:** upgrade the installed agent on Linux and macOS ([3624471](https://github.com/abyss-hq/agent/commit/3624471f01b1e2a6655c7e9a31d6578d42f38c7e))
+* the agent on Windows ([1de6ae6](https://github.com/abyss-hq/agent/commit/1de6ae6f5dfa6e42b9fb86bd39fe01fcd9855b1b))
+
+
+### Bug Fixes
+
+* **exit:** recover from a lost network on Linux ([3f3827f](https://github.com/abyss-hq/agent/commit/3f3827f6a0e496a03ef3f2c52dffc272857096e4))
+* **mesh:** keep the bursts of fast connections over long distances ([5c2a42f](https://github.com/abyss-hq/agent/commit/5c2a42ff5a46121f774e1c4f53ca7d13f01bfd6f))
+
 ## [0.5.0](https://github.com/abyss-hq/agent/compare/v0.4.0...v0.5.0) (2027-01-01)
 
 
