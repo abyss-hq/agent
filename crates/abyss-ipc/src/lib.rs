@@ -25,6 +25,10 @@ pub const DEFAULT_SOCKET: &str = if cfg!(target_os = "macos") {
 #[cfg(target_os = "linux")]
 pub const DESKTOP_SOCKET: &str = "/run/abyss-ipc/desktop.sock";
 
+/// Local console access, distinct from the root-only launchd socket.
+#[cfg(target_os = "macos")]
+pub const DESKTOP_SOCKET: &str = "/var/run/abyss-ipc/desktop.sock";
+
 pub const MAX_REQUEST: usize = 1 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
 

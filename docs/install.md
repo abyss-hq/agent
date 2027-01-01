@@ -149,6 +149,28 @@ Run `abyss status -s /run/abyss-ipc/desktop.sock --json` as the logged-in
 desktop user to test viewing. Keep the state directory private and run the
 GUI without sudo. Imports and [exit recovery](exit.md) stay in the CLI.
 
+## macOS desktop
+
+The system launchd job for a personal device with the default socket also
+serves `/var/run/abyss-ipc/desktop.sock`. Run the following as the logged-in
+user to check access.
+
+```sh
+abyss status -s /var/run/abyss-ipc/desktop.sock --json
+```
+
+The agent checks the kernel-provided peer UID against the current owner of
+`/dev/console` on every request. Processes running as the active non-root
+user can view filtered device status. To select an exit, choose automatic
+selection or turn off VPN, that user must also be a direct member of the
+local `admin` group or have it as their primary group. This policy applies
+to all processes of that user. The desktop app handles confirmation before
+changing the persistent kill switch. The socket does not permit imports,
+recovery, server counters or arbitrary commands.
+
+The private socket stays in the root-only directory. Failure to create the
+desktop socket does not prevent the private listener or Mesh from starting.
+
 ## Settings and state
 
 The service needs no settings. It reads `/etc/abyssd/config.toml` if present, and [deploy/config.toml](../deploy/config.toml) shows every key with its default. An unknown key or a wrong value stops the agent and names the line. `abyssd -c /path/to/config.toml` uses another file, and flags override it. The optional `-v` selects debug logging.

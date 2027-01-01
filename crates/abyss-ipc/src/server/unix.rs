@@ -67,10 +67,10 @@ impl Server {
         Self::start(path, handler, false)
     }
 
-    /// A Linux desktop can connect without access to the service's private
+    /// A desktop can connect without access to the service's private
     /// directory. Each request must pass the handler's peer authorization.
     /// Use a separate, daemon-owned directory with no other writers.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn bind_desktop(path: &Path, handler: impl Handler) -> Result<Self> {
         Self::start(path, handler, true)
     }

@@ -6,7 +6,7 @@ the kill switch. A client can keep its `Client` across daemon restarts.
 
 ## Read the running agent
 
-On Linux a desktop application normally uses the socket of the device unit.
+On Linux and macOS a desktop application normally uses the separate socket of the system device agent.
 
 ```rust
 use abyss_ipc::{Client, DESKTOP_SOCKET, Status};
@@ -32,7 +32,7 @@ one stream. Requests are limited to 1 MiB and responses to 16 MiB on the client.
 
 ## Routes
 
-| Method and path | Private socket | Linux desktop socket |
+| Method and path | Private socket | Desktop socket |
 | --- | --- | --- |
 | `GET /v1/healthz` | Health check | View |
 | `GET /v1/status` | Full status document | View, device fields only |
@@ -43,7 +43,7 @@ one stream. Requests are limited to 1 MiB and responses to 16 MiB on the client.
 | `POST /v1/exit/import` | Subscription on stdin via the CLI | Unavailable |
 
 The desktop socket requires a fresh authorization for each request.
-[Linux installation](../../docs/install.md#linux-desktop) describes the policy.
+See the [Linux](../../docs/install.md#linux-desktop) and [macOS](../../docs/install.md#macos-desktop) access policies.
 There is no route for registration, arbitrary file access or recovery.
 
 ## Features

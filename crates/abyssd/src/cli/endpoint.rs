@@ -9,7 +9,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 pub struct Server {
     _listener: server::Server,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     _desktop: Option<server::Server>,
 }
 
@@ -17,7 +17,7 @@ pub struct Server {
 pub(super) struct Handler {
     start: Instant,
     status: RuntimeStatus,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     policy: super::desktop::Policy,
 }
 
@@ -36,11 +36,11 @@ impl Server {
         let handler = Handler {
             start,
             status,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             policy: super::desktop::Policy::default(),
         };
         let listener = server::Server::bind(path, handler.clone())?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let desktop = if path == Path::new(abyss_ipc::DEFAULT_SOCKET) && handler.status.exit().is_some() {
             super::desktop::bind(handler).unwrap_or_else(|_| {
                 eprintln!("The desktop socket could not be opened");
@@ -51,14 +51,14 @@ impl Server {
         };
         Ok(Self {
             _listener: listener,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             _desktop: desktop,
         })
     }
 }
 
 impl server::Handler for Handler {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     async fn authorize(&self, peer: &server::Peer, permission: server::Permission) -> bool {
         self.policy.check(peer, permission).await.unwrap_or(false)
     }

@@ -521,7 +521,7 @@ use view::{DIM, HELP, Mark, Page};
 mod exit;
 mod prompt;
 pub use exit::exit;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktop;
 #[cfg(unix)]
 mod endpoint;

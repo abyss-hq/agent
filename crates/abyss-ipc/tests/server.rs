@@ -82,7 +82,7 @@ async fn drop_does_not_unlink_a_replacement() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn desktop_is_closed_by_default_even_to_a_peer_that_can_connect() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -96,7 +96,7 @@ async fn desktop_is_closed_by_default_even_to_a_peer_that_can_connect() -> anyho
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn desktop_projects_status_checks_the_peer_and_never_exposes_admin_routes() -> anyhow::Result<()> {
     use abyss_ipc::server::Permission;
