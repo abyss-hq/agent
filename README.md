@@ -52,6 +52,15 @@ A Mac joins as a personal device. Running the installer again updates the
 agent and service permissions without changing the owner. On managed Linux
 servers the panel can also request a [specific newer release](docs/install.md#managed-agent-updates).
 
+To [upgrade the installed agent](docs/install.md#upgrade-the-agent) from GitHub,
+check the latest stable version and install it when ready. The service restarts
+briefly if there is an update.
+
+```sh
+abyss upgrade --check
+abyss upgrade
+```
+
 An administrator selects functions in the panel. Local permissions take
 precedence. On Linux, to let an administrator assign just the Mesh service
 of Relay to a new personal device, then withdraw that permission, use

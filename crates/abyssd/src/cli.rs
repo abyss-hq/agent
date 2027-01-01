@@ -26,6 +26,7 @@ const SHORT: Examples = &[(
         ("functions", "inspect local server permissions"),
         ("join --device", "require a personal device"),
         ("status", "see what the agent does"),
+        ("upgrade", "install the latest stable release"),
         ("exit use Germany", "send the internet traffic through an exit"),
     ],
 )];
@@ -45,6 +46,7 @@ const LONG: Examples = &[
             ("status", "what the agent does"),
             ("status --users", "the devices that this server serves"),
             ("status --json", "for a program to read"),
+            ("upgrade --check", "compare versions without installing"),
         ],
     ),
     (
@@ -61,6 +63,7 @@ const LONG: Examples = &[
         &[
             ("functions allow relay-mesh", "allow Mesh Relay locally"),
             ("functions deny exit-node", "block Exit node locally"),
+            ("upgrade", "update the installed agent and restart its service"),
             ("unit --device", "the service of a personal device"),
             ("completions zsh", "completions for the shell"),
             ("--config ./config.toml run", "with another configuration"),
@@ -216,8 +219,19 @@ pub enum Command {
         #[arg(short = 's', long, global = true, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         socket: Option<String>,
     },
+    /// Upgrade the installed agent to the latest stable release
+    ///
+    /// Downloads the official release from GitHub and verifies its checksum.
+    /// The service restarts briefly. Registration and settings are preserved.
+    /// In a terminal, installation asks for sudo if needed.
+    #[command(visible_alias = "update", display_order = 9)]
+    Upgrade {
+        /// Check for a newer release without downloading the binary or restarting
+        #[arg(long)]
+        check: bool,
+    },
     /// Print completions for the shell
-    #[command(display_order = 9)]
+    #[command(display_order = 10)]
     Completions {
         #[arg(value_enum)]
         shell: Option<Shell>,

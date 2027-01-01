@@ -10,6 +10,8 @@ mod lists;
 pub mod manager;
 mod services;
 pub mod settings;
+#[cfg(unix)]
+mod upgrade;
 use tokio_util::sync::CancellationToken;
 
 use abyss_core::StateDir;
@@ -50,6 +52,12 @@ async fn interruptible(task: impl Future<Output = Result<()>>) -> Result<()> {
 /// Run a parsed daemon command, including configuration loading and shutdown.
 pub async fn run(opts: Options) -> Result<()> {
     match &opts.command {
+        Some(Command::Upgrade { check }) => {
+            #[cfg(unix)]
+            return upgrade::run(&opts, *check).await;
+            #[cfg(not(unix))]
+            anyhow::bail!("Agent upgrades require Linux or macOS");
+        }
         Some(Command::Completions { shell }) => return cli::completions(*shell),
         Some(Command::Unit { device, guard }) if *device || *guard => return cli::unit(*device, *guard),
         // An explicit socket also works for users without access to the

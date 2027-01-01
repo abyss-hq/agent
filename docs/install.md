@@ -71,6 +71,31 @@ The installer verifies the executable and joins before replacing the running ser
 
 Both Linux units run as `abyssd` with `CAP_NET_ADMIN` for the Mesh interface and `CAP_NET_BIND_SERVICE` for privileged ports. Personal devices also get `abyssd-guard.service` to restore the kill switch before networking starts. The macOS installer uses the launchd job `io.abyssd.daemon`.
 
+## Upgrade the agent
+
+Run `abyss upgrade --check` to compare the local version with the latest
+stable GitHub release. Anyone can check without downloading a binary or
+restarting the service. To install a newer release, run `abyss upgrade`.
+`abyss update` accepts the same options. If the installed version is already
+current or newer, the command leaves the agent running.
+
+Installation requires the standard root-owned `/usr/local/bin/abyssd` and a
+running systemd or launchd service. In a terminal the command asks for sudo
+when needed. For unattended use, run it as root. Older agents that lack the
+command need one installer update first.
+
+The command downloads the binary and its `SHA256SUMS` from the same release
+in `abyss-hq/agent`. You must trust this source, even if you originally
+installed from a private panel. After verifying the checksum and version,
+it replaces the binary and restarts the agent. Mesh connections may briefly
+drop. If the new process fails to start or exits during the first five
+seconds of monitoring, the command tries to restore the previous binary
+and restart the service.
+
+Registration, settings and the service definition stay in place. Run the
+installer again if a release needs new service permissions. A manual
+upgrade is independent of the panel's managed update schedule.
+
 ## Managed agent updates
 
 On a Linux network device managed through an infra provider, the panel adds
