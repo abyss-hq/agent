@@ -159,6 +159,7 @@ async fn without_a_relay_a_device_calls_through_the_panel_once_it_carries_calls(
     assert_eq!(host.handle.details().await.unwrap().peers[0].direct.state, "punching");
     host.handle.set_panel(false).await.unwrap();
     assert!(quiet(&mut host.calls).await);
+    assert!(host.rx.try_recv().is_err(), "a call is no packet");
 }
 
 #[tokio::test]
@@ -266,6 +267,7 @@ async fn the_panel_is_asked_only_after_the_relay_has_said_that_the_peer_is_gone(
 }
 
 /// What the panel does, with the time of a request.
+#[cfg(target_os = "linux")]
 fn postman(mut from: mpsc::Receiver<Call>, sender: String, to: DeviceHandle) {
     tokio::spawn(async move {
         while let Some(call) = from.recv().await {
@@ -281,6 +283,7 @@ fn postman(mut from: mpsc::Receiver<Call>, sender: String, to: DeviceHandle) {
     });
 }
 
+#[cfg(target_os = "linux")]
 async fn deliver(from: &Host, to: &mut Host, packet: Vec<u8>, within: Duration) -> Duration {
     let start = Instant::now();
     from.tx.send(packet.clone()).await.unwrap();
