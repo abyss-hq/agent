@@ -1,0 +1,2 @@
+# The protocol signs its examples byte for byte, so they are the same on Windows.
+* text=auto eol=lf

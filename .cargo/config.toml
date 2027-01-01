@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --quiet --locked -p xtask --"
+
+# A new Windows lacks the C runtime of Visual Studio, so the agent brings it along.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

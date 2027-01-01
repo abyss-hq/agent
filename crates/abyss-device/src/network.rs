@@ -53,6 +53,54 @@ pub(super) struct Sockets {
     primary: UdpSocket,
     v6: Option<UdpSocket>,
     bound: SocketAddr,
+    #[cfg(windows)]
+    card: card::Card,
+}
+
+/// An exit takes over the routes of this computer. The Mesh port, which is
+/// open before and after, has to name the network card meanwhile.
+#[cfg(windows)]
+mod card {
+    use super::*;
+    use abyss_core::uplink;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    /// The version of the uplink that the sockets for IPv4 and IPv6 know.
+    #[derive(Default)]
+    pub struct Card([AtomicU32; 2]);
+
+    impl Card {
+        pub fn follow(&self, socket: &UdpSocket, ipv6: bool) {
+            let (version, known) = (uplink::version(), &self.0[usize::from(ipv6)]);
+            if known.load(Relaxed) == version {
+                return;
+            }
+            // 0 leaves the choice to the routes again.
+            let index = uplink::current().map_or(Some(0), |uplink| {
+                if ipv6 {
+                    uplink.v6.map(|card| card.index)
+                } else {
+                    uplink.v4.map(|card| card.index)
+                }
+            });
+            // None while offline. Another card will follow.
+            if index.is_some_and(|index| abyss_win::net::bind_interface(socket, index, ipv6).is_ok()) {
+                known.store(version, Relaxed);
+            }
+        }
+
+        /// A new socket starts without one.
+        pub fn forget(&mut self, ipv6: bool) {
+            *self.0[usize::from(ipv6)].get_mut() = 0;
+        }
+    }
+}
+
+/// A short burst fills the 64 KiB that a socket has there by default.
+#[cfg(windows)]
+fn prepare(socket: &UdpSocket) -> io::Result<()> {
+    socket2::SockRef::from(socket).set_recv_buffer_size(4 << 20)?;
+    abyss_win::net::ignore_unreachable(socket)
 }
 
 fn ipv6(port: u16) -> io::Result<UdpSocket> {
@@ -63,6 +111,8 @@ fn ipv6(port: u16) -> io::Result<UdpSocket> {
     let socket = UdpSocket::from_std(socket.into())?;
     #[cfg(target_os = "linux")]
     pktinfo::enable(&socket, true)?;
+    #[cfg(windows)]
+    prepare(&socket)?;
     Ok(socket)
 }
 
@@ -71,10 +121,14 @@ impl Sockets {
         let bound = primary.local_addr()?;
         #[cfg(target_os = "linux")]
         pktinfo::enable(&primary, bound.is_ipv6())?;
+        #[cfg(windows)]
+        prepare(&primary)?;
         Ok(Self {
             primary,
             v6: None,
             bound,
+            #[cfg(windows)]
+            card: card::Card::default(),
         })
     }
     pub async fn recv(&self, buf: &mut [u8]) -> io::Result<Received> {
@@ -99,6 +153,9 @@ impl Sockets {
             });
             match result {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => continue,
+                // Windows reports a datagram larger than any of ours (WSAEMSGSIZE).
+                #[cfg(windows)]
+                Err(err) if err.raw_os_error() == Some(10040) => continue,
                 result => return result,
             }
         }
@@ -112,6 +169,10 @@ impl Sockets {
         } else {
             &self.primary
         };
+        #[cfg(windows)]
+        if !addr.ip().is_loopback() {
+            self.card.follow(socket, addr.is_ipv6());
+        }
         #[cfg(target_os = "linux")]
         if let [(_, first), _, ..] = packets
             && let Ok(size) = u16::try_from(first.len())
@@ -144,6 +205,8 @@ impl Sockets {
         }
         if self.v6.is_none() && self.bound.ip() == Ipv4Addr::UNSPECIFIED {
             self.v6 = ipv6(self.bound.port()).ok();
+            #[cfg(windows)]
+            self.card.forget(true);
         }
         let has_v6 = self.bound.is_ipv6() || self.v6.is_some();
         let mut own = if self.bound.ip().is_unspecified() {
@@ -259,16 +322,32 @@ fn cards() -> impl Fn(&str) -> bool {
     |name| name.starts_with("en") || name.starts_with("pdp_ip")
 }
 
-#[cfg(unix)]
+/// Also a virtual switch of Hyper-V that the network card belongs to. VPNs
+/// have interfaces of other kinds.
+#[cfg(windows)]
+fn carries(iface: &netdev::Interface) -> bool {
+    abyss_win::net::is_physical(iface.index)
+        || (iface.gateway.is_some() && iface.if_type == netdev::prelude::InterfaceType::Ethernet)
+}
+
+#[cfg(any(unix, windows))]
 fn interfaces() -> Vec<IpNet> {
+    #[cfg(unix)]
     let visible = cards();
     let mut networks = Vec::new();
     for iface in netdev::get_interfaces() {
+        #[cfg(windows)]
+        if !carries(&iface) {
+            continue;
+        }
+        #[cfg(unix)]
+        if !visible(&iface.name) {
+            continue;
+        }
         if !iface.is_up()
             || iface.is_loopback()
             || iface.is_point_to_point()
             || (cfg!(target_os = "macos") && !iface.is_running())
-            || !visible(&iface.name)
         {
             continue;
         }
@@ -300,7 +379,7 @@ fn interfaces() -> Vec<IpNet> {
     networks
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn interfaces() -> Vec<IpNet> {
     Vec::new()
 }

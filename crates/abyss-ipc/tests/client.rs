@@ -1,26 +1,44 @@
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 use abyss_ipc::{Client, Error, MAX_REQUEST, MAX_RESPONSE, Status};
 use serde_json::json;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::UnixListener,
-};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Independent of the server feature. Act like a deployed v1 agent.
 async fn agent(status: &str, body: String) -> (tempfile::TempDir, Client) {
     let dir = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
     let socket = dir.path().join("agent.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
+    #[cfg(unix)]
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    #[cfg(windows)]
+    let socket = format!(
+        r"\\.\pipe\abyss-test{}",
+        dir.path().file_name().unwrap().to_str().unwrap()
+    );
+    #[cfg(windows)]
+    let mut listener = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&socket)
+        .unwrap();
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     tokio::spawn(async move {
+        #[cfg(unix)]
         let (mut socket, _) = listener.accept().await.unwrap();
+        #[cfg(windows)]
+        let socket = {
+            listener.connect().await.unwrap();
+            &mut listener
+        };
         let mut input = [0; 4096];
         let _ = socket.read(&mut input).await.unwrap();
         // A client enforcing the size limit may close before the last byte.
         let _ = socket.write_all(response.as_bytes()).await;
+        // A pipe drops what has not been read yet when it closes.
+        #[cfg(windows)]
+        while socket.read(&mut input).await.is_ok_and(|len| len > 0) {}
     });
     (dir, Client::at(socket).unwrap())
 }

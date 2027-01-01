@@ -9,7 +9,7 @@ description = "Local API of the Abyss agent"
 [features]
 typescript = ["dep:ts-rs"]
 server = [
-    "dep:anyhow", "dep:axum", "dep:tempfile", "dep:nix",
+    "dep:anyhow", "dep:axum", "dep:tempfile", "dep:nix", "dep:abyss-win",
     "dep:hyper", "dep:hyper-util", "dep:tokio",
 ]
 
@@ -19,14 +19,20 @@ serde_json.workspace = true
 thiserror.workspace = true
 ts-rs = { version = "12", optional = true }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(any(unix, windows))'.dependencies]
 reqwest = { version = "0.12.28", default-features = false }
 hyper = { version = "1", features = ["server", "http1"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
-tokio = { version = "1", features = ["macros", "net", "rt", "time"], optional = true }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"], optional = true }
 axum = { version = "0.8", default-features = false, features = ["json"], optional = true }
 anyhow = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
 tempfile = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+abyss-win = { path = "../abyss-win", optional = true }
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["socket"], optional = true }

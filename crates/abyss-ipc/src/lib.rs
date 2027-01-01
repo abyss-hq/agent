@@ -1,6 +1,6 @@
 //! Local, versioned HTTP API of a running Abyss agent.
 //!
-//! A client opens a fresh Unix stream per call. The daemon can restart
+//! A client opens a fresh Unix stream or named pipe per call. The daemon can restart
 //! without invalidating the client or replaying a command. Only the daemon
 //! needs the `server` feature. Neither side depends on the VPN runtime.
 #![forbid(unsafe_code)]
@@ -8,31 +8,57 @@
 mod types;
 pub use types::{DeviceStatus, ExitAction, ExitStatus, MapStatus, Peer, Relay, Status};
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod client;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use client::Client;
-#[cfg(all(unix, feature = "server"))]
+#[cfg(all(any(unix, windows), feature = "server"))]
 pub mod server;
 
-pub const DEFAULT_SOCKET: &str = if cfg!(target_os = "macos") {
+/// Only administrators can create a pipe with the prefix that Windows has,
+/// so nobody else can answer in place of the agent.
+pub const DEFAULT_SOCKET: &str = if cfg!(windows) {
+    r"\\.\pipe\ProtectedPrefix\Administrators\Abyss\agent"
+} else if cfg!(target_os = "macos") {
     "/var/run/abyssd/abyssd.sock"
 } else {
     "/run/abyssd/abyssd.sock"
 };
 
-/// Separate, policy-controlled listener of a Linux Mesh computer.
-#[cfg(target_os = "linux")]
-pub const DESKTOP_SOCKET: &str = "/run/abyss-ipc/desktop.sock";
+/// Separate, policy-controlled listener of a Mesh computer. On macOS it is
+/// for the local console, distinct from the root-only launchd socket.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub const DESKTOP_SOCKET: &str = if cfg!(windows) {
+    r"\\.\pipe\ProtectedPrefix\Administrators\Abyss\desktop"
+} else if cfg!(target_os = "macos") {
+    "/var/run/abyss-ipc/desktop.sock"
+} else {
+    "/run/abyss-ipc/desktop.sock"
+};
 
-/// Local console access, distinct from the root-only launchd socket.
-#[cfg(target_os = "macos")]
-pub const DESKTOP_SOCKET: &str = "/var/run/abyss-ipc/desktop.sock";
+/// Windows keeps pipes apart from files. One that is given as the path of a
+/// file, such as that in a state directory, gets a name made from this path.
+#[cfg(windows)]
+fn pipe(path: &std::path::Path) -> std::ffi::OsString {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    if path.starts_with(r"\\.\pipe") {
+        return path.into();
+    }
+    // FNV-1a, the same in every version of the agent and its clients.
+    let hash = path
+        .to_string_lossy()
+        .to_lowercase()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!(r"\\.\pipe\abyssd-{hash:016x}").into()
+}
 
 pub const MAX_REQUEST: usize = 1 << 20;
 pub const MAX_RESPONSE: usize = 16 << 20;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod routes {
     pub const HEALTH: &str = "/v1/healthz";
     pub const STATUS: &str = "/v1/status";

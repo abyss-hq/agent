@@ -9,7 +9,7 @@ pub enum Guard {}
 
 impl Guard {
     pub async fn open(_: &StateDir, _: u32, _: u16, _: bool) -> Result<Self> {
-        bail!("An internet exit requires Linux or macOS")
+        bail!("An internet exit requires Linux, macOS or Windows")
     }
     pub fn tun(&self) -> Arc<AsyncDevice> {
         match *self {}

@@ -11,12 +11,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const DEFAULT_CONFIG: &str = "/etc/abyssd/config.toml";
-pub const DEFAULT_STATE: &str = if cfg!(target_os = "macos") {
-    "/var/db/abyssd"
+/// For help and messages. Windows can have this folder elsewhere.
+pub const CONFIG_NAME: &str = if cfg!(windows) {
+    r"C:\ProgramData\Abyss\config.toml"
 } else {
-    "/var/lib/abyssd"
+    "/etc/abyssd/config.toml"
 };
+
+pub fn default_config() -> PathBuf {
+    #[cfg(windows)]
+    return default_state().join("config.toml");
+    #[cfg(not(windows))]
+    CONFIG_NAME.into()
+}
+
+/// What the service would say in a terminal.
+#[cfg(windows)]
+pub fn log() -> PathBuf {
+    default_state().join("abyssd.log")
+}
+
+pub fn default_state() -> PathBuf {
+    #[cfg(windows)]
+    return abyss_win::program_data().join("Abyss");
+    #[cfg(target_os = "macos")]
+    return "/var/db/abyssd".into();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    "/var/lib/abyssd".into()
+}
 pub use abyss_ipc::DEFAULT_SOCKET;
 
 pub struct Settings {
@@ -68,7 +90,7 @@ struct File {
 impl Default for File {
     fn default() -> Self {
         Self {
-            state_dir: DEFAULT_STATE.into(),
+            state_dir: default_state(),
             status_socket: None,
             listen: Ipv4Addr::UNSPECIFIED.into(),
             edge_port: 443,
@@ -215,18 +237,18 @@ impl Settings {
         if let Some(dir) = &args.state_dir {
             return dir.clone();
         }
-        let path = args.config.as_deref().unwrap_or(Path::new(DEFAULT_CONFIG));
-        let text = read(path, true).ok().flatten().unwrap_or_default();
+        let path = args.config.clone().unwrap_or_else(default_config);
+        let text = read(&path, true).ok().flatten().unwrap_or_default();
         toml::from_str::<serde_json::Value>(&text)
             .ok()
             .and_then(|value| value["state_dir"].as_str().map(PathBuf::from))
             .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or_else(|| DEFAULT_STATE.into())
+            .unwrap_or_else(default_state)
     }
 
     /// Nothing is open to others until a flag says so.
     fn by_hand(state_dir: Option<&Path>) -> Self {
-        let state_dir = state_dir.unwrap_or(Path::new(DEFAULT_STATE)).to_owned();
+        let state_dir = state_dir.map_or_else(default_state, Path::to_owned);
         Self {
             status_socket: Some(state_dir.join("status.sock")),
             state_dir,
@@ -247,15 +269,16 @@ impl Settings {
     }
 
     fn installed(path: Option<&Path>, state_dir: Option<&Path>) -> Result<Self> {
-        let name = path.unwrap_or(Path::new(DEFAULT_CONFIG));
-        let file = match read(name, path.is_none())? {
-            Some(text) => parse(name, &text)?,
+        let name = path.map_or_else(default_config, Path::to_owned);
+        let file = match read(&name, path.is_none())? {
+            Some(text) => parse(&name, &text)?,
             None => {
                 let json = name.with_extension("json");
                 ensure!(
                     !json.exists(),
-                    "{} is not read. Move it to {DEFAULT_CONFIG}",
-                    json.display()
+                    "{} is not read. Move it to {}",
+                    json.display(),
+                    name.display()
                 );
                 File::default()
             }
@@ -263,7 +286,7 @@ impl Settings {
         let state_dir = state_dir.map_or(file.state_dir, Path::to_owned);
         // Two agents on one machine must not share a socket.
         let socket = file.status_socket.unwrap_or_else(|| {
-            if state_dir == Path::new(DEFAULT_STATE) {
+            if state_dir == default_state() {
                 DEFAULT_SOCKET.into()
             } else {
                 state_dir.join("status.sock")

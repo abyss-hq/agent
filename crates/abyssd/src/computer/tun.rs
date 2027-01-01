@@ -9,17 +9,23 @@ use std::{
     },
 };
 use tokio::sync::mpsc;
-use tun_rs::{AsyncDevice, DeviceBuilder};
+#[cfg(not(windows))]
+use tun_rs::AsyncDevice as Device;
+use tun_rs::DeviceBuilder;
+
+#[cfg(windows)]
+use crate::wintun::Device;
 
 pub struct MeshTun {
-    device: AsyncDevice,
+    device: Device,
     address: AtomicU32,
     mtu: u16,
 }
 
 impl MeshTun {
-    /// Creates a transient TUN (utun on macOS). Its OS handle and connected
-    /// route are released when the owner is cancelled or completes.
+    /// Creates a transient TUN (utun on macOS, Wintun on Windows). Its OS
+    /// handle and connected route are released when the owner is cancelled or
+    /// completes.
     pub fn open(address: Ipv4Addr, mtu: u16) -> Result<Arc<Self>> {
         Self::create(address, mtu, DeviceBuilder::new())
     }
@@ -43,11 +49,18 @@ impl MeshTun {
         // readiness. Closing the utun releases only routes on that device.
         #[cfg(target_os = "macos")]
         let builder = builder.associate_route(false);
+        #[cfg(windows)]
+        let builder = builder
+            .name("Abyss Mesh")
+            .description("Abyss Mesh")
+            .device_guid(0x2f1f_4d5a_6a3e_4c0b_9f35_0ab7_55e5_1789);
         let destination = cfg!(target_os = "macos").then_some(address);
-        let device = builder
-            .ipv4(address, 10, destination)
-            .build_async()
-            .context("cannot set up Mesh TUN")?;
+        let builder = builder.ipv4(address, 10, destination);
+        #[cfg(windows)]
+        let device = crate::wintun::open(builder);
+        #[cfg(not(windows))]
+        let device = builder.build_async();
+        let device = device.context("cannot set up Mesh TUN")?;
         let tun = Arc::new(Self {
             device,
             address: AtomicU32::new(address.into()),

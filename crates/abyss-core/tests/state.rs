@@ -1,9 +1,18 @@
 use abyss_core::StateDir;
+use std::fs;
 #[cfg(unix)]
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink},
-};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+
+/// Windows has two kinds, both only for administrators.
+#[cfg(windows)]
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    if target.as_ref().is_dir() {
+        symlink_dir(target, link)
+    } else {
+        symlink_file(target, link)
+    }
+}
 
 #[test]
 fn concurrent_join_reuses_the_same_persisted_installation() {
@@ -102,7 +111,48 @@ fn no_links_or_public_files() {
     assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o755);
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+#[test]
+fn no_links_or_shared_directories() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("state");
+    let dir = StateDir::open(&path)?;
+    dir.write("secret", b"contents")?;
+    symlink(path.join("secret"), path.join("link"))?;
+    assert!(dir.read("link").is_err());
+    fs::create_dir(path.join("nested"))?;
+    assert!(dir.read("nested").is_err());
+    let alias = temp.path().join("alias");
+    symlink(&path, &alias)?;
+    assert!(StateDir::open(alias).is_err());
+    let everyone = std::process::Command::new("icacls")
+        .arg(&path)
+        .args(["/grant", "*S-1-1-0:R"])
+        .output()?;
+    assert!(everyone.status.success());
+    assert!(StateDir::open(&path).is_err());
+    Ok(())
+}
+
+/// The file that stands for the lock of a directory is not state.
+#[test]
+fn a_lock_waits_for_the_one_before_and_leaves_nothing_to_list() -> std::io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = StateDir::open(temp.path().join("state"))?;
+    let held = dir.lock()?;
+    std::thread::scope(|scope| {
+        let (done, wait) = std::sync::mpsc::channel();
+        let dir = &dir;
+        scope.spawn(move || done.send(dir.lock().is_ok()));
+        let soon = std::time::Duration::from_millis(100);
+        assert!(wait.recv_timeout(soon).is_err());
+        drop(held);
+        assert_eq!(wait.recv_timeout(soon * 50), Ok(true));
+    });
+    assert!(dir.files()?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn writes_replace_the_entry_and_leave_nothing_behind() -> std::io::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -144,7 +194,6 @@ fn a_planted_fifo_is_refused_without_waiting() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn release_node_preserves_enrollment_snapshot_and_symlink_targets() -> std::io::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -160,7 +209,10 @@ fn release_node_preserves_enrollment_snapshot_and_symlink_targets() -> std::io::
     symlink(&outside, path.join("lists/link"))?;
     assert_eq!(lists.files()?, vec!["domains"]);
     assert!(state.subdir("elsewhere").is_err());
+    #[cfg(unix)]
     fs::remove_file(path.join("elsewhere"))?;
+    #[cfg(windows)]
+    fs::remove_dir(path.join("elsewhere"))?;
     assert!(state.subdir("../outside").is_err());
     let keep = [
         "install_id",
@@ -191,7 +243,6 @@ fn release_node_preserves_enrollment_snapshot_and_symlink_targets() -> std::io::
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn interrupted_writes_are_swept_only_for_the_agents_known_files() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;

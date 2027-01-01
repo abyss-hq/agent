@@ -90,3 +90,50 @@ jobs:
           test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
             jq -r 'select(.executable != null and .target.name == "tun").executable')
           sudo env ABYSS_TEST_UTUN=1 "$test" --ignored --exact kernel_udp_roundtrip
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
+
+      - name: Rust and the driver of the network interfaces
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST"
+          bash xtask/wintun.sh "$RUNNER_TEMP/wintun.dll"
+          choco install nasm --version 3.1.0 --no-progress -y
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+
+      - run: cargo xtask check
+
+      - name: Interface
+        run: |
+          set -euo pipefail
+          test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "tun").executable')
+          ABYSS_WINTUN="$RUNNER_TEMP/wintun.dll" "$test" --ignored --exact windows_udp_roundtrip
+
+      # The runner has the rights of an administrator. This installs the
+      # agent, its service and its network interface, and removes them again.
+      - name: Installer and service
+        run: |
+          set -euo pipefail
+          cargo xtask package --debug
+          cargo xtask wintun "$RUNNER_TEMP/wintun.dll"
+          cargo test --locked -p xtask --test install_windows -- --ignored --nocapture

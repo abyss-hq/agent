@@ -28,6 +28,7 @@ dependencies = [
 name = "abyss-core"
 version = "0.5.0"
 dependencies = [
+ "abyss-win",
  "futures-util",
  "ipnet",
  "netlink-packet-core 1.0.0",
@@ -49,6 +50,7 @@ dependencies = [
  "abyss-portmap",
  "abyss-protocol",
  "abyss-relay",
+ "abyss-win",
  "abyss-wire",
  "anyhow",
  "base64 0.22.1",
@@ -68,6 +70,7 @@ dependencies = [
 name = "abyss-ipc"
 version = "0.5.0"
 dependencies = [
+ "abyss-win",
  "anyhow",
  "axum",
  "hyper",
@@ -98,6 +101,7 @@ name = "abyss-monitor"
 version = "0.5.0"
 dependencies = [
  "abyss-protocol",
+ "abyss-win",
  "rustix",
  "serde_json",
  "sysinfo",
@@ -247,6 +251,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "abyss-win"
+version = "0.5.0"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "windows-service",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "abyss-wire"
 version = "0.5.0"
 dependencies = [
@@ -281,6 +295,7 @@ dependencies = [
  "abyss-protocol",
  "abyss-proxy",
  "abyss-relay",
+ "abyss-win",
  "anstream",
  "anyhow",
  "base64 0.22.1",
@@ -291,6 +306,7 @@ dependencies = [
  "crabtables",
  "ed25519-dalek",
  "futures-util",
+ "netdev",
  "netstack-smoltcp",
  "nix 0.32.0",
  "pem",
@@ -317,6 +333,7 @@ dependencies = [
  "toml",
  "tun-rs",
  "uuid",
+ "wfp",
  "zbus",
  "zbus_polkit",
 ]
@@ -4092,6 +4109,7 @@ dependencies = [
  "netlink-packet-core 1.0.0",
  "netlink-packet-route 1.0.0-rc3",
  "netlink-sys",
+ "tokio",
  "windows-sys 0.101.0",
 ]
 
@@ -5430,6 +5448,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wfp"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1a00d160bcc49e02afc5fc587e22ff2329f31b821970be0686be6492a414226"
+dependencies = [
+ "log",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "widestring"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5639,6 +5667,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.13.3",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6005,6 +6044,7 @@ dependencies = [
 name = "xtask"
 version = "0.5.0"
 dependencies = [
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
 ]

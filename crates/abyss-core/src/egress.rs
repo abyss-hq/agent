@@ -1,5 +1,6 @@
 //! Classify the concrete destination after DNS resolution. Xray reserves
 //! whole protocol-assignment blocks, including their globally routed subnets.
+use crate::uplink;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use ipnet::IpNet;
 use std::{
@@ -42,7 +43,7 @@ pub async fn connect(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
     let mut next = iter.next();
     loop {
         if let Some(address) = next.take() {
-            results.push(TcpStream::connect(address));
+            results.push(uplink::tcp(address));
         }
         tokio::select! {
             result = results.next() => match result {

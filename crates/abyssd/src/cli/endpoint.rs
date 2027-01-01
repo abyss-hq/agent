@@ -9,7 +9,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 pub struct Server {
     _listener: server::Server,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     _desktop: Option<server::Server>,
 }
 
@@ -49,9 +49,18 @@ impl Server {
         } else {
             None
         };
+        #[cfg(windows)]
+        let desktop = if path == Path::new(abyss_ipc::DEFAULT_SOCKET) && handler.status.exit().is_some() {
+            let desktop = server::Server::bind_desktop(Path::new(abyss_ipc::DESKTOP_SOCKET), handler);
+            desktop
+                .inspect_err(|_| eprintln!("The desktop pipe could not be opened"))
+                .ok()
+        } else {
+            None
+        };
         Ok(Self {
             _listener: listener,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             _desktop: desktop,
         })
     }
@@ -61,6 +70,13 @@ impl server::Handler for Handler {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     async fn authorize(&self, peer: &server::Peer, permission: server::Permission) -> bool {
         self.policy.check(peer, permission).await.unwrap_or(false)
+    }
+
+    /// As with polkit on Linux, everybody at this computer can look, and
+    /// administrators can change something.
+    #[cfg(windows)]
+    async fn authorize(&self, peer: &server::Peer, permission: server::Permission) -> bool {
+        permission == server::Permission::View || peer.administrator
     }
 
     async fn status(&self) -> Value {

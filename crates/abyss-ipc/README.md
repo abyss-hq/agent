@@ -1,12 +1,13 @@
 # abyss-ipc
 
-The CLI and desktop client use the same local HTTP/1 API over a Unix socket.
+The CLI and desktop client use the same local HTTP/1 API over a Unix socket,
+or over a named pipe on Windows.
 The daemon remains a separate process and owns enrollment, tunnels, DNS and
 the kill switch. A client can keep its `Client` across daemon restarts.
 
 ## Read the running agent
 
-On Linux and macOS a desktop application normally uses the separate socket of the system device agent.
+A desktop application normally uses the separate socket of the system device agent.
 
 ```rust
 use abyss_ipc::{Client, DESKTOP_SOCKET, Status};
@@ -43,14 +44,15 @@ one stream. Requests are limited to 1 MiB and responses to 16 MiB on the client.
 | `POST /v1/exit/import` | Subscription on stdin via the CLI | Unavailable |
 
 The desktop socket requires a fresh authorization for each request.
-See the [Linux](../../docs/install.md#linux-desktop) and [macOS](../../docs/install.md#macos-desktop) access policies.
+See the access policies of [Linux](../../docs/install.md#linux-desktop), [macOS](../../docs/install.md#macos-desktop)
+and [Windows](../../docs/install.md#windows).
 There is no route for registration, arbitrary file access or recovery.
 
 ## Features
 
 - The default build includes the typed client and shared data types. It does
   not depend on a tunnel implementation.
-- `server` provides the axum routers, bounded Unix listener and `Handler`
+- `server` provides the axum routers, bounded listeners and `Handler`
   trait. The daemon supplies runtime snapshots, operations and authorization.
   Desktop access is denied unless the handler grants it.
 - `typescript` enables `ts-rs` for the desktop binding test. The production

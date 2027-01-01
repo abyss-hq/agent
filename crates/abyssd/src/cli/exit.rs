@@ -47,13 +47,9 @@ pub async fn exit(options: &Options, action: &ExitAction, socket: Option<&Path>)
                 .context("The status socket is disabled")?
         }
     };
-    #[cfg(unix)]
-    return perform(abyss_ipc::Client::at(socket)?, action).await;
-    #[cfg(not(unix))]
-    anyhow::bail!("The status socket requires Unix")
+    perform(super::connect(socket).await?, action).await
 }
 
-#[cfg(unix)]
 async fn perform(client: abyss_ipc::Client, action: &ExitAction) -> Result<()> {
     let mut skipped = 0;
     match action {

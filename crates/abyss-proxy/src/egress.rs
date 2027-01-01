@@ -9,7 +9,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional_with_sizes},
-    net::TcpStream,
     time::timeout,
 };
 use tokio_util::io::InspectWriter;
@@ -222,7 +221,7 @@ pub(crate) async fn tcp<S: AsyncRead + AsyncWrite + Unpin + Send>(
         if concurrent {
             Ok(abyss_core::egress::connect(&addresses).await?)
         } else {
-            Ok::<_, anyhow::Error>(TcpStream::connect(&addresses[..]).await?)
+            Ok::<_, anyhow::Error>(abyss_core::uplink::first(&addresses).await?)
         }
     })
     .await??;

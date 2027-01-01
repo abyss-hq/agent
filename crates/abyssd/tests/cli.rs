@@ -1,9 +1,6 @@
 //! Exercise the command surface as a user would, with no privileges or panel.
-#[cfg(unix)]
 use abyss_core::StateDir;
-use abyssd::cli::Options;
-#[cfg(unix)]
-use abyssd::cli::{RuntimeStatus, Server};
+use abyssd::cli::{Options, RuntimeStatus, Server};
 use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser};
 use serde_json::{Value, json};
@@ -133,7 +130,6 @@ fn colors_follow_the_environment_and_never_reach_a_program() -> Result<()> {
 }
 
 /// Names and errors come from other people. Only the page moves the cursor.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -167,7 +163,6 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
 
 /// A server is in its network from the approval on. What it may lack is a
 /// function.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_server_without_a_function_does_not_wait_for_a_network() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -284,7 +279,6 @@ fn joining_on_a_terminal_asks_for_the_panel_and_shows_the_code() -> Result<()> {
     panel.join().unwrap()
 }
 
-#[cfg(unix)]
 async fn read_status(path: &Path, json: bool) -> Result<String> {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_abyssd"));
     cmd.arg("--state-dir").arg(path).arg("status");
@@ -298,7 +292,6 @@ async fn read_status(path: &Path, json: bool) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
-#[cfg(unix)]
 fn join_computer(state: &StateDir) -> Result<()> {
     let enrollment: Value = serde_json::from_slice(include_bytes!(
         "../../../protocol/v1/testdata/device-enrolled.laptop.json"
@@ -312,7 +305,6 @@ fn join_computer(state: &StateDir) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_computer_is_a_device_whether_or_not_the_daemon_runs() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -331,7 +323,6 @@ async fn a_computer_is_a_device_whether_or_not_the_daemon_runs() -> Result<()> {
 }
 
 /// The default ACME directory of an installed config is not a request for ACME.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_config_file_runs_a_local_snapshot() -> Result<()> {
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -363,7 +354,6 @@ async fn a_config_file_runs_a_local_snapshot() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn endpoint_is_live_private_and_secret_free() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -402,7 +392,6 @@ async fn endpoint_is_live_private_and_secret_free() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn local_snapshot_cli_sees_traffic_before_the_next_maintenance_tick() -> Result<()> {
     use tokio::{
@@ -486,17 +475,22 @@ async fn stale_socket_recovery_preserves_regular_files() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn service_socket_is_private_and_speaks_http_for_status_users_and_health() -> Result<()> {
     use abyssd::cli::User;
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir()?;
     let state = StateDir::open(temp.path().join("state"))?;
+    #[cfg(unix)]
     let socket = temp.path().join("run/status.sock");
+    #[cfg(windows)]
+    let socket = std::path::PathBuf::from(format!(r"\\.\pipe\abyss-test-{}", uuid::Uuid::new_v4()));
     let status = RuntimeStatus::new("warn".into());
     let _endpoint = Server::bind(&state, &socket, status.clone())?;
-    assert_eq!(socket.metadata()?.permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&socket.metadata()?.permissions()) & 0o777,
+        0o600
+    );
     assert_eq!(status.log_level(), "warn");
     status.set_info(json!({"role":"exit_node","node_id":"example","online":1,"generation":1}));
     status.set_info(json!({"online":2,"last_report_ok":"2026-12-28T22:21:40Z"}));
@@ -508,10 +502,11 @@ async fn service_socket_is_private_and_speaks_http_for_status_users_and_health()
         expires_at: 0,
     };
     status.set_users(vec![user("b"), user("a")]);
-    let http = reqwest::Client::builder()
-        .unix_socket(socket.clone())
-        .no_proxy()
-        .build()?;
+    let http = reqwest::Client::builder().no_proxy();
+    #[cfg(unix)]
+    let http = http.unix_socket(socket.clone()).build()?;
+    #[cfg(windows)]
+    let http = http.windows_named_pipe(socket.clone()).build()?;
     assert_eq!(http.get("http://unix/v1/healthz").send().await?.text().await?, "ok\n");
     assert_eq!(http.post("http://unix/v1/users").send().await?.status(), 405);
     assert_eq!(http.get("http://unix/v1/unknown").send().await?.status(), 404);
@@ -581,7 +576,6 @@ fn unit_auto_detects_installed_devices_without_creating_state() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn installed_join_is_idempotent_and_default_daemon_runs_until_confirmed_deletion() -> Result<()> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -700,7 +694,6 @@ async fn installed_join_is_idempotent_and_default_daemon_runs_until_confirmed_de
     .await?
 }
 
-#[cfg(unix)]
 #[test]
 fn offline_status_explains_a_signed_removal_even_with_an_explicit_socket() -> Result<()> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -753,7 +746,6 @@ fn offline_status_explains_a_signed_removal_even_with_an_explicit_socket() -> Re
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn status_json_filters_unrecognized_fields_and_rejects_wrong_types() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -781,7 +773,6 @@ async fn status_json_filters_unrecognized_fields_and_rejects_wrong_types() -> Re
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn enrollment_errors_explain_spent_keys_and_older_panels_without_printing_a_secret() -> Result<()> {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -888,7 +879,6 @@ async fn a_silent_name_server_does_not_hold_up_the_end_of_a_computer() -> Result
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn exit_import_rejects_oversize_input_instead_of_importing_a_prefix() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -903,7 +893,6 @@ fn exit_import_rejects_oversize_input_instead_of_importing_a_prefix() -> Result<
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn the_ipc_client_observes_the_running_computer_and_its_exit_controller() -> Result<()> {
     use abyss_ipc::{Client, Error, ExitStatus, Status};
@@ -934,7 +923,6 @@ async fn the_ipc_client_observes_the_running_computer_and_its_exit_controller() 
     Ok(())
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn the_second_service_shares_only_a_summary_on_the_main_socket() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -968,7 +956,16 @@ async fn the_second_service_shares_only_a_summary_on_the_main_socket() -> Result
     network
         .companion()
         .set_info(json!({"address":"100.64.0.1","peers":[{"name":"secret"}],"relays":[{},{}]}));
-    let _server = Server::start(&state, &path, network)?;
+    // A pipe of Windows is free once the tasks of the server before have ended.
+    let mut server = Server::start(&state, &path, network.clone());
+    for _ in 0..50 {
+        if server.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        server = Server::start(&state, &path, network.clone());
+    }
+    let _server = server?;
     let data = abyss_ipc::Client::at(&socket)?.status_document().await?;
     assert_eq!(data["mesh_address"], "100.64.0.1");
     assert_eq!(data["mesh_peers"], 1);

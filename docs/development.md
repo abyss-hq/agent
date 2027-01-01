@@ -9,14 +9,17 @@
 
 ## Build
 
-The agent runs on Linux and macOS, on x86-64 and arm64. It needs stable Rust 1.101,
+The agent runs on Linux and macOS, on x86-64 and arm64, and on Windows on x86-64. It needs stable Rust 1.101,
 a C and C++ compiler, CMake, Clang with libclang, Perl, pkg-config, Git and a linker.
-On macOS the Xcode command line tools have most of that. BoringSSL and AWS-LC are
+On macOS the Xcode command line tools have most of that. Windows needs the build tools of
+Visual Studio and NASM. BoringSSL and AWS-LC are
 built from source. The first build downloads what `Cargo.lock` pins.
 
 `cargo xtask package` prepares a binary for this machine and `SHA256SUMS` in
 `dist/agent`. [Release targets](install.md#release-targets) says how the static Linux
-binaries and both Mac binaries are built.
+binaries, both Mac binaries and that for Windows are built. From Linux,
+[cargo-xwin](https://github.com/rust-cross/cargo-xwin) checks and builds the Windows code:
+`cargo xwin clippy --target x86_64-pc-windows-msvc --workspace --all-targets`.
 
 ## Run it locally
 
@@ -58,10 +61,10 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | Crate | Responsibility |
 | --- | --- |
 | `abyssd` | Commands, local access policy, configuration, listener lifecycle, reporting, Mesh mode, TUN, internet exit and kill switch |
-| [`abyss-ipc`](../crates/abyss-ipc/) | Local Unix socket client, shared status types and optional server for the CLI and Desktop |
+| [`abyss-ipc`](../crates/abyss-ipc/) | Client for the local Unix socket or Windows pipe, shared status types and optional server for the CLI and Desktop |
 | `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
-| `abyss-core` | Private state files, destination address policy and Linux TCP diagnostics |
+| `abyss-core` | Private state files, destination address policy, the network card of the agent's own connections on Windows and Linux TCP diagnostics |
 | `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, WebSocket, Hysteria 2, egress and per-device usage |
 | `abyss-node` | Relay traffic forwarding over TCP/UDP, Edge and ACME |
 | `abyss-relay` | Relay and WATCH. Built for WebAssembly too, there without UDP |
@@ -70,6 +73,7 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
 | `abyss-monitor` | How busy the machine is, for the reports: processors, memory, disk and network |
 | `abyss-portmap` | Network observation and UDP mappings via PCP, NAT-PMP and UPnP |
+| `abyss-win` | All calls to Windows without a safe crate: access to files and pipes, the service, sockets and interfaces |
 | `xtask` | Local checks, native packages and interoperability tests |
 
 The transports of the proxy come from meow-rs, and the sessions of the mesh from awgtun.
@@ -87,7 +91,8 @@ and UDP through a stock Xray client, and with `ABYSS_STOCK_SINGBOX` through sing
 The Worker has a [separate local test](../crates/abyss-cloudflare/README.md#local-checks) in workerd.
 Some tests need root in namespaces of their own, or programs that are not here:
 
-- [exit.md](exit.md#verify): the kill switch, end to end
+- [exit.md](exit.md#verify): the kill switch, end to end, on Linux and Windows
+- `cargo test -p xtask --test install_windows -- --ignored`: the installer and the service on a Windows computer without an agent
 - [mesh.md](mesh.md#tests): network interfaces, routers and direct paths
 - [clients.md](clients.md): older clients, Chromium, HTTP/3 and DNS
 - [lists.md](lists.md#offline-https-integration-test): the lists of an exit node
@@ -103,7 +108,7 @@ The protocol between computers and relays is in [wire.md](wire.md).
   its address. An exit is an ordinary Exit node, never another computer. The
   panel does not offer exits to a computer yet, so their links are imported
   by hand.
-- Linux TUN and macOS utun have kernel UDP tests. A signed map can change
+- Linux TUN, macOS utun and Wintun have kernel UDP tests. A signed map can change
   an active computer's Mesh address without replacing its interface.
   Direct paths support IPv6 endpoints, prediction for regular NAT port
   increments and [IPv4 port mappings](mesh.md#router-mappings).

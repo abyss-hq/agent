@@ -5,6 +5,7 @@ pub mod egress;
 pub mod listen;
 mod state;
 mod tcp;
+pub mod uplink;
 pub use state::StateDir;
 pub use tcp::TcpMonitor;
 

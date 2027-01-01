@@ -3,10 +3,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     time::Duration,
 };
-use tokio::{
-    net::{TcpListener, TcpSocket},
-    time::timeout,
-};
+use tokio::{net::TcpListener, time::timeout};
 
 /// First and last address of every denied block, independent of the bundled list.
 const DENIED: [(&str, &str); 28] = [
@@ -127,6 +124,7 @@ async fn failed_addresses_and_empty_lists() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_bound_but_non_listening_socket_does_not_delay_the_next_one() {
+    use tokio::net::TcpSocket;
     // On macOS a connection to a bound port can hang until TCP times out.
     let reserved = TcpSocket::new_v4().unwrap();
     reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
@@ -138,7 +136,7 @@ async fn a_bound_but_non_listening_socket_does_not_delay_the_next_one() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_silent_address_does_not_delay_the_next_one() {
-    use tokio::net::TcpStream;
+    use tokio::net::{TcpSocket, TcpStream};
     let silent = TcpSocket::new_v4().unwrap();
     silent.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let silent = silent.listen(1).unwrap();

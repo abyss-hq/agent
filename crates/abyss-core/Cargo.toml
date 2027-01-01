@@ -16,6 +16,9 @@ tokio.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+abyss-win = { path = "../abyss-win" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 netlink-packet-core = "1"
 netlink-packet-sock-diag = "=1.0.0-rc1"

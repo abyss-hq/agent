@@ -1,6 +1,6 @@
 # Abyss agent
 
-The agent connects Linux and macOS devices to a private Mesh network.
+The agent connects Linux, macOS and Windows devices to a private Mesh network.
 A Linux device can also serve VPN clients, relay traffic or open subscription links.
 
 ## Overview
@@ -45,10 +45,17 @@ Use the address of your panel. Run the same command on Linux with systemd
 curl -fsSL https://panel.example.com/install.sh | sudo sh
 ```
 
+On Windows 10 version 1809 or later (amd64), run this in PowerShell. It asks
+for the rights of an administrator by itself.
+
+```powershell
+irm https://panel.example.com/install.ps1 | iex
+```
+
 Open the displayed address and type the code. For a new Linux device the
 panel can offer a choice of owner. A network device allows all server
 functions by default. A personal device starts with all of them denied.
-A Mac joins as a personal device. Running the installer again updates the
+A Mac and a computer with Windows join as personal devices. Running the installer again updates the
 agent and service permissions without changing the owner. On managed Linux
 servers the panel can also request a [specific newer release](docs/install.md#managed-agent-updates).
 
@@ -79,6 +86,8 @@ and remove the service with
 sudo abyss status
 curl -fsSL https://panel.example.com/install.sh | sudo sh -s -- --uninstall
 ```
+
+[Windows](docs/install.md#windows) has its own commands for this.
 
 ## Building
 
@@ -113,3 +122,5 @@ PRs welcome! Commit messages follow [Conventional Commits](https://www.conventio
 
 [MPL-2.0](LICENSE). The proxy is built with [meow-rs](https://github.com/meow-rs/meow-rs) (MIT)
 and the mesh with [awgtun](https://github.com/AYastrebov/awgtun) (BSD-3-Clause).
+On Windows the network interfaces belong to [Wintun](https://www.wintun.net), which a release
+carries as its authors have signed it, under the license of their prebuilt binaries.

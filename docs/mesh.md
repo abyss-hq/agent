@@ -12,6 +12,8 @@ selected it does not wait for the answer, which the closed kill switch keeps
 out. A removed computer says nothing.
 
 The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
+On Windows its driver is Wintun, and the installer lets this network through
+the firewall, which closes unknown interfaces.
 It leaves default routes and system DNS unchanged. A selected
 [internet exit](exit.md) takes over both. Each peer has one AmneziaWG
 tunnel across direct UDP and relay paths. A relay lane uses VLESS + REALITY

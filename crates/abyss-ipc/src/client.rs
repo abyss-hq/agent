@@ -17,8 +17,12 @@ impl Client {
 
     /// Use an explicit socket, for example a development agent's status.sock.
     pub fn at(path: impl Into<PathBuf>) -> Result<Self, Error> {
-        let http = reqwest::Client::builder()
-            .unix_socket(path.into())
+        let builder = reqwest::Client::builder();
+        #[cfg(unix)]
+        let builder = builder.unix_socket(path.into());
+        #[cfg(windows)]
+        let builder = builder.windows_named_pipe(crate::pipe(&path.into()));
+        let http = builder
             .no_proxy()
             .redirect(redirect::Policy::none())
             .retry(retry::never())
@@ -89,12 +93,11 @@ impl Client {
             return Err(Error::RequestTooLarge);
         }
         let url = format!("http://unix{path}");
-        let mut response = match body {
+        let request = match body {
             None => self.0.get(url),
             Some(data) => self.0.post(url).timeout(Duration::from_secs(30)).body(data),
-        }
-        .send()
-        .await?;
+        };
+        let mut response = send(request).await?;
         let status = response.status();
         match status {
             StatusCode::OK | StatusCode::NO_CONTENT | StatusCode::CONFLICT => {}
@@ -123,6 +126,38 @@ impl Client {
         }
         Ok(data)
     }
+}
+
+#[cfg(not(windows))]
+async fn send(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    request.send().await
+}
+
+/// A pipe has no queue. While all of its instances serve somebody, another
+/// client has to ask again. Nothing of its request has been sent until then.
+#[cfg(windows)]
+async fn send(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    const BUSY: i32 = 231;
+    for _ in 0..50 {
+        let Some(copy) = request.try_clone() else { break };
+        match copy.send().await {
+            Err(err) if code(&err) == Some(BUSY) => tokio::time::sleep(Duration::from_millis(20)).await,
+            result => return result,
+        }
+    }
+    request.send().await
+}
+
+#[cfg(windows)]
+fn code(error: &reqwest::Error) -> Option<i32> {
+    let mut cause = error.source();
+    while let Some(err) = cause {
+        if let Some(io) = err.downcast_ref::<io::Error>() {
+            return io.raw_os_error();
+        }
+        cause = err.source();
+    }
+    None
 }
 
 // Linux v1 daemons include the interface twice. Check the entire message

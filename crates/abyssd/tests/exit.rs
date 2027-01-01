@@ -4,29 +4,26 @@
 //!   sudo unshare -n -m target/debug/deps/exit-<hash> --ignored
 //! A router with a leak counter stands between this computer and an
 //! "internet" with two real Exit nodes, resolvers and an origin.
+#[path = "exit/common.rs"]
+mod common;
+
 use abyss_proxy::{Access, Accounts, Carrier, Egress, Listener, Reality, User, new_key, public_key};
 use abyssd::{computer::MeshTun, exit::links};
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ed25519_dalek::{Signer, SigningKey};
-use serde_json::{Value, json};
+use common::*;
+use serde_json::json;
 use std::{
     io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
     path::Path,
     process::{Child, Command, Stdio},
     thread::sleep,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use uuid::Uuid;
 
 const AGENT: &str = "990";
-const HOME: &str = "192.168.1.5";
-const EXITS: [&str; 2] = ["5.5.5.1", "5.5.5.2"];
-const ORIGIN: &str = "93.184.216.34";
-const ORIGIN_V6: &str = "2606:2800:220:1::1";
-
 const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const WEBSOCKET: &str = "vless://a3482e88-686a-4a58-8126-99c9df64b7bf@203.0.113.5?type=ws&security=tls\
@@ -41,7 +38,7 @@ fn link(name: &str, tail: &str) -> String {
 
 #[test]
 fn reads_share_links_and_subscriptions() {
-    use base64::engine::general_purpose::STANDARD;
+    use base64::{Engine, engine::general_purpose::STANDARD};
     let text = format!(
         "# comment\n\n{}\n{}\nhysteria2://secret@host:443#Other\n{WEBSOCKET}\n",
         link("%F0%9F%87%A9%F0%9F%87%AA%20Berlin+1", ""),
@@ -88,9 +85,100 @@ fn errors_do_not_quote_a_link() {
 #[tokio::test]
 #[ignore = "started by the end-to-end test"]
 async fn role_internet() -> Result<()> {
-    let Ok(dir) = std::env::var("ABYSS_EXIT_INTERNET") else {
+    match std::env::var("ABYSS_EXIT_INTERNET") {
+        Ok(dir) => internet(Path::new(&dir)).await,
+        Err(_) => Ok(()),
+    }
+}
+
+/// The same internet for a virtual machine with Windows, in the network
+/// namespace of its router. The machine cannot ask anybody else, so the
+/// origin also counts the leaks and switches the first exit off and on.
+#[tokio::test]
+#[ignore = "serves the end-to-end test on Windows, see docs/exit.md"]
+async fn role_router() -> Result<()> {
+    let Ok(card) = std::env::var("ABYSS_EXIT_CARD") else {
         return Ok(());
     };
+    let dir = tempfile::tempdir()?;
+    sh(&wiring(&card, "|| true"))?;
+    let control = tokio::net::TcpListener::bind((ORIGIN, 81)).await?;
+    let path = dir.path().to_owned();
+    let orders = async move {
+        loop {
+            let (conn, _) = control.accept().await?;
+            let mut conn = BufReader::new(conn);
+            let mut order = String::new();
+            conn.read_line(&mut order).await?;
+            let read = |name| std::fs::read(path.join(name)).unwrap_or_default();
+            let reply = json!({"leaks": leaks(&sh("nft -j list counter inet leak home")?)?,
+                "links": String::from_utf8(read("links"))?, "asked": read("lan-dns")});
+            conn.write_all(reply.to_string().as_bytes()).await?;
+            conn.shutdown().await?;
+            drop(conn);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            match order.trim() {
+                "down" => sh(&format!("ip addr del {}/32 dev lo", EXITS[0]))?,
+                "up" => sh(&format!("ip addr add {}/32 dev lo", EXITS[0]))?,
+                _ => continue,
+            };
+            eprintln!("the first exit is {}", order.trim());
+        }
+    };
+    eprintln!("the internet is ready");
+    let result = tokio::select! {
+        result = internet(dir.path()) => result,
+        result = orders => result,
+        result = tokio::signal::ctrl_c() => result.map_err(Into::into),
+    };
+    let v4 = [EXITS[0], EXITS[1], ORIGIN, "1.1.1.1", "9.9.9.9"];
+    sh(&format!(
+        "for ip in {} {ORIGIN_V6} 2606:4700:4700::1111; do ip addr del $ip dev lo || true; done
+         ip addr del 192.168.1.1/24 dev {card}; ip addr del 2a01:1::1/64 dev {card}; nft delete table inet leak",
+        v4.join(" ")
+    ))?;
+    result
+}
+
+/// The addresses of everybody outside, and a counter for what comes from the
+/// computer but belongs to no exit.
+fn wiring(card: &str, present: &str) -> String {
+    let v4 =
+        [EXITS[0], EXITS[1], ORIGIN, "1.1.1.1", "9.9.9.9"].map(|ip| format!("ip addr add {ip}/32 dev lo {present}"));
+    let v6 = [ORIGIN_V6, "2606:4700:4700::1111"].map(|ip| format!("ip addr add {ip}/128 dev lo nodad {present}"));
+    format!(
+        "ip link set lo up; ip addr add 192.168.1.1/24 dev {card} {present}
+         ip addr add 2a01:1::1/64 dev {card} nodad {present}
+         ip link set {card} up; {}; {}
+         nft -f - <<'END'
+         table inet leak {{
+           counter home {{ }}
+           chain in {{
+             type filter hook prerouting priority -300
+             iifname != {card} accept
+             ip daddr {{ {}, {} }} tcp dport 443 accept
+             ip daddr 192.168.1.1 udp dport 53 accept
+             ip daddr {{ 192.168.1.1, 239.255.255.250 }} udp dport {{ 1900, 5351 }} accept
+             ip protocol igmp accept
+             udp dport {{ 67, 547 }} accept
+             icmpv6 type {{ 133, 135, 136, 143 }} accept
+             counter name home
+           }}
+         }}
+END",
+        v4.join("; "),
+        v6.join("; "),
+        EXITS[0],
+        EXITS[1]
+    )
+}
+
+fn leaks(counter: &str) -> Result<u64> {
+    let doc: serde_json::Value = serde_json::from_str(counter)?;
+    doc["nftables"][1]["counter"]["packets"].as_u64().context("no counter")
+}
+
+async fn internet(dir: &Path) -> Result<()> {
     // Every service tells the caller its address. Traffic that did not go
     // through an exit comes from the home network.
     for ip in [ORIGIN, ORIGIN_V6, "192.168.1.1"] {
@@ -117,7 +205,7 @@ async fn role_internet() -> Result<()> {
     for ip in ["1.1.1.1", "2606:4700:4700::1111", "192.168.1.1"] {
         let ip: IpAddr = ip.parse()?;
         let udp = tokio::net::UdpSocket::bind((ip, 53)).await?;
-        let log = Path::new(&dir).join("lan-dns");
+        let log = dir.join("lan-dns");
         tokio::spawn(async move {
             let mut buf = [0; 2048];
             while let Ok((n, from)) = udp.recv_from(&mut buf).await {
@@ -172,7 +260,7 @@ async fn role_internet() -> Result<()> {
             public_key(private)
         );
     }
-    std::fs::write(Path::new(&dir).join("links"), links)?;
+    std::fs::write(dir.join("links"), links)?;
     std::future::pending().await
 }
 
@@ -207,45 +295,6 @@ fn resolve(query: &[u8]) -> Vec<u8> {
     out.extend([0xc0, 12, 0, kind, 0, 1, 0, 0, 0, 60, 0, data.len() as u8]);
     out.extend(data);
     out
-}
-
-/// A registered computer with a signed map. Its panel and relays do not
-/// answer, but their names resolve, and Mesh has an interface.
-fn enroll(state: &Path) -> Result<()> {
-    let signer = SigningKey::from_bytes(&[52; 32]);
-    let mut map: Value = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.plain.json"))?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    map["issued_at"] = json!(now);
-    map["expires_at"] = json!(now + 3600);
-    map["self"]["key"] = json!(URL_SAFE_NO_PAD.encode(abyss_device::public_key([11; 32])));
-    map["relays"][0]["reality"]["address"] = json!(EXITS[0]);
-    map["relays"][0]["entrances"] = json!([{"address": "relay.exit.test", "port": 443}]);
-    let other: Value = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.websocket.json"))?;
-    map["relays"]
-        .as_array_mut()
-        .context("relays")?
-        .push(other["relays"][1].clone());
-    map["relays"][1]["url"] = json!("wss://web.exit.test/063a61c3-7635-4a78-af4a-64804a13d619");
-    let id = map["self"]["id"].as_str().context("id")?;
-    let credentials = json!({
-        "url": "https://panel.exit.test", "device_id": id, "network_id": map["network"]["id"],
-        "bearer": format!("abyss-dk1-{id}-{}", "x".repeat(43)),
-        "signer": URL_SAFE_NO_PAD.encode(signer.verifying_key().to_bytes()),
-        "token_sha256": "0".repeat(64),
-    });
-    let key = json!({"private_key": URL_SAFE_NO_PAD.encode([11; 32]), "listen_port": 41641});
-    let map = map.to_string();
-    let signature = signer.sign(format!("abyss-map-v1\n{map}").as_bytes());
-    let answer =
-        json!({"v": 1, "map": map, "revision": "a", "signature": URL_SAFE_NO_PAD.encode(signature.to_bytes())});
-    for (name, value) in [("credentials", credentials), ("wireguard", key), ("map", answer)] {
-        std::fs::write(state.join(name).with_extension("json"), value.to_string())?;
-    }
-    sh(&format!(
-        "cd {}; chmod 600 *.json; chown {AGENT}:{AGENT} *.json",
-        state.display()
-    ))?;
-    Ok(())
 }
 
 fn sh(script: &str) -> Result<String> {
@@ -296,79 +345,6 @@ impl Drop for Agent {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-fn contains(all: &[u8], part: &[u8]) -> bool {
-    all.windows(part.len()).any(|w| w == part)
-}
-
-fn until(what: &str, secs: u64, mut done: impl FnMut() -> bool) -> Result<()> {
-    let start = Instant::now();
-    while !done() {
-        ensure!(start.elapsed() < Duration::from_secs(secs), "timed out: {what}");
-        sleep(Duration::from_millis(50));
-    }
-    eprintln!("{what}: {:.1} s", start.elapsed().as_secs_f32());
-    Ok(())
-}
-
-fn cli(args: &[&str]) -> Result<String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_abyssd")).args(args).output()?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    ensure!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-    Ok(text)
-}
-
-const PATIENCE: Duration = Duration::from_millis(2500);
-
-/// The address that the origin saw, over TCP with an echo to follow.
-fn tcp(to: &str) -> Result<String> {
-    let to: SocketAddr = to.parse()?;
-    let mut conn = TcpStream::connect_timeout(&to, PATIENCE)?;
-    conn.set_read_timeout(Some(PATIENCE))?;
-    let mut seen = String::new();
-    while !seen.ends_with('\n') {
-        let mut byte = [0];
-        conn.read_exact(&mut byte)?;
-        seen.push(byte[0].into());
-    }
-    let data = vec![7; 300_000];
-    let mut writer = conn.try_clone()?;
-    let copy = data.clone();
-    let send = std::thread::spawn(move || {
-        let result = writer.write_all(&copy);
-        let _ = writer.shutdown(std::net::Shutdown::Write);
-        result
-    });
-    let mut echo = Vec::new();
-    conn.read_to_end(&mut echo)?;
-    send.join().unwrap()?;
-    ensure!(echo == data, "damaged echo of {} bytes", echo.len());
-    Ok(seen.trim().into())
-}
-
-fn ask(socket: &UdpSocket, to: &str, data: &[u8]) -> Result<Vec<u8>> {
-    socket.set_read_timeout(Some(PATIENCE))?;
-    socket.send_to(data, to)?;
-    let mut buf = [0; 2048];
-    let (n, from) = socket.recv_from(&mut buf)?;
-    ensure!(from.to_string() == to, "answer from {from}");
-    Ok(buf[..n].to_vec())
-}
-
-fn udp(to: &str) -> Result<String> {
-    let any = if to.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" };
-    Ok(String::from_utf8(ask(&UdpSocket::bind(any)?, to, b"who am I")?)?)
-}
-
-fn query(id: u8, name: &str) -> Vec<u8> {
-    let mut out = vec![id, id, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    for label in name.split('.') {
-        out.push(label.len() as u8);
-        out.extend(label.as_bytes());
-    }
-    out.extend([0, 0, 1, 0, 1]);
-    out
 }
 
 /// A process of this computer that insists on its network card.
@@ -477,6 +453,10 @@ impl Net {
         // The user of the agent may have no access to the build directory.
         std::fs::copy(env!("CARGO_BIN_EXE_abyssd"), net.dir.path().join("agent"))?;
         enroll(&net.state())?;
+        sh(&format!(
+            "cd {}; chmod 600 *.json; chown {AGENT}:{AGENT} *.json",
+            net.state().display()
+        ))?;
         let pid = net.internet.id();
         until("the second namespace", 5, || {
             std::fs::read_link(format!("/proc/{pid}/ns/net")).ok() != std::fs::read_link("/proc/self/ns/net").ok()
@@ -486,31 +466,7 @@ impl Net {
              ip addr add {HOME}/24 dev eth0; ip addr add 2a01:1::5/64 dev eth0 nodad; ip link set eth0 up
              sysctl -qw net.ipv4.conf.all.rp_filter=2 net.ipv4.conf.eth0.rp_filter=2"
         ))?;
-        let v4 = [EXITS[0], EXITS[1], ORIGIN, "1.1.1.1", "9.9.9.9"].map(|ip| format!("ip addr add {ip}/32 dev lo"));
-        let v6 = [ORIGIN_V6, "2606:4700:4700::1111"].map(|ip| format!("ip addr add {ip}/128 dev lo nodad"));
-        net.inside(&format!(
-            "ip link set lo up; ip addr add 192.168.1.1/24 dev wan; ip addr add 2a01:1::1/64 dev wan nodad
-             ip link set wan up; {}; {}
-             nft -f - <<'END'
-             table inet leak {{
-               counter home {{ }}
-               chain in {{
-                 type filter hook prerouting priority -300
-                 iifname != wan accept
-                 ip daddr {{ {}, {} }} tcp dport 443 accept
-                 ip daddr 192.168.1.1 udp dport 53 accept
-                 ip daddr {{ 192.168.1.1, 239.255.255.250 }} udp dport {{ 1900, 5351 }} accept
-                 ip protocol igmp accept
-                 icmpv6 type {{ 133, 135, 136, 143 }} accept
-                 counter name home
-               }}
-             }}
-END",
-            v4.join("; "),
-            v6.join("; "),
-            EXITS[0],
-            EXITS[1]
-        ))?;
+        net.inside(&wiring("wan", ""))?;
         sh("ip route add default via 192.168.1.1; ip -6 route add default via 2a01:1::1")?;
         net.internet.stdin.take().context("stdin")?.write_all(b"go\n")?;
         let links = net.dir.path().join("links");
@@ -529,9 +485,7 @@ END",
 
     /// Packets of this computer that reached the router outside of an exit.
     fn leaks(&self) -> Result<u64> {
-        let text = self.inside("nft -j list counter inet leak home")?;
-        let doc: serde_json::Value = serde_json::from_str(&text)?;
-        doc["nftables"][1]["counter"]["packets"].as_u64().context("no counter")
+        leaks(&self.inside("nft -j list counter inet leak home")?)
     }
 
     /// The DNS queries that the resolver of the local network has seen.
@@ -573,29 +527,6 @@ fn direct() -> Result<()> {
         "left behind: {rules}"
     );
     Ok(())
-}
-
-/// Run the checks side by side. Most of a blocked one is waiting.
-fn all(checks: &[&(dyn Fn() -> Result<()> + Sync)]) -> Result<()> {
-    std::thread::scope(|scope| {
-        let running: Vec<_> = checks.iter().map(|check| scope.spawn(check)).collect();
-        running.into_iter().try_for_each(|check| check.join().unwrap())
-    })
-}
-
-fn foreign(seen: String) -> Result<()> {
-    ensure!(seen != HOME && !seen.starts_with("2a01"), "leaked: {seen}");
-    Ok(())
-}
-
-fn through() -> Result<()> {
-    let origin = format!("[{ORIGIN_V6}]");
-    all(&[
-        &|| foreign(tcp(&format!("{ORIGIN}:80")).context("TCP")?),
-        &|| foreign(udp(&format!("{ORIGIN}:7")).context("UDP")?),
-        &|| foreign(tcp(&format!("{origin}:80")).context("TCP over IPv6")?),
-        &|| foreign(udp(&format!("{origin}:7")).context("UDP over IPv6")?),
-    ])
 }
 
 fn blocked() -> Result<()> {

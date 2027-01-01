@@ -261,6 +261,16 @@ async fn send_global(tunnel: &mut Tunnel, origin: &UdpSocket, id: u8) -> Result<
     Ok(peer)
 }
 
+/// Windows gives one address of a taken wildcard port to somebody else.
+async fn taken(peer: std::net::SocketAddr) -> bool {
+    let ip = if cfg!(windows) {
+        "0.0.0.0".parse().unwrap()
+    } else {
+        peer.ip()
+    };
+    UdpSocket::bind((ip, peer.port())).await.is_err()
+}
+
 async fn wait_offline(table: &Accounts) {
     while !table.connections().is_empty() {
         tokio::task::yield_now().await;
@@ -302,7 +312,7 @@ async fn global_xudp_resumes_only_its_idle_socket_after_fresh_authentication() -
         drop(simultaneous);
         drop(first);
         wait_offline(&proxy.table).await;
-        assert!(UdpSocket::bind(peer).await.is_err(), "idle socket released too soon");
+        assert!(taken(peer).await, "idle socket released too soon");
 
         let client = Proxy::connect(&proxy.server, &proxy.tls).await?;
         let mut other = Proxy::open_as(&client, second, None).await?;
@@ -396,7 +406,7 @@ async fn global_xudp_ends_on_expiry_revocation_entrances_error_or_exit_pause() -
             drop(tunnel);
             wait_offline(&proxy.table).await;
             if !matches!(case, "zero-id" | "active-entrance" | "error") {
-                assert!(UdpSocket::bind(peer).await.is_err(), "{case}");
+                assert!(taken(peer).await, "{case}");
             }
             match case {
                 "zero-id" | "active-entrance" | "error" => {}
@@ -421,7 +431,7 @@ async fn global_xudp_ends_on_expiry_revocation_entrances_error_or_exit_pause() -
             }
             proxy.table.replace(access.clone())?;
             timeout(Duration::from_millis(500), async {
-                while UdpSocket::bind(peer).await.is_err() {
+                while taken(peer).await {
                     tokio::task::yield_now().await;
                 }
             })
@@ -1124,15 +1134,15 @@ async fn global_xudp_caps_detached_sockets_and_never_extends_a_subscription() ->
         wait_offline(&proxy.table).await;
         proxy.table.replace(access)?;
         UdpSocket::bind(peers.pop().unwrap()).await?;
-        for peer in &peers {
-            assert!(UdpSocket::bind(peer).await.is_err());
+        for &peer in &peers {
+            assert!(taken(peer).await);
         }
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(35)).await;
         tokio::time::resume();
         for peer in peers {
             timeout(Duration::from_millis(500), async {
-                while UdpSocket::bind(peer).await.is_err() {
+                while taken(peer).await {
                     tokio::task::yield_now().await;
                 }
             })

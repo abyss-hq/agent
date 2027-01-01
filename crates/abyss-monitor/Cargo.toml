@@ -7,8 +7,13 @@ publish.workspace = true
 
 [dependencies]
 abyss-protocol = { path = "../abyss-protocol" }
-rustix = { version = "1", features = ["fs"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "network"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+abyss-win = { path = "../abyss-win" }
 
 [dev-dependencies]
 serde_json.workspace = true

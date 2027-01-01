@@ -17,7 +17,6 @@ use tokio::{
     task::JoinSet,
     time::{Instant, sleep, sleep_until, timeout},
 };
-use tun_rs::AsyncDevice;
 
 const TCP_WINDOW: u32 = 128 << 10;
 const UDP_IDLE: Duration = Duration::from_secs(60);
@@ -53,7 +52,7 @@ impl Exit {
 }
 
 impl Tunnel {
-    pub fn start(tun: Arc<AsyncDevice>, client: Client, resolver: Resolver) -> Result<Self> {
+    pub fn start(tun: Arc<super::Device>, client: Client, resolver: Resolver) -> Result<Self> {
         // Packets queued without a reader are out of date.
         let mut old = [0; MTU as usize];
         for _ in 0..1024 {

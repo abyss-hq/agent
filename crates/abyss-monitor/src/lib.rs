@@ -73,10 +73,16 @@ fn space(total: u64, free: u64) -> Option<NodeReportSpace> {
     })
 }
 
-/// The file system of `/`. Blocks that only root may fill are not free for
+/// The file system of `/`, and that of the system on Windows. Blocks that only root may fill are not free for
 /// most programs, so a disk is full here when it is full for them.
 fn disk() -> Option<NodeReportSpace> {
+    #[cfg(windows)]
+    return abyss_win::system_disk()
+        .ok()
+        .and_then(|(total, free)| space(total, free));
+    #[cfg(unix)]
     let stat = rustix::fs::statvfs("/").ok()?;
+    #[cfg(unix)]
     space(
         stat.f_blocks.saturating_mul(stat.f_frsize),
         stat.f_bavail.saturating_mul(stat.f_frsize),

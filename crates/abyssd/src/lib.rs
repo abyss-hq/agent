@@ -12,6 +12,8 @@ mod services;
 pub mod settings;
 #[cfg(unix)]
 mod upgrade;
+#[cfg(windows)]
+mod wintun;
 use tokio_util::sync::CancellationToken;
 
 use abyss_core::StateDir;
@@ -34,6 +36,12 @@ async fn stop() {
         }
         return;
     }
+    #[cfg(windows)]
+    return tokio::select! {
+        () = abyss_win::service::stopped() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    };
+    #[cfg(not(windows))]
     let _ = tokio::signal::ctrl_c().await;
 }
 
@@ -56,7 +64,10 @@ pub async fn run(opts: Options) -> Result<()> {
             #[cfg(unix)]
             return upgrade::run(&opts, *check).await;
             #[cfg(not(unix))]
-            anyhow::bail!("Agent upgrades require Linux or macOS");
+            {
+                let _ = check;
+                anyhow::bail!("To update the agent on Windows, repeat the command that has installed it")
+            }
         }
         Some(Command::Completions { shell }) => return cli::completions(*shell),
         Some(Command::Unit { device, guard }) if *device || *guard => return cli::unit(*device, *guard),
@@ -79,6 +90,10 @@ pub async fn run(opts: Options) -> Result<()> {
         }
         _ => {}
     }
+    #[cfg(windows)]
+    if let Some(Command::Service { action }) = opts.command {
+        return cli::service(action.context("Windows itself starts the service")?);
+    }
     if let Some(Command::Exit { action, socket }) = &opts.command {
         return cli::exit(&opts, action, socket.as_deref().map(Path::new)).await;
     }
@@ -98,6 +113,13 @@ pub async fn run(opts: Options) -> Result<()> {
         }
         _ => {}
     }
+    // Somebody else would become the owner of a new directory, which the
+    // service then refuses.
+    #[cfg(windows)]
+    anyhow::ensure!(
+        settings.state_dir != settings::default_state() || abyss_win::acl::elevated(),
+        cli::ELEVATE
+    );
     let state = StateDir::open(&settings.state_dir).context("Cannot open private state_dir")?;
     state.cleanup_interrupted_writes()?;
     match opts.command {
@@ -154,7 +176,6 @@ async fn serve(
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let status = RuntimeStatus::new(settings.log_level.clone());
-    #[cfg(unix)]
     let endpoint = || {
         let path = settings.status_socket.as_deref();
         path.map(|p| cli::Server::bind(&state, p, status.clone())).transpose()
@@ -177,7 +198,6 @@ async fn serve(
         let exit = exit::Exit::start(&state).await;
         status.set_exit(Some(exit.handle.clone()));
         let result = async {
-            #[cfg(unix)]
             let _endpoint = endpoint()?;
             let credentials = DeviceCredentials::load(&state)?;
             exit.handle.add_names(Url::parse(&credentials.url)?.host_str());
@@ -203,7 +223,6 @@ async fn serve(
         exit.stop().await;
         return result;
     }
-    #[cfg(unix)]
     let _endpoint = endpoint()?;
     let listen = settings.run.listen;
     let options = options(status.clone());

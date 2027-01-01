@@ -1,6 +1,6 @@
 # Installing the agent
 
-The service runs as `abyssd`. The installer links `abyss` to the same executable for interactive commands. Linux supports network and personal devices. The installer on macOS registers a personal device.
+The service runs as `abyssd`. The installer links `abyss` to the same executable for interactive commands. Linux supports network and personal devices. The installers on macOS and [Windows](#windows) register a personal device.
 
 ## Build for the current host
 
@@ -10,7 +10,7 @@ Run this from the root of the workspace on each target machine.
 cargo xtask package
 ```
 
-For a local build with debug symbols, use `cargo xtask package --debug`. Both modes write to `dist/agent`, so use a separate checkout for local experiments if that directory supplies a live panel. The command builds one native executable and refreshes `SHA256SUMS` from the four supported filenames that are present.
+For a local build with debug symbols, use `cargo xtask package --debug`. Both modes write to `dist/agent`, so use a separate checkout for local experiments if that directory supplies a live panel. The command builds one native executable and refreshes `SHA256SUMS` from the supported filenames that are present.
 
 | Host | Filename |
 | --- | --- |
@@ -18,6 +18,7 @@ For a local build with debug symbols, use `cargo xtask package --debug`. Both mo
 | Linux arm64 | `abyssd-linux-arm64` |
 | macOS Intel | `abyssd-darwin-amd64` |
 | macOS Apple Silicon | `abyssd-darwin-arm64` |
+| Windows x86-64 | `abyssd-windows-amd64.exe` and `wintun-windows-amd64.dll` |
 
 ## Release targets
 
@@ -48,9 +49,19 @@ cargo xtask package --target aarch64-apple-darwin
 cargo xtask package --target x86_64-apple-darwin
 ```
 
-To combine the platforms, copy both Mac binaries from the same revision
-into `dist/agent` on Linux before the last Linux packaging command. Check
-that `SHA256SUMS` contains all four filenames. From inside `dist/agent`,
+On Windows, install the C++ build tools of Visual Studio, CMake, LLVM and NASM. The
+program contains the C runtime. The driver of its network interfaces is a library of
+its own that [WireGuard](https://www.wintun.net) has signed. The script checks the
+download, and the second command adds the library to the package.
+
+```sh
+cargo xtask package --target x86_64-pc-windows-msvc
+bash xtask/wintun.sh wintun.dll && cargo xtask wintun wintun.dll
+```
+
+To combine the platforms, copy the binaries for macOS and Windows from the same
+revision into `dist/agent` on Linux before the last Linux packaging command. Check
+that `SHA256SUMS` contains all the filenames. From inside `dist/agent`,
 verify it with `sha256sum -c SHA256SUMS` on Linux or
 `shasum -a 256 -c SHA256SUMS` on macOS. The installer downloads the
 checksum and binary from the same source, so that source must be trusted.
@@ -202,6 +213,45 @@ recovery, server counters or arbitrary commands.
 The private socket stays in the root-only directory. Failure to create the
 desktop socket does not prevent the private listener or Mesh from starting.
 
+## Windows
+
+The agent needs Windows 10 version 1809, Windows Server 2019 or later on amd64. A
+panel serves `install.ps1` with its own address. The script of the repository takes
+the address and a directory with binaries.
+
+```powershell
+irm https://panel.example.com/install.ps1 | iex
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Url https://panel.example.org -From C:\agent
+```
+
+Without the rights of an administrator the script asks Windows for them and goes on
+in a new window. It checks both files against `SHA256SUMS` and joins before it
+replaces anything. Repeat the command to update. If the new version does not start,
+the one before comes back.
+
+| | Windows |
+| --- | --- |
+| Programs | `C:\Program Files\Abyss`, added to the `Path` of the computer |
+| State, settings and log | `C:\ProgramData\Abyss` with `config.toml` and `abyssd.log`, open to administrators and the system alone |
+| Service | `abyssd`, as the system. Windows starts it with the computer and again 5 seconds after a failure |
+| Status | The pipe `\\.\pipe\ProtectedPrefix\Administrators\Abyss\agent` |
+| Firewall | The group `Abyss`: incoming connections of the agent, and those of Mesh to the address of this computer. [Access rules](mesh.md) decide which devices get that far. An update keeps your changes to these rules |
+
+Everybody who is logged in can run `abyss status`. An administrator can also choose
+an exit in an ordinary terminal. To join, import exits or recover, open the terminal
+as administrator. A desktop application uses the pipe `...\Abyss\desktop` under the
+same rules. The system tells the agent who is at the other end of each request.
+
+The agent restarts with `Restart-Service abyssd`. To remove it, run the script with a
+switch. `-Purge` deletes its identity as well.
+
+```powershell
+& ([scriptblock]::Create((irm https://panel.example.com/install.ps1))) -Uninstall -Purge
+```
+
+The program has no signature of a publisher yet. Smart App Control, which some new
+installations of Windows 11 turn on, blocks such programs.
+
 ## Settings and state
 
 The service needs no settings. It reads `/etc/abyssd/config.toml` if present, and [deploy/config.toml](../deploy/config.toml) shows every key with its default. An unknown key or a wrong value stops the agent and names the line. `abyssd -c /path/to/config.toml` uses another file, and flags override it. The optional `-v` selects debug logging.
@@ -213,9 +263,9 @@ The service needs no settings. It reads `/etc/abyssd/config.toml` if present, an
 
 With a `state_dir` of its own an agent has its status socket there, as `status.sock`. The listener defaults to `0.0.0.0`. `panel.ca_file` selects a replacement PEM trust bundle. Use HTTPS for enrollment and operation. The lab option `panel.allow_insecure_http` allows HTTP only for private and loopback IP literals. Keep `allow_private_destinations` disabled on public servers.
 
-With every report the panel gets to know how busy the machine is: the use of its processors, memory and the disk of `/`, and the bytes on its network interfaces. It learns no names of programs, files or connections. `monitor = false` turns this off. A personal computer does not say it until its owner sets `monitor = true`. Restart the service after a change.
+With every report the panel gets to know how busy the machine is: the use of its processors, memory and the disk of `/` or of Windows, and the bytes on its network interfaces. It learns no names of programs, files or connections. `monitor = false` turns this off. A personal computer does not say it until its owner sets `monitor = true`. Restart the service after a change.
 
-The state directory is private (0700). Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
+The state directory is private: 0700, and on Windows only the system, administrators and the account that runs the agent may own or open it. Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
 
 If the computer lost its key file, repeat `join --device --url` with the
 panel address. The new key is saved after approval. When credentials are

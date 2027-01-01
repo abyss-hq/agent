@@ -1,6 +1,6 @@
 //! Bytes on the way out of the machine. Tunnels, bridges and virtual pairs
 //! carry the same bytes a second time and are left out.
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs};
 use sysinfo::Networks;
 
 pub(crate) struct Interfaces {
@@ -39,12 +39,18 @@ impl Interfaces {
 }
 
 /// On Linux a device stands behind an interface. On a Mac Ethernet and Wi-Fi
-/// are `en0`, `en1` and so on.
+/// are `en0`, `en1` and so on. Windows knows its hardware.
 fn physical(name: &str) -> bool {
     if cfg!(target_os = "macos") {
         return name.starts_with("en");
     }
-    Path::new("/sys/class/net").join(name).join("device").exists()
+    #[cfg(windows)]
+    return abyss_win::net::index(name).is_ok_and(abyss_win::net::is_physical);
+    #[cfg(not(windows))]
+    std::path::Path::new("/sys/class/net")
+        .join(name)
+        .join("device")
+        .exists()
 }
 
 /// The interface of the default route in `/proc/net/route`. In a container no

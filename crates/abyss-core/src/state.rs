@@ -2,6 +2,8 @@
 use rustix::fs::OFlags;
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, fchown};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
@@ -12,6 +14,12 @@ use uuid::Uuid;
 
 const MAX_FILE: u64 = 64 << 20;
 const TEMP_CHARS: usize = 12;
+/// Windows cannot lock a directory, so this file stands for it.
+#[cfg(windows)]
+const LOCK: &str = ".lock";
+/// Open a link itself instead of its target.
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 /// Private, crash-safe state shared by a running daemon and the join command.
 /// Local read-modify-write operations can be serialized by keeping lock()'s
@@ -27,10 +35,10 @@ impl StateDir {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         // Never change permissions on an existing directory chosen by the caller.
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        builder.mode(0o700);
-        builder.recursive(true).create(path)?;
+        fs::DirBuilder::new().mode(0o700).recursive(true).create(path)?;
+        #[cfg(windows)]
+        abyss_win::acl::create_private_dir(path)?;
         let meta = path.symlink_metadata()?;
         if !meta.is_dir() {
             return Err(invalid("state path must be a real directory"));
@@ -38,6 +46,12 @@ impl StateDir {
         #[cfg(unix)]
         if meta.mode() & 0o077 != 0 {
             return Err(invalid("state directory must be private (mode 0700)"));
+        }
+        #[cfg(windows)]
+        if !abyss_win::acl::is_private(path)? {
+            return Err(invalid(
+                "state directory must be private (owner and access: SYSTEM and Administrators)",
+            ));
         }
         Ok(Self(path.to_owned()))
     }
@@ -62,6 +76,10 @@ impl StateDir {
             if entry.file_type()?.is_file()
                 && let Ok(name) = entry.file_name().into_string()
             {
+                #[cfg(windows)]
+                if name == LOCK {
+                    continue;
+                }
                 files.push(name);
             }
         }
@@ -69,9 +87,17 @@ impl StateDir {
     }
 
     pub fn lock(&self) -> io::Result<File> {
-        let directory = File::open(&self.0)?;
-        directory.lock()?;
-        Ok(directory)
+        #[cfg(unix)]
+        let lock = File::open(&self.0)?;
+        #[cfg(windows)]
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(self.0.join(LOCK))?;
+        lock.lock()?;
+        Ok(lock)
     }
 
     /// Hold a lock file for as long as the returned handle lives, also
@@ -101,6 +127,8 @@ impl StateDir {
         // Never follow a link or wait on a planted FIFO.
         #[cfg(unix)]
         options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        #[cfg(windows)]
+        options.custom_flags(OPEN_REPARSE_POINT);
         let file = match options.open(self.file(name)?) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -157,6 +185,16 @@ impl StateDir {
         }
         file.write_all(data)?;
         file.as_file().sync_all()?;
+        // The crate does not replace a file that somebody has open there.
+        #[cfg(windows)]
+        {
+            let draft = file.into_temp_path().keep()?;
+            if let Err(error) = fs::rename(&draft, path) {
+                let _ = fs::remove_file(draft);
+                return Err(error);
+            }
+        }
+        #[cfg(unix)]
         file.persist(path)?;
         self.sync()
     }

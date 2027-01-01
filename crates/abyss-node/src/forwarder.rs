@@ -297,10 +297,8 @@ async fn udp_session(
     usage: Arc<Usage>,
 ) -> io::Result<()> {
     let destination = upstream.addresses().await?[0];
-    let local = if destination.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
-    let socket = UdpSocket::bind(local).await?;
     // A connected UDP socket only receives replies from this upstream.
-    socket.connect(destination).await?;
+    let socket = abyss_core::uplink::udp(destination).await?;
     let activity = Activity::default();
     let requests = async {
         while let Some(packet) = outgoing.recv().await {

@@ -1,4 +1,4 @@
-//! HTTP/1 over Unix sockets. The desktop and admin routers share only the exit controls and health check.
+//! HTTP/1 over Unix sockets or named pipes. The desktop and admin routers share only the exit controls and health check.
 use crate::{ExitAction, MAX_REQUEST, Status, routes};
 use anyhow::Result;
 use axum::{
@@ -10,11 +10,16 @@ use axum::{
     routing::{MethodRouter, get, post},
 };
 use serde_json::Value;
-use std::{io, sync::Arc};
-use tokio::net::unix::UCred;
+use std::sync::Arc;
 
+#[cfg(unix)]
 mod unix;
+#[cfg(unix)]
 pub use unix::Server;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::Server;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Permission {
@@ -24,14 +29,23 @@ pub enum Permission {
 
 /// The kernel supplies the identity. Linux 6.5+ can also pin this particular
 /// process through a pidfd, independent of PID reuse.
+#[cfg(unix)]
 pub struct Peer {
-    pub credentials: UCred,
+    pub credentials: tokio::net::unix::UCred,
     #[cfg(target_os = "linux")]
     pub pidfd: Option<std::os::fd::OwnedFd>,
 }
 
+/// Windows admits only people who are logged in to this computer.
+#[cfg(windows)]
+pub struct Peer {
+    /// Could confirm a request of Windows for administrator rights.
+    pub administrator: bool,
+}
+
+#[cfg(unix)]
 impl Peer {
-    fn from_socket(socket: &tokio::net::UnixStream) -> io::Result<Self> {
+    fn from_socket(socket: &tokio::net::UnixStream) -> std::io::Result<Self> {
         Ok(Self {
             credentials: socket.peer_cred()?,
             #[cfg(target_os = "linux")]

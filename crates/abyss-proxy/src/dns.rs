@@ -29,9 +29,7 @@ static DOH: LazyLock<reqwest::Result<reqwest::Client>> = LazyLock::new(|| {
 });
 
 pub async fn udp_socket(addr: SocketAddr) -> Result<UdpSocket> {
-    let socket = UdpSocket::bind(if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).await?;
-    socket.connect(addr).await?;
-    Ok(socket)
+    Ok(abyss_core::uplink::udp(addr).await?)
 }
 
 async fn query(server: &str, name: &Name, ty: RecordType) -> Result<Vec<IpAddr>> {

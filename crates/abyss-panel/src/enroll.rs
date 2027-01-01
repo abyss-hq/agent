@@ -490,7 +490,7 @@ impl Client {
         validate(&serde_urlencoded::from_bytes(request.body()).map_err(|_| Error::Enrollment)?)?;
         let request = request.try_into().map_err(|_| Error::Enrollment)?;
         let mut response = self
-            .execute(RequestBuilder::from_parts(self.http.clone(), request))
+            .execute(RequestBuilder::from_parts(self.http.client(), request))
             .await?;
         let status = response.status();
         if !matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST) {

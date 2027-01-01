@@ -301,7 +301,9 @@ async fn wildcard_watch_keeps_the_ipv6_port_free() {
     r.start_watch(Ipv4Addr::UNSPECIFIED.into(), base, base + 2, 16)
         .await
         .unwrap();
-    assert!(UdpSocket::bind(("127.0.0.1", base + 1)).await.is_err());
+    // Windows gives one address of a taken wildcard port to somebody else.
+    let taken = if cfg!(windows) { "0.0.0.0" } else { "127.0.0.1" };
+    assert!(UdpSocket::bind((taken, base + 1)).await.is_err());
     drop(ipv6);
     UdpSocket::bind(("::1", base + 1)).await.unwrap();
     r.shutdown();

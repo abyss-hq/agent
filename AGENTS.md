@@ -7,7 +7,7 @@ Read [README.md](README.md) for what the agent does and
   [end-to-end test](docs/exit.md#verify).
 - Tests live in the `tests/` directory of each crate, not in `src/`. A fixed bug gets a
   test that fails without the fix.
-- No `unsafe` code, except for the macOS calls in `abyss-portmap`. An error message holds no key, token, link or file
+- No `unsafe` code, except for the macOS calls in `abyss-portmap` and the Windows calls in `abyss-win`. An error message holds no key, token, link or file
   content.
 - `protocol/v1` is the contract with the panel, and older panels and agents stay in use:
   add fields, never change or remove them. The types are generated from its schemas.

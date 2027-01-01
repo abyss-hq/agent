@@ -1,6 +1,6 @@
 use abyssd::{
     cli::Options,
-    settings::{DEFAULT_SOCKET, DEFAULT_STATE, Settings},
+    settings::{DEFAULT_SOCKET, Settings, default_state},
 };
 use anyhow::Result;
 use clap::Parser;
@@ -33,8 +33,8 @@ fn an_empty_file_has_the_defaults_of_the_service() -> Result<()> {
         // Whose machine it is decides then.
         assert_eq!(conf.monitor, None);
         assert!(conf.http.normalize("http://127.0.0.1").is_err());
-        if cfg!(target_os = "linux") {
-            assert_eq!(conf.state_dir, Path::new(DEFAULT_STATE));
+        if cfg!(any(target_os = "linux", windows)) {
+            assert_eq!(conf.state_dir, default_state());
             assert_eq!(conf.status_socket.as_deref(), Some(Path::new(DEFAULT_SOCKET)));
         }
     }

@@ -196,7 +196,10 @@ async fn maps(runtime: &mut Runtime, session: &Session<'_>, stop: impl Future<Ou
                 _ = requests.changed() => {
                     maps.report.publish(runtime, &session.client).await;
                 }
-                _ = runtime.io.join_next(), if !runtime.io.is_empty() => {
+                ended = runtime.io.join_next(), if !runtime.io.is_empty() => {
+                    if let Some(Ok(Err(cause))) = ended {
+                        eprintln!("Mesh: {cause:#}");
+                    }
                     runtime.stop().await;
                     runtime.failed("Mesh packet processing stopped");
                 }

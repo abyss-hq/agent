@@ -4,9 +4,11 @@ use crate::{Target, decode_short};
 use abyss_core::TcpMonitor;
 use anyhow::Result;
 use meow_common::{Metadata, Network, ProxyAdapter, ProxyConn, ProxyPacketConn};
+#[cfg(not(windows))]
+use meow_proxy::dialer::DirectDialer as Direct;
 use meow_proxy::{
     TransportChain, VlessAdapter, VlessFlow,
-    dialer::{DirectDialer, TcpDialer},
+    dialer::TcpDialer,
     mux::{MuxOptions, Protocol},
 };
 use meow_transport::{
@@ -23,6 +25,21 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
+
+/// The dialer of the crate does not choose a network card.
+#[cfg(windows)]
+struct Direct;
+
+#[cfg(windows)]
+#[async_trait::async_trait]
+impl TcpDialer for Direct {
+    async fn dial(&self, host: &str, port: u16, _: bool) -> std::io::Result<Box<dyn Stream>> {
+        let addresses: Vec<_> = tokio::net::lookup_host((host, port)).await?.collect();
+        let stream = abyss_core::egress::connect(&addresses).await?;
+        stream.set_nodelay(true)?;
+        Ok(Box::new(stream))
+    }
+}
 
 // Vision owns the raw stream after dialing. Capture its identity before
 // the handshake without keeping a second descriptor or changing the dial.
@@ -67,7 +84,7 @@ impl TcpDialer for RelayDialer {
             let _ = self.monitor.set(TcpMonitor::capture(&tcp));
             return Ok(Box::new(tcp));
         }
-        let stream = DirectDialer.dial(host, port, internal).await?;
+        let stream = Direct.dial(host, port, internal).await?;
         if let Some(tcp) = stream.as_ref().as_any().downcast_ref::<tokio::net::TcpStream>() {
             let _ = self.monitor.set(TcpMonitor::capture(tcp));
         }
@@ -101,7 +118,7 @@ pub enum Carrier {
 
 impl Client {
     pub async fn connect(&self, target: Target) -> Result<Box<dyn ProxyConn>> {
-        let mut stream = dial(self.adapter(Arc::new(DirectDialer))?, target).await?;
+        let mut stream = dial(self.adapter(Arc::new(Direct))?, target).await?;
         // Vision sends the request with the first data or by itself, a
         // WebSocket keeps it. The other side may be the first to speak.
         if matches!(self.carrier, Carrier::WebSocket { .. }) {
@@ -120,7 +137,7 @@ impl Client {
             ..Default::default()
         };
         // Vision opens such a session by itself.
-        let adapter = self.adapter(Arc::new(DirectDialer))?;
+        let adapter = self.adapter(Arc::new(Direct))?;
         let adapter = match self.carrier {
             Carrier::Reality { .. } => adapter,
             Carrier::WebSocket { .. } => adapter.with_mux(MuxOptions {

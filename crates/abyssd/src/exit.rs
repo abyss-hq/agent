@@ -5,7 +5,11 @@
 mod dns;
 #[cfg_attr(target_os = "linux", path = "exit/guard_linux.rs")]
 #[cfg_attr(target_os = "macos", path = "exit/guard_macos.rs")]
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), path = "exit/guard_other.rs")]
+#[cfg_attr(windows, path = "exit/guard_windows.rs")]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    path = "exit/guard_other.rs"
+)]
 mod guard;
 pub mod links;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -26,7 +30,12 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval, sleep_until},
 };
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
+#[cfg(not(windows))]
+use tun_rs::AsyncDevice as Device;
 use tunnel::{Health, Tunnel};
+
+#[cfg(windows)]
+use crate::wintun::Device;
 
 const MTU: u16 = 1500;
 /// The choice on disk is the record that this computer is protected, even
@@ -538,7 +547,7 @@ fn owner(state: &Path) -> Result<u32> {
 }
 #[cfg(not(unix))]
 fn owner(_: &Path) -> Result<u32> {
-    bail!("Not supported on this system")
+    Ok(user())
 }
 
 /// Runs `apply` if an exit is selected and no daemon controls it.

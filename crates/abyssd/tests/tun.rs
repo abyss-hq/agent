@@ -113,6 +113,81 @@ async fn kernel_udp_roundtrip() {
     .expect("utun routes remained after shutdown");
 }
 
+/// The same on Windows, where the driver has to lie next to the program.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "creates a network interface: needs an administrator, and wintun.dll at ABYSS_WINTUN"]
+async fn windows_udp_roundtrip() {
+    use std::time::Duration;
+    use tokio::{net::UdpSocket, sync::mpsc, time::timeout};
+    let wait = Duration::from_secs(20);
+    let driver = std::env::current_exe().unwrap().with_file_name("wintun.dll");
+    std::fs::copy(std::env::var_os("ABYSS_WINTUN").unwrap(), driver).unwrap();
+    let routes = || {
+        let mut all = route_manager::RouteManager::new().unwrap().list().unwrap();
+        all.retain(|route| route.prefix() == 0);
+        all.len()
+    };
+    let present = || {
+        netdev::get_interfaces()
+            .iter()
+            .any(|card| card.name == "Abyss Mesh" || card.friendly_name.as_deref() == Some("Abyss Mesh"))
+    };
+    let defaults = routes();
+    let (a, b) = (Ipv4Addr::new(100, 70, 0, 1), Ipv4Addr::new(100, 70, 0, 2));
+    let previous = Ipv4Addr::new(100, 70, 0, 4);
+    let tun = MeshTun::open(previous, 1280).unwrap();
+    assert!(present());
+    let (tx, mut read) = mpsc::channel(64);
+    let (write, rx) = mpsc::channel(1);
+    let loopback = tokio::spawn(tun.clone().run(tx, rx));
+    tun.set_address(a).unwrap();
+    drop(tun);
+    // Windows first asks whether anybody else has the address.
+    let socket = timeout(wait, async {
+        loop {
+            match UdpSocket::bind((a, 0)).await {
+                Ok(socket) => return socket,
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(UdpSocket::bind((previous, 0)).await.is_err());
+    assert_eq!(routes(), defaults);
+    socket.send_to(b"test", (b, 6000)).await.unwrap();
+    // The system also looks for its own neighbors there.
+    let mut packet = timeout(wait, async {
+        loop {
+            let packet = read.recv().await.unwrap();
+            if packet[9] == 17 && packet[16..20] == b.octets() {
+                return packet;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(&packet[28..], b"test");
+    packet[12..16].copy_from_slice(&b.octets());
+    packet[16..20].copy_from_slice(&a.octets());
+    packet[20..24].rotate_left(2);
+    packet[26..28].fill(0);
+    write.send(packet).await.unwrap();
+    let mut answer = [0; 16];
+    let (n, from) = timeout(wait, socket.recv_from(&mut answer)).await.unwrap().unwrap();
+    assert_eq!((from.ip(), &answer[..n]), (b.into(), &b"test"[..]));
+    drop(write);
+    loopback.await.unwrap().unwrap();
+    timeout(wait, async {
+        while present() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the interface remained after the end");
+}
+
 #[cfg(target_os = "linux")]
 fn default_routes() -> Vec<String> {
     // /sys/class/net can show the parent namespace in an unshare -n test.

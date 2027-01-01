@@ -44,7 +44,18 @@ impl Network {
             network.primary_v6 = state.ipv6;
             return network;
         }
-        let Ok(iface) = netdev::get_default_interface() else {
+        // The default route leads into the tunnel of a selected exit.
+        #[cfg(windows)]
+        let iface = match abyss_core::uplink::current() {
+            Some(uplink) => uplink
+                .v4
+                .and_then(|card| netdev::get_interfaces().into_iter().find(|i| i.index == card.index))
+                .ok_or(()),
+            None => netdev::get_default_interface().map_err(drop),
+        };
+        #[cfg(not(windows))]
+        let iface = netdev::get_default_interface();
+        let Ok(iface) = iface else {
             return Self::default();
         };
         let router = iface.gateway.as_ref().and_then(|g| g.ipv4.first()).copied();

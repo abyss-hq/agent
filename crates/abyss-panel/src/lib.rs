@@ -13,7 +13,7 @@ use std::{
 
 use abyss_protocol::{DeviceCallRequest, DeviceCalls, DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::{Certificate, RequestBuilder, StatusCode, Url, header, redirect};
+use reqwest::{Certificate, RequestBuilder, StatusCode, Url, header};
 
 const PREFIX: &str = "/api/node/v1";
 const MAX_BODY: usize = 64 << 20;
@@ -166,7 +166,7 @@ impl HttpPolicy {
 #[derive(Clone)]
 pub struct Client {
     base: String,
-    http: reqwest::Client,
+    http: http::Http,
     ahead_ms: Arc<AtomicI64>,
 }
 
@@ -178,26 +178,19 @@ impl Client {
     /// A given CA bundle is the entire trust store for this panel.
     pub fn configured(url: &str, ca: Option<&[u8]>, policy: HttpPolicy) -> Result<Self, Error> {
         let base = policy.normalize(url)?;
-        let mut builder = reqwest::Client::builder()
-            .use_rustls_tls()
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(POST_TIMEOUT)
-            .min_tls_version(reqwest::tls::Version::TLS_1_2);
-        if let Some(pem) = ca {
-            let certs = Certificate::from_pem_bundle(pem).map_err(|_| Error::Tls)?;
-            if certs.is_empty() {
-                return Err(Error::Tls);
+        let roots = match ca {
+            Some(pem) => {
+                let certs = Certificate::from_pem_bundle(pem).map_err(|_| Error::Tls)?;
+                if certs.is_empty() {
+                    return Err(Error::Tls);
+                }
+                Some(certs)
             }
-            builder = builder.tls_built_in_root_certs(false);
-            for cert in certs {
-                builder = builder.add_root_certificate(cert);
-            }
-        }
+            None => None,
+        };
         Ok(Self {
             base,
-            http: builder.build().map_err(|_| Error::Tls)?,
+            http: http::Http::new(roots).map_err(|_| Error::Tls)?,
             ahead_ms: Arc::new(AtomicI64::new(i64::MIN)),
         })
     }
@@ -215,6 +208,7 @@ impl Client {
 
     fn post(&self, path: &str, body: Vec<u8>) -> RequestBuilder {
         self.http
+            .client()
             .post(format!("{}{PREFIX}/{path}", self.base))
             .header(header::CONTENT_TYPE, "application/json")
             .body(body)
@@ -223,6 +217,7 @@ impl Client {
     fn get(&self, path: &str, bearer: &str, after: Option<&str>) -> RequestBuilder {
         let mut request = self
             .http
+            .client()
             .get(format!("{}{PREFIX}/{path}", self.base))
             .bearer_auth(bearer)
             .timeout(POLL_TIMEOUT);
@@ -427,6 +422,7 @@ impl Client {
     pub async fn device_stopping(&self, bearer: &str) -> Result<(), Error> {
         let req = self
             .http
+            .client()
             .post(format!("{}{PREFIX}/devices/stopping", self.base))
             .header(header::CONTENT_LENGTH, 0)
             .bearer_auth(bearer)
@@ -443,5 +439,6 @@ enum Expected {
 
 mod credentials;
 mod enroll;
+mod http;
 pub use credentials::{Credentials, DeviceCredentials, JoinState, Wireguard};
 pub use enroll::{Code, DeviceInfo};

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
+    io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::pin,
     sync::{
@@ -27,7 +27,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-const PUBLIC: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)];
+pub(super) const PUBLIC: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)];
 const PUBLIC_V6: Ipv6Addr = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
 const ANSWER: Duration = Duration::from_secs(4);
 const AAAA: u16 = 28;
@@ -238,8 +238,23 @@ async fn write_frame(conn: &mut (impl AsyncWriteExt + Unpin), data: &[u8]) -> io
     conn.flush().await
 }
 
+/// The resolvers of the current network card, besides what Windows makes up
+/// for a card without any.
+#[cfg(windows)]
+fn upstream() -> Vec<IpAddr> {
+    let uplink = abyss_core::uplink::current().unwrap_or_default();
+    let cards = [uplink.v4.map(|card| card.index), uplink.v6.map(|card| card.index)];
+    netdev::get_interfaces()
+        .into_iter()
+        .filter(|card| cards.contains(&Some(card.index)))
+        .flat_map(|card| card.dns_servers)
+        .filter(|ip| !ip.is_loopback() && !matches!(ip, IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfec0))
+        .collect()
+}
+
 /// The resolvers of the current network. Local forwarders are skipped:
 /// their queries come back to our own listener.
+#[cfg(not(windows))]
 fn upstream() -> Vec<IpAddr> {
     [
         "/run/systemd/resolve/resolv.conf",
@@ -247,7 +262,7 @@ fn upstream() -> Vec<IpAddr> {
         "/etc/resolv.conf",
     ]
     .iter()
-    .filter_map(|path| fs::read_to_string(path).ok())
+    .filter_map(|path| std::fs::read_to_string(path).ok())
     .map(|text| {
         text.lines()
             .filter_map(|line| line.trim().strip_prefix("nameserver")?.trim().parse().ok())
@@ -260,15 +275,9 @@ fn upstream() -> Vec<IpAddr> {
 
 /// Ask the local network, for a name that the agent needs itself.
 async fn directly(packet: &[u8]) -> Option<Vec<u8>> {
-    for server in upstream() {
+    for server in tokio::task::spawn_blocking(upstream).await.ok()? {
         let ask = async {
-            let any: IpAddr = if server.is_ipv4() {
-                Ipv4Addr::UNSPECIFIED.into()
-            } else {
-                Ipv6Addr::UNSPECIFIED.into()
-            };
-            let socket = UdpSocket::bind((any, 0)).await?;
-            socket.connect((server, 53)).await?;
+            let socket = abyss_core::uplink::udp((server, 53).into()).await?;
             socket.send(packet).await?;
             let mut buf = vec![0; 65535];
             loop {

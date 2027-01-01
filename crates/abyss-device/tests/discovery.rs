@@ -10,6 +10,7 @@ use abyss_wire::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::atomic::{AtomicU16, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -59,10 +60,12 @@ impl Link {
     async fn with_ports(relay: IpAddr, addr: Ipv4Addr, count: u16) -> Self {
         let mut map = fixture();
         let mut watches = Vec::new();
+        // Systems give out higher ports, on Windows one after the other.
+        static NEXT: AtomicU16 = AtomicU16::new(30_000);
         for _ in 0..50 {
-            let s = UdpSocket::bind((relay, 0)).await.unwrap();
-            let port = s.local_addr().unwrap().port();
-            let Some(last) = port.checked_add(count - 1) else {
+            let port = NEXT.fetch_add(count, Ordering::Relaxed);
+            let last = port + count - 1;
+            let Ok(s) = UdpSocket::bind((relay, port)).await else {
                 continue;
             };
             watches = vec![s];
@@ -321,12 +324,13 @@ fn response(to: &Offer, address: SocketAddr, step: i8) -> Offer {
 // Reserve every possible prediction and spacer. Otherwise a probe can
 // reach another test's ephemeral port, with the same fixture identity.
 async fn counting_peer(step: u16) -> (SocketAddr, Vec<UdpSocket>, Vec<UdpSocket>) {
+    // Systems give out higher ports, on Windows one after the other.
+    static NEXT: AtomicU16 = AtomicU16::new(20_000);
     'retry: for _ in 0..50 {
-        let first = UdpSocket::bind((LOCAL, 0)).await.unwrap();
-        let port = first.local_addr().unwrap().port();
-        if !(3000..64000).contains(&port) {
+        let port = NEXT.fetch_add(100, Ordering::Relaxed);
+        let Ok(first) = UdpSocket::bind((LOCAL, port)).await else {
             continue;
-        }
+        };
         let observed = port - step;
         let mut targets = vec![first];
         let mut spacers = Vec::new();

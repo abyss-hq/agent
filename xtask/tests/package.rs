@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io};
-use xtask::{native_name, package, target_name};
+use xtask::{native_name, package, target_name, wintun};
 
 #[test]
 fn only_supported_release_targets_get_installer_names() -> io::Result<()> {
@@ -14,7 +14,9 @@ fn only_supported_release_targets_get_installer_names() -> io::Result<()> {
             format!("abyssd-linux-{suffix}")
         );
     }
+    assert_eq!(target_name("x86_64-pc-windows-msvc")?, "abyssd-windows-amd64.exe");
     for other in [
+        "aarch64-pc-windows-msvc",
         "x86_64-unknown-linux-gnu",
         "../aarch64-apple-darwin",
         "i686-unknown-linux-musl",
@@ -50,6 +52,7 @@ fn native_and_existing_platforms_share_a_reproducible_manifest() -> io::Result<(
     assert_eq!(fs::read_to_string(dir.join("SHA256SUMS"))?, expected);
     assert_eq!(fs::read_to_string(dir.join(&name))?, "v2");
     assert!(package(&source, &dir, "../abyssd").is_err());
+    assert!(wintun(&source, &dir).is_err());
     Ok(())
 }
 
@@ -75,6 +78,29 @@ fn the_installed_executable_can_run_during_repackaging() -> io::Result<()> {
         assert!(shell.args(["-c", start]).arg(dir.join(&name)).status()?.success());
         writer.join().unwrap()
     })
+}
+
+#[test]
+fn installer_for_windows_can_be_personalized_by_the_panel() {
+    let script = include_str!("../../deploy/install.ps1");
+    for line in [
+        "$panel = '__ABYSS_URL__'",
+        "$source = 'https://github.com/abyss-hq/agent/releases/latest/download'",
+    ] {
+        assert_eq!(script.lines().filter(|l| l.trim_start() == line).count(), 1);
+        let name = line.split_once(" = ").unwrap().0;
+        assert_eq!(
+            script
+                .lines()
+                .filter(|l| l.trim_start().starts_with(&format!("{name} = ")))
+                .count(),
+            1
+        );
+    }
+    // Old versions of PowerShell guess the encoding of a download.
+    assert!(script.is_ascii());
+    assert!(script.contains(xtask::WINTUN) && script.contains("abyssd-windows-amd64.exe"));
+    assert!(script.trim_end().ends_with("} @PSBoundParameters"));
 }
 
 #[test]

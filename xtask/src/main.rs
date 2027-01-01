@@ -58,7 +58,9 @@ fn package(target: Option<&str>, debug: bool) -> io::Result<()> {
     } else {
         cargo(&build)?;
     }
-    let binary = out.join(if debug { "debug" } else { "release" }).join("abyssd");
+    let binary = out
+        .join(if debug { "debug" } else { "release" })
+        .join(if name.ends_with(".exe") { "abyssd.exe" } else { "abyssd" });
     xtask::package(&binary, &root.join("dist/agent"), &name)?;
     println!("dist/agent/{name}\ndist/agent/SHA256SUMS");
     Ok(())
@@ -71,6 +73,12 @@ fn main() -> io::Result<()> {
         ["package"] => package(None, false),
         ["package", "--debug"] => package(None, true),
         ["package", "--target", target] => package(Some(target), false),
+        ["wintun", file] => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            xtask::wintun(Path::new(file), &root.join("dist/agent"))?;
+            println!("dist/agent/{}\ndist/agent/SHA256SUMS", xtask::WINTUN);
+            Ok(())
+        }
         ["check"] => {
             cargo(&["fmt", "--all", "--", "--check"])?;
             cargo(&[
@@ -110,12 +118,13 @@ fn main() -> io::Result<()> {
                 "cargo xtask check     Format check, Clippy, tests and daemon build\n\
                  cargo xtask interop   Run stock Xray and optional sing-box loopback tests\n\
                  cargo xtask package [--debug]   Build for the current host in dist/agent\n\
-                 cargo xtask package --target TRIPLE   Build for Linux musl or macOS"
+                 cargo xtask package --target TRIPLE   Build for Linux musl, macOS or Windows\n\
+                 cargo xtask wintun FILE   Add wintun.dll to dist/agent for computers with Windows"
             );
             Ok(())
         }
         _ => Err(io::Error::other(
-            "usage: cargo xtask check|interop|package [--debug | --target TRIPLE]",
+            "usage: cargo xtask check|interop|package [--debug | --target TRIPLE]|wintun FILE",
         )),
     }
 }

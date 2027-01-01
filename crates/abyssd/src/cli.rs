@@ -1,6 +1,6 @@
 //! Human-readable commands and the agent side of the local API.
 //! Machine-readable output is independent of terminal styling.
-use crate::exit::Handle;
+use crate::{exit::Handle, settings::CONFIG_NAME};
 use abyss_core::StateDir;
 use abyss_device::DeviceHandle;
 use abyss_panel::{Credentials, DeviceCredentials};
@@ -71,15 +71,22 @@ const LONG: Examples = &[
     ),
 ];
 
-const NOTES: &str = "The service reads /etc/abyssd/config.toml when present.
+const NOTES: &str = if cfg!(windows) {
+    r"The service reads C:\ProgramData\Abyss\config.toml when present.
+To join, import exits or recover, open the terminal as administrator.
+Without a command the agent runs as the registered computer.
+A key on the command line is visible to other processes, join - is not."
+} else {
+    "The service reads /etc/abyssd/config.toml when present.
 Without a command the agent runs as the registered machine or computer.
-A key on the command line is visible to other processes, join - is not.";
+A key on the command line is visible to other processes, join - is not."
+};
 
 /// Commands with what they are for, under the name that the program was
 /// called by: the installer links it as `abyss`.
 fn examples(groups: Examples, notes: &str) -> StyledStr {
     let called = std::env::args_os().next().map(PathBuf::from);
-    let name = match called.as_deref().and_then(|path| path.file_name()) {
+    let name = match called.as_deref().and_then(|path| path.file_stem()) {
         Some(name) if name == "abyss" => "abyss",
         _ => "abyssd",
     };
@@ -87,6 +94,10 @@ fn examples(groups: Examples, notes: &str) -> StyledStr {
     for (title, commands) in groups {
         text += &format!("{DIM}{title}:{DIM:#}\n");
         for (command, purpose) in *commands {
+            // Windows has no units, and the installer updates the agent there.
+            if cfg!(windows) && (command.starts_with("unit") || command.starts_with("upgrade")) {
+                continue;
+            }
             text += &format!("  {name} {command:<26}  {DIM}# {purpose}{DIM:#}\n");
         }
         text.push('\n');
@@ -106,8 +117,7 @@ pub struct Options {
     /// Enable debug logging for the agent
     #[arg(short = 'v', long, global = true)]
     pub verbose: bool,
-    /// Read this TOML file instead of /etc/abyssd/config.toml
-    #[arg(short = 'c', long, global = true, value_name = "FILE")]
+    #[arg(short = 'c', long, global = true, value_name = "FILE", help = format!("Read this TOML file instead of {CONFIG_NAME}"))]
     pub config: Option<PathBuf>,
     /// Override the private state directory (0700)
     #[arg(long, global = true, hide_short_help = true, value_name = "DIR")]
@@ -159,7 +169,7 @@ pub enum Command {
         hostname: Option<String>,
     },
     /// Print the systemd unit or the launchd job of the service
-    #[command(display_order = 7)]
+    #[command(display_order = 7, hide = cfg!(windows))]
     Unit {
         /// Request permission to create the Mesh interface on this computer
         #[arg(long)]
@@ -174,7 +184,7 @@ pub enum Command {
     /// Show what the agent does
     #[command(display_order = 2)]
     Status {
-        /// Query another Unix socket
+        /// Query another Unix socket or Windows pipe
         #[arg(short = 's', long, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         socket: Option<String>,
         /// List served devices and traffic counters
@@ -215,7 +225,7 @@ pub enum Command {
     Exit {
         #[command(subcommand)]
         action: ExitAction,
-        /// Control another Unix socket
+        /// Control another Unix socket or Windows pipe
         #[arg(short = 's', long, global = true, value_name = "SOCKET", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         socket: Option<String>,
     },
@@ -224,11 +234,18 @@ pub enum Command {
     /// Downloads the official release from GitHub and verifies its checksum.
     /// The service restarts briefly. Registration and settings are preserved.
     /// In a terminal, installation asks for sudo if needed.
-    #[command(visible_alias = "update", display_order = 9)]
+    #[command(visible_alias = "update", display_order = 9, hide = cfg!(windows))]
     Upgrade {
         /// Check for a newer release without downloading the binary or restarting
         #[arg(long)]
         check: bool,
+    },
+    /// Run or register the Windows service, for the installer
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Service {
+        #[command(subcommand)]
+        action: Option<ServiceAction>,
     },
     /// Print completions for the shell
     #[command(display_order = 10)]
@@ -259,6 +276,52 @@ pub enum ExitAction {
     /// Block the internet before the network starts, if an exit is selected
     #[command(hide = true)]
     Protect,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Subcommand)]
+pub enum ServiceAction {
+    /// Register this executable or update an earlier registration
+    Install,
+    /// Start the service and check that it stays
+    Start,
+    /// End the service and wait for it
+    Stop,
+    /// Remove the registration
+    Remove,
+}
+
+#[cfg(windows)]
+pub const ELEVATE: &str = "Run this in a terminal that was opened as administrator";
+
+/// On Windows a terminal of everybody can look, and that of an administrator
+/// can also choose an exit, as in the desktop application.
+async fn connect(socket: &std::path::Path) -> Result<abyss_ipc::Client> {
+    let client = abyss_ipc::Client::at(socket)?;
+    #[cfg(windows)]
+    if socket == std::path::Path::new(abyss_ipc::DEFAULT_SOCKET)
+        && client.health().await == Err(abyss_ipc::Error::Denied)
+    {
+        return Ok(abyss_ipc::Client::at(abyss_ipc::DESKTOP_SOCKET)?);
+    }
+    Ok(client)
+}
+
+#[cfg(windows)]
+pub fn service(action: ServiceAction) -> Result<()> {
+    use abyss_win::service;
+    anyhow::ensure!(abyss_win::acl::elevated(), ELEVATE);
+    match action {
+        ServiceAction::Install => service::install().context("Cannot register the service abyssd"),
+        ServiceAction::Start => service::start().with_context(|| {
+            format!(
+                "The service abyssd did not start. See {}",
+                crate::settings::log().display()
+            )
+        }),
+        ServiceAction::Stop => service::stop().context("Cannot stop the service abyssd"),
+        ServiceAction::Remove => service::remove().context("Cannot remove the service abyssd"),
+    }
 }
 
 impl Options {
@@ -441,7 +504,6 @@ impl RuntimeStatus {
         }
     }
 
-    #[cfg(unix)]
     async fn refresh_node(&self) {
         if self.node_requests.receiver_count() == 0 {
             return;
@@ -537,9 +599,7 @@ mod prompt;
 pub use exit::exit;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktop;
-#[cfg(unix)]
 mod endpoint;
-#[cfg(unix)]
 pub use endpoint::Server;
 mod join;
 pub use join::{join, join_key};
@@ -655,6 +715,8 @@ pub fn functions(state: &StateDir, action: Option<&crate::functions::Change>) ->
 pub fn unit(device: bool, guard: bool) -> Result<()> {
     let unit = if guard {
         include_str!("../../../deploy/abyssd-guard.service").to_owned()
+    } else if cfg!(windows) {
+        bail!("Windows has no file for a service. The installer registers it")
     } else if cfg!(target_os = "macos") {
         include_str!("../../../deploy/io.abyssd.daemon.plist").to_owned()
     } else {

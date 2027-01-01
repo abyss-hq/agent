@@ -8,7 +8,14 @@ use abyss_panel::{Client, Credentials, DeviceCredentials, JoinState, Wireguard};
 use anyhow::{Context, Result, ensure};
 use std::io::{self, BufRead, Read};
 
-const RESTART: &str = if cfg!(target_os = "macos") {
+const REMOVE: &str = if cfg!(windows) {
+    "install.ps1 -Uninstall -Purge"
+} else {
+    "install.sh --uninstall --purge"
+};
+const RESTART: &str = if cfg!(windows) {
+    "Restart-Service abyssd"
+} else if cfg!(target_os = "macos") {
     "sudo launchctl kickstart -k system/io.abyssd.daemon"
 } else {
     "sudo systemctl restart abyssd"
@@ -29,7 +36,7 @@ fn stdin_key() -> Result<String> {
 fn refuse_device(state: &StateDir) -> Result<()> {
     ensure!(
         DeviceCredentials::load(state).is_err(),
-        "this computer is joined as a device of a private network; remove that first: install.sh --uninstall --purge"
+        "this computer is joined as a device of a private network; remove that first: {REMOVE}"
     );
     Ok(())
 }
@@ -78,7 +85,7 @@ pub async fn join(
     if device {
         ensure!(
             old_machine.is_none(),
-            "this computer is joined as a server; remove that first: install.sh --uninstall --purge"
+            "this computer is joined as a server; remove that first: {REMOVE}"
         );
     } else {
         refuse_device(state)?;
