@@ -73,6 +73,7 @@ async fn conditional_https_lists() -> Result<()> {
             listen: "127.0.0.1".parse()?,
             edge_port: 443,
             lab_private: false,
+            monitor: false,
             acme_directory: None,
             status: Default::default(),
         },

@@ -147,6 +147,8 @@ service even if the panel is offline.
   Sum bytes across all exit listeners per device and entrance. Count each online device once across those listeners.
   `edge` says until when the certificate of each host holds, or why there is none. `block_lists` says of each list in the
   rules how many names it has, when it was loaded, and why the last attempt failed. Which names were asked for is never sent.
+  `monitor` says how busy the machine is: processors, memory, the disk of `/` and the bytes on its interfaces. It covers the
+  `seconds` since the last one. An agent leaves it out on a personal computer until its owner allows it.
   The last report of a process that is told to end has `stopping: true`: the panel shows the node as stopped at once and does
   not wait for it to fall silent. It is sent even if there is nothing else to say. A move to another node is no stop.
 - `POST /links`, for an edge: `{v, host, path, method, client, headers}` → `{status, headers, body}`, which the

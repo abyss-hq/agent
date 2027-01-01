@@ -8,12 +8,13 @@ mod tls;
 
 use crate::{control::Runtime, keys, lists::Lists};
 use abyss_core::StateDir;
+use abyss_monitor::Monitor;
 use abyss_node::{
     edge::{EdgeConfig, EdgeService},
     forwarder::{ForwardConfig, Forwarder, Protocol},
 };
 use abyss_panel::{Client, Credentials};
-use abyss_protocol::{self as api, Report, ReportProfile, ReportRole, Snapshot, SnapshotNode};
+use abyss_protocol::{self as api, Report, ReportMonitor, ReportProfile, ReportRole, Snapshot, SnapshotNode};
 use abyss_proxy::{
     self as proxy, Access, Accounts, Egress, Hysteria, Listener, Reality, RelayHandler, Server, Transport, decode_key,
     public_key,
@@ -24,12 +25,18 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, SocketAddr},
     sync::Arc,
+    time::Duration,
 };
+
+/// Reports come once a minute, and at once when something changes.
+const SHORTEST_SAMPLE: Duration = Duration::from_secs(10);
 
 pub struct Options {
     pub listen: IpAddr,
     pub edge_port: u16,
     pub lab_private: bool,
+    /// Report how busy the machine is.
+    pub monitor: bool,
     pub acme_directory: Option<String>,
     pub status: crate::cli::RuntimeStatus,
 }
@@ -139,6 +146,7 @@ impl Active {
 pub struct Manager {
     state: StateDir,
     opts: Options,
+    monitor: Option<Monitor>,
     panel: Option<Client>,
     assigned: Option<String>,
     identity: Option<Credentials>,
@@ -175,6 +183,7 @@ impl Manager {
         };
         Ok(Self {
             identity,
+            monitor: opts.monitor.then(|| Monitor::new(SHORTEST_SAMPLE)).flatten(),
             totals: Default::default(),
             applied: false,
             reported: Default::default(),
@@ -408,6 +417,10 @@ impl Runtime for Manager {
         }
         self.update_status();
         result
+    }
+
+    fn monitor(&mut self) -> Option<ReportMonitor> {
+        self.monitor.as_mut()?.sample()
     }
 
     fn status(&self) -> Option<crate::cli::RuntimeStatus> {

@@ -99,6 +99,7 @@
           "maxItems": 8
         },
         "host": { "$ref": "#/$defs/NodeReportHost" },
+        "monitor": { "$ref": "#/$defs/NodeReportMonitor" },
         "stopping": {
           "description": "The agent ends with this report, the last one of its `boot_id`. Absent from every other report. Nobody says it for an agent that was killed or lost its connection.",
           "const": true
@@ -272,6 +273,55 @@
           "x-go-type": "int"
         },
         "memory": { "description": "Total memory in bytes.", "$ref": "#/$defs/ByteCount" }
+      }
+    },
+    "NodeReportMonitor": {
+      "description": "How busy the machine is, whatever its roles: also without a node. Absent from an agent that does not know it, from a device whose owner does not share it, and from a report that follows another one at once: the next one then covers this time as well. What is absent inside could not be read.",
+      "x-go-name": "ReportMonitor",
+      "type": "object",
+      "required": ["seconds", "cpu", "load", "memory"],
+      "properties": {
+        "seconds": {
+          "description": "The time that `cpu` and `network` cover, up to `to`. After a lost connection it is longer than the interval of the reports.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "cpu": {
+          "description": "The average use of all processors in tenths of a percent.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "load": {
+          "description": "The load average of the last minute, times 100. Compare it with the processors of `host`.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "memory": { "description": "Without caches, which give way to programs.", "$ref": "#/$defs/NodeReportSpace" },
+        "swap": { "description": "Absent without any.", "$ref": "#/$defs/NodeReportSpace" },
+        "disk": { "description": "The file system of `/`, as full as it is for programs without root.", "$ref": "#/$defs/NodeReportSpace" },
+        "network": { "$ref": "#/$defs/NodeReportNetwork" },
+        "booted": { "description": "When the machine was started.", "$ref": "common.schema.json#/$defs/UnixSeconds" }
+      }
+    },
+    "NodeReportSpace": {
+      "description": "Bytes in use and bytes there are. `used` is never more than `total`.",
+      "type": "object",
+      "required": ["used", "total"],
+      "properties": {
+        "used": { "$ref": "#/$defs/ByteCount" },
+        "total": { "$ref": "#/$defs/ByteCount" }
+      }
+    },
+    "NodeReportNetwork": {
+      "description": "Bytes of the whole machine in `seconds`, on the interfaces that lead out of it: a tunnel, a bridge or a container does not count again.",
+      "type": "object",
+      "required": ["received", "sent"],
+      "properties": {
+        "received": { "$ref": "#/$defs/ByteCount" },
+        "sent": { "$ref": "#/$defs/ByteCount" }
       }
     },
     "NodeReportLog": {

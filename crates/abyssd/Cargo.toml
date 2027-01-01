@@ -17,6 +17,7 @@ abyss-ipc = { path = "../abyss-ipc", features = ["server"] }
 abyss-core = { path = "../abyss-core" }
 abyss-protocol = { path = "../abyss-protocol" }
 abyss-panel = { path = "../abyss-panel" }
+abyss-monitor = { path = "../abyss-monitor" }
 abyss-device = { path = "../abyss-device" }
 abyss-portmap = { path = "../abyss-portmap" }
 abyss-node = { path = "../abyss-node" }

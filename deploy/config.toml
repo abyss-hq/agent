@@ -22,6 +22,10 @@ log_level = "info"
 # Let clients reach private addresses behind this machine. Not on a public server.
 allow_private_destinations = false
 
+# Tell the panel how busy this machine is: processors, memory, disk and network.
+# A server of the network does by default, a personal computer does not.
+#monitor = true
+
 [panel]
 # Trust only this PEM bundle instead of the system's certificates.
 #ca_file = "/etc/abyssd/panel-ca.pem"
