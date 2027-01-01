@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Abyss node API v1: the join of a device",
-  "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON.",
+  "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON. Joined devices exchange calls at `/api/node/v1/devices/calls`.",
   "$defs": {
     "DeviceMeshRequest": {
       "description": "The WireGuard public key for the network device that authenticated the request. The device identifier comes from the credential.",
@@ -91,6 +91,37 @@
         "id": { "$ref": "common.schema.json#/$defs/NetworkId" },
         "name": { "type": "string", "minLength": 1, "maxLength": 64 }
       }
+    },
+    "DeviceCallRequest": {
+      "description": "A call for one other device of the network, for when no relay can carry it. The body is at most 4 KiB. `to` has to be a peer in the map of the sender.",
+      "type": "object",
+      "required": ["to", "call"],
+      "properties": {
+        "to": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "call": { "$ref": "#/$defs/DeviceCallString" }
+      }
+    },
+    "DeviceCalls": {
+      "description": "The calls that came for the device since it last asked, oldest first. The same call may come twice: the receiver knows it by its counter.",
+      "type": "object",
+      "required": ["calls"],
+      "properties": {
+        "calls": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/DeviceCall" } }
+      }
+    },
+    "DeviceCall": {
+      "description": "`from` is the device whose bearer the call came with.",
+      "type": "object",
+      "required": ["from", "call"],
+      "properties": {
+        "from": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "call": { "$ref": "#/$defs/DeviceCallString" }
+      }
+    },
+    "DeviceCallString": {
+      "description": "One sealed probe of 80 to 304 bytes in unpadded base64url. Only the two devices have its keys: the backend neither reads nor keeps it.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{107,406}$"
     },
     "DeviceJoinCodeString": {
       "description": "The code of a device: `abyss-dd1-<43 base64url characters of 32 random bytes>`. A secret of the agent that asked for it; it is shown to nobody. Only `/devices/token` takes it.",

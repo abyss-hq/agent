@@ -249,10 +249,7 @@ impl Watch {
     /// Sequential allocation advances once a single peer starts punching.
     pub fn take_view(&mut self, now: Instant) -> Option<View> {
         if self.addr.is_none() {
-            return Some(View {
-                blind: true,
-                ..View::default()
-            });
+            return Some(View::blind());
         }
         let (view, at) = self.view?;
         if self.used || now.saturating_duration_since(at) >= FRESH {
@@ -314,6 +311,13 @@ pub(super) struct Target {
 }
 
 impl View {
+    /// No Relay that could look.
+    pub fn blind() -> Self {
+        Self {
+            blind: true,
+            ..Self::default()
+        }
+    }
     fn measured(seen: &[(SocketAddr, u32, Duration)], local: &Local) -> Self {
         let Some(&(last, _, _)) = seen.last() else {
             return Self::default();

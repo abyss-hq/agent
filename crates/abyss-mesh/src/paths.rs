@@ -113,6 +113,12 @@ impl Paths {
     pub fn offline(&mut self, path: Path) {
         self.down(path, Instant::now(), "peer-gone");
     }
+    /// The Relay is connected, but said last that the peer is not.
+    pub fn gone(&self, id: u8) -> bool {
+        self.metrics
+            .get(&Path::Relay(id))
+            .is_some_and(|m| m.down_reason == Some("peer-gone"))
+    }
     pub fn peer_lost(&mut self, now: Instant) {
         if let Some(path) = self.learned() {
             self.down(path, now, "peer-lost");

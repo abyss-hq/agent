@@ -86,10 +86,13 @@ pub fn peer_status(peer: &PeerInfo, relays: &[RelayInfo]) -> Value {
         "delay_ms":if usable {peer.delay.as_secs_f64()*1000.0} else {0.0},
     });
     if !usable {
-        out["reason"] = if relays.is_empty() {
-            json!("no relay in this network yet")
-        } else {
+        // Without a Relay only the direct path is left, so say how it goes.
+        out["reason"] = if !relays.is_empty() {
             json!("no path")
+        } else if let Some(reason) = direct_reason(peer) {
+            json!(reason)
+        } else {
+            json!("no direct path and no relay in this network yet")
         };
     } else if let Some(relay) = relay {
         out["relay"] = json!(relay.name);
@@ -216,7 +219,7 @@ impl Report {
         if let Some(current) = &runtime.map {
             name = &current.this.name;
             address = &current.this.ipv4;
-            if let Some(handle) = &runtime.handle
+            if let Some(handle) = runtime.handle()
                 && let Ok(details) = handle.details().await
             {
                 let router = &details.router;

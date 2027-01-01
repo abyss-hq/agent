@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use abyss_protocol::{DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot};
+use abyss_protocol::{DeviceCallRequest, DeviceCalls, DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Certificate, RequestBuilder, StatusCode, Url, header, redirect};
 
@@ -20,6 +20,8 @@ const MAX_BODY: usize = 64 << 20;
 const POST_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_TIMEOUT: Duration = Duration::from_secs(40);
 const STOPPING_TIMEOUT: Duration = Duration::from_secs(2);
+const CALL_TIMEOUT: Duration = Duration::from_secs(4);
+const CALL_WAIT: &str = "25";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -389,6 +391,35 @@ impl Client {
         let req = self.get("devices/map", bearer, after).query(&[("version", version)]);
         let bytes = self.send(req, Expected::Poll, MAX_BODY).await?;
         Ok(bytes.map(|data| DeviceMapAnswer::decode(&data)).transpose()?)
+    }
+
+    /// The sealed calls of other devices. Without waiting this tells whether
+    /// the panel carries calls at all, as an older one answers 404.
+    pub async fn device_calls(&self, bearer: &str, wait: bool) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        let mut req = self.get("devices/calls", bearer, None);
+        if wait {
+            req = req.query(&[("wait", CALL_WAIT)]);
+        }
+        let Some(data) = self.send(req, Expected::Poll, 64 << 10).await? else {
+            return Ok(Vec::new());
+        };
+        let calls = DeviceCalls::decode(&data)?.calls.into_iter();
+        Ok(calls
+            .filter_map(|c| Some((c.from, URL_SAFE_NO_PAD.decode(c.call).ok()?)))
+            .collect())
+    }
+
+    /// A call that is late is of no use: the other attempt is over by then.
+    pub async fn device_call(&self, bearer: &str, to: &str, sealed: &[u8]) -> Result<(), Error> {
+        let call = DeviceCallRequest {
+            to: to.to_owned(),
+            call: URL_SAFE_NO_PAD.encode(sealed),
+        };
+        let req = self
+            .post("devices/calls", call.encode()?)
+            .bearer_auth(bearer)
+            .timeout(CALL_TIMEOUT);
+        self.send(req, Expected::Report, 0).await.map(drop)
     }
 
     /// A courtesy at the end of the process. Any answer will do, as an older

@@ -16,7 +16,7 @@ use abyss_wire::{
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fmt::Write as _,
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
@@ -30,6 +30,9 @@ use tokio::{
 use zeroize::Zeroizing;
 
 type Datagram = (SocketAddr, Vec<u8>);
+
+/// Packets for each peer that wait for a direct path to open.
+const HELD: usize = 16;
 
 fn monotonic() -> Instant {
     tokio::time::Instant::now().into_std()
@@ -87,7 +90,17 @@ enum Command {
     Status(oneshot::Sender<Status>),
     Details(oneshot::Sender<Details>),
     Mapped(Option<SocketAddr>),
+    Panel(bool),
+    Call(Call),
     NetworkChanged(oneshot::Sender<()>),
+}
+
+/// A sealed CALL that the panel takes to a device, or has brought from one.
+/// Only the key of that peer opens it.
+pub struct Call {
+    /// The id of the other device in the signed map.
+    pub peer: String,
+    pub sealed: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -188,11 +201,23 @@ pub struct RelayInfo {
 }
 
 impl DeviceHandle {
-    /// A successful registration can follow a router restart even when the
-    /// local addresses did not change. The mapper consumes at most one
-    /// pending notification while a gateway request is in progress.
-    pub async fn relay_ready(&self) {
+    /// A Relay has registered us, or the panel carries our CALLs. This can
+    /// follow a router restart even when the local addresses did not change.
+    /// The mapper consumes at most one pending notification while a gateway
+    /// request is in progress.
+    pub async fn ready(&self) {
         self.ready.notified().await;
+    }
+
+    /// Whether the panel takes CALLs right now. Without this a device that
+    /// has no Relay does not look for its peers.
+    pub async fn set_panel(&self, carries: bool) -> Result<()> {
+        self.send(Command::Panel(carries)).await
+    }
+
+    /// Hand over what another device sent through the panel.
+    pub async fn call(&self, call: Call) -> Result<()> {
+        self.send(Command::Call(call)).await
     }
 
     async fn send(&self, command: Command) -> Result<()> {
@@ -244,6 +269,9 @@ struct Remote {
     // Only the latest encrypted initiation. Removing the peer, replacing
     // its AWG session or expiring the map drops it with the session.
     pending_init: Option<PendingInit>,
+    // Encrypted packets without a way to the peer, while the panel can still
+    // open one. There is no other queue for them once a session exists.
+    held: VecDeque<(Instant, Vec<u8>)>,
 }
 
 // Only a handshake is retained. Application data remains in WireGuard's
@@ -251,12 +279,52 @@ struct Remote {
 // replacement of a stream on the same path.
 struct PendingInit {
     at: Instant,
+    // Goes before the payload on UDP. Relays do not get it.
+    preamble: Vec<Vec<u8>>,
     payload: Vec<u8>,
     tried: Vec<u8>,
     waiting: Option<(u8, u64)>,
 }
 
 impl Remote {
+    /// What a direct path that has just opened takes along.
+    fn release(&mut self, now: Instant) -> Vec<Vec<u8>> {
+        let path = self.peer.paths.selected(now).map(|s| s.path);
+        let fresh = |at: Instant| now.saturating_duration_since(at) < REKEY_TIMEOUT;
+        let mut out = Vec::new();
+        if self.peer.awaiting_handshake()
+            && let Some(init) = self.pending_init.take_if(|init| init.waiting.is_none())
+            && fresh(init.at)
+        {
+            out.extend(init.preamble);
+            out.push(init.payload);
+            if let Some(path) = path {
+                self.peer.paths.initiation(path, now);
+            }
+        }
+        out.extend(self.held.drain(..).filter(|&(at, _)| fresh(at)).map(|(_, b)| b));
+        if let Some(path) = path {
+            for _ in &out {
+                self.peer.paths.transmitted(path);
+            }
+        }
+        out
+    }
+
+    /// A restarted peer can use its Relay or the panel before it has learned
+    /// our UDP address again. Retire the old direct route even when the last
+    /// CALL was too recent to accept a new one.
+    fn notice_restart(&mut self, previous: Option<u64>, now: Instant) {
+        if previous.is_some()
+            && self.peer.replay.epoch() > previous
+            && self.peer.paths.learned().is_some()
+            && self.peer.paths.direct_up()
+        {
+            self.peer.paths.peer_lost(now);
+            self.discovery.restarted(now);
+        }
+    }
+
     fn retry_init(&mut self, key: Key, lanes: &HashMap<u8, Lane>, now: Instant, bind: &mut BindStats) {
         let Some(init) = &mut self.pending_init else { return };
         if !self.peer.awaiting_handshake() || now.saturating_duration_since(init.at) >= REKEY_TIMEOUT {
@@ -318,6 +386,11 @@ pub struct Device {
     watches: HashMap<u8, rendezvous::Watch>,
     handle: DeviceHandle,
     commands: mpsc::Receiver<Command>,
+    outbox: Option<mpsc::Sender<Call>>,
+    // The panel takes what goes into the outbox.
+    panel: bool,
+    // Since when no Relay has been connected.
+    alone: Option<Instant>,
     relays: watch::Sender<Vec<lane::Slot>>,
     network: network::Local,
     probe_budget: abyss_wire::probe::ProbeBudget,
@@ -357,6 +430,9 @@ impl Device {
             watches: HashMap::new(),
             handle,
             commands,
+            outbox: None,
+            panel: false,
+            alone: Some(now),
             relays,
             network: network::Local::default(),
             probe_budget: abyss_wire::probe::ProbeBudget::default(),
@@ -374,6 +450,10 @@ impl Device {
     }
     pub fn handle(&self) -> DeviceHandle {
         self.handle.clone()
+    }
+    /// Where the CALLs for peers go that no Relay can reach.
+    pub fn call_through(&mut self, outbox: mpsc::Sender<Call>) {
+        self.outbox = Some(outbox);
     }
     pub fn ipv4(&self) -> Ipv4Addr {
         self.local
@@ -506,6 +586,7 @@ impl Device {
                         discovery: discovery::Discovery::default(),
                         last_kick: None,
                         pending_init: None,
+                        held: VecDeque::new(),
                     },
                 );
             }
@@ -516,6 +597,7 @@ impl Device {
             if local != self.local || ip != remote.peer.ipv4() {
                 remote.peer.set_addresses(local, ip);
             }
+            remote.held.clear();
             remote.peer.set_rules(rules);
             for old in &self.map.relays {
                 if !map.relays.iter().any(|r| lane::equivalent(old, r)) {
@@ -741,6 +823,18 @@ impl Device {
                     }
                 }
             }
+            Command::Panel(carries) => {
+                let carries = carries && self.outbox.is_some();
+                if carries && !self.panel {
+                    self.handle.ready.notify_one();
+                }
+                self.panel = carries;
+            }
+            Command::Call(call) => {
+                if !self.ended && self.panel {
+                    self.panel_call(&call);
+                }
+            }
             Command::NetworkChanged(done) => {
                 sockets.rebind_v6();
                 self.refresh_network(sockets.local());
@@ -778,6 +872,8 @@ impl Device {
                     for (&key, p) in &mut self.peers {
                         if returned {
                             p.discovery.reconnected(now);
+                        } else {
+                            p.discovery.observed();
                         }
                         p.peer.paths.enable(Path::Relay(relay.path));
                         // Idle peers skip probing. They still need an initial
@@ -921,6 +1017,11 @@ impl Device {
             }
             false
         });
+        self.alone = if self.lanes.is_empty() {
+            self.alone.or(Some(now))
+        } else {
+            None
+        };
         let mut pending = vec![];
         for (&key, p) in &mut self.peers {
             if !p.peer.paths.sleeping() && p.peer.paths.poll_due(now) {
@@ -928,6 +1029,13 @@ impl Device {
                 p.peer.paths.observe_wg(now, traffic.sent, traffic.last_handshake);
             }
             p.retry_init(key, &self.lanes, now, &mut self.bind);
+            while p
+                .held
+                .pop_front_if(|(at, _)| now.saturating_duration_since(*at) >= REKEY_TIMEOUT)
+                .is_some()
+            {
+                self.status.dropped += 1;
+            }
             let output = p.peer.tick(now);
             if !output.is_empty() {
                 pending.push((key, output));
@@ -983,17 +1091,8 @@ impl Device {
             }
             Ok(Some(message)) => {
                 self.bind.probes_in += 1;
-                // A restarted peer can use its Relay before it has learned
-                // our UDP address again. Retire the old direct route even
-                // when the last CALL was too recent to accept a new one.
-                if matches!(path, Path::Relay(_))
-                    && previous.is_some()
-                    && remote.peer.replay.epoch() > previous
-                    && remote.peer.paths.learned().is_some()
-                    && remote.peer.paths.direct_up()
-                {
-                    remote.peer.paths.peer_lost(now);
-                    remote.discovery.restarted(now);
+                if matches!(path, Path::Relay(_)) {
+                    remote.notice_restart(previous, now);
                 }
                 self.message(key, path, lane, message);
                 return;
@@ -1028,10 +1127,16 @@ impl Device {
         // Keep a preamble and its handshake on the same path. Pure receive
         // batches don't need to choose an outbound path at all.
         let preferred = if output.iter().any(|item| !matches!(item, Output::Tunnel(_))) {
-            self.peers.get_mut(&key).unwrap().peer.paths.select(monotonic())
+            let paths = &mut self.peers.get_mut(&key).unwrap().peer.paths;
+            // A Relay without the peer only throws the packets away. Keep
+            // them while the panel can still open a direct path.
+            paths
+                .select(monotonic())
+                .filter(|p| !(self.panel && matches!(p, Path::Relay(id) if paths.gone(*id))))
         } else {
             None
         };
+        let mut preamble = Vec::new();
         for item in output {
             match item {
                 Output::Tunnel(b) => {
@@ -1048,6 +1153,7 @@ impl Device {
                         self.udp.push((addr, b));
                     }
                     Some(Path::Relay(_)) => self.bind.stripped_obf += 1,
+                    None if self.panel => preamble.push(b),
                     None => self.bind.lane_drops += 1,
                 },
                 Output::Network(b) => {
@@ -1062,6 +1168,7 @@ impl Device {
                         if unavailable {
                             p.pending_init = Some(PendingInit {
                                 at: monotonic(),
+                                preamble: std::mem::take(&mut preamble),
                                 payload: b,
                                 tried: Vec::new(),
                                 waiting: None,
@@ -1071,8 +1178,9 @@ impl Device {
                             continue;
                         }
                         p.pending_init = match preferred {
-                            Some(Path::Relay(id)) if self.map.relays.len() > 1 => Some(PendingInit {
+                            Some(Path::Relay(id)) if self.map.relays.len() > 1 || self.panel => Some(PendingInit {
                                 at: monotonic(),
+                                preamble: Vec::new(),
                                 payload: b.clone(),
                                 tried: vec![id],
                                 waiting: Some((id, self.lanes[&id].id)),
@@ -1106,6 +1214,13 @@ impl Device {
                                 p.retry_init(key, &self.lanes, monotonic(), &mut self.bind);
                             }
                         }
+                    } else if self.panel {
+                        let held = &mut self.peers.get_mut(&key).unwrap().held;
+                        if held.len() == HELD {
+                            held.pop_front();
+                            self.status.dropped += 1;
+                        }
+                        held.push_back((monotonic(), b));
                     } else {
                         self.status.dropped += 1;
                         self.bind.lane_drops += 1;

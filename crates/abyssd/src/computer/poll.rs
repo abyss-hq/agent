@@ -1,13 +1,16 @@
 //! Polling, cache recovery and retry timing for one registered computer.
 use super::{
-    Client, DeviceCredentials, DeviceMapAnswer, REFRESH_AFTER, Runtime, StateDir, VERSION, VerifiedMap, Wireguard, now,
-    report::Report,
+    Call, Client, DeviceCredentials, DeviceMapAnswer, REFRESH_AFTER, Runtime, StateDir, VERSION, VerifiedMap,
+    Wireguard, calls, now, report::Report,
 };
 use abyss_panel::Error as PanelError;
 use abyss_protocol::{Error as MapError, MapIdentity};
 use anyhow::Result;
 use std::{future::Future, time::Duration};
-use tokio::time::{Instant, MissedTickBehavior, sleep_until};
+use tokio::{
+    sync::mpsc,
+    time::{Instant, MissedTickBehavior, sleep_until},
+};
 
 const GAP: Duration = Duration::from_secs(1);
 const REFUSED: Duration = Duration::from_secs(10);
@@ -89,16 +92,16 @@ impl Maps {
     }
 }
 
-struct Session<'a> {
+pub(super) struct Session<'a> {
     state: &'a StateDir,
-    client: Client,
+    pub client: Client,
     credentials: DeviceCredentials,
     identity: MapIdentity,
     key: Wireguard,
 }
 
 impl Session<'_> {
-    fn bearer(&self) -> Result<String, PanelError> {
+    pub fn bearer(&self) -> Result<String, PanelError> {
         let current = DeviceCredentials::load(self.state)?;
         if !current.same_identity(&self.credentials)
             || Wireguard::load(self.state)?.public_key() != self.identity.public_key
@@ -131,6 +134,7 @@ pub(super) async fn run(
     state: &StateDir,
     client: Client,
     credentials: DeviceCredentials,
+    outbox: mpsc::Receiver<Call>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let key = Wireguard::load(state)?;
@@ -142,6 +146,15 @@ pub(super) async fn run(
         identity,
         key,
     };
+    let devices = runtime.handle.subscribe();
+    tokio::select! {
+        result = maps(runtime, &session, stop) => result,
+        never = calls::run(&session, outbox, devices) => match never {},
+    }
+}
+
+async fn maps(runtime: &mut Runtime, session: &Session<'_>, stop: impl Future<Output = ()>) -> Result<()> {
+    let state = session.state;
     let mut requests = runtime.status.mesh_requests();
     let mut maps = Maps::default();
     maps.load(state, &session.identity, runtime, &session.key).await;

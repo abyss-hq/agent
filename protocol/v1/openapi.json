@@ -289,6 +289,54 @@
         }
       }
     },
+    "/devices/calls": {
+      "post": {
+        "operationId": "postDeviceCall",
+        "summary": "Pass a call on to another device",
+        "description": "For a device that has no relay, or whose relays do not know the other one. The backend hands the call to the other device's `GET`, or drops it after a few seconds: `204` does not say that it arrived. It carries calls only, never traffic. A panel that does not know this yet answers `404`.",
+        "security": [{ "deviceBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceCallRequest" } } }
+        },
+        "responses": {
+          "204": { "description": "Taken." },
+          "400": { "description": "Malformed request." },
+          "401": { "description": "The bearer is void." },
+          "403": { "description": "`to` is no peer in the map of this device, or the device was removed." },
+          "413": { "description": "Body exceeds 4 KiB." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      },
+      "get": {
+        "operationId": "getDeviceCalls",
+        "summary": "The calls for a device, by long-poll",
+        "description": "Without `wait` the backend answers at once: the device learns with it that the panel carries calls. With `wait` it answers as soon as there is a call, and `204` when none came for that long.",
+        "security": [{ "deviceBearer": [] }],
+        "parameters": [
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "description": "For how many seconds the backend may hold the request.",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 25 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The calls that came since the device last asked.",
+            "content": { "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceCalls" } } }
+          },
+          "204": { "description": "No call, or the backend is draining." },
+          "400": { "description": "`wait` is not a number from 1 to 25." },
+          "401": { "description": "The bearer is void." },
+          "403": { "description": "The device was removed." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
     "/devices/mesh": {
       "post": {
         "operationId": "joinNetworkMesh",

@@ -840,6 +840,53 @@ async fn panel_clock_only_tracks_valid_http_dates_across_clones() {
 }
 
 #[tokio::test]
+async fn calls_go_to_a_named_device_and_come_from_one() {
+    let (from, sealed) = ("0f0aa2a5-8a3f-4d55-9f5e-9d9a3c1f4b21", vec![7; 96]);
+    let text = URL_SAFE_NO_PAD.encode(&sealed);
+    let calls = json!({"calls":[{"from":from,"call":text}]}).to_string();
+    let (url, server) = mock(vec![
+        reply(204, ""),
+        reply(200, &calls),
+        reply(204, ""),
+        reply(200, r#"{"calls":[{"from":"somebody","call":"x"}]}"#),
+        reply(404, ""),
+    ])
+    .await;
+    let panel = Client::new(&url).unwrap();
+    assert!(panel.device_calls("bearer", false).await.unwrap().is_empty());
+    assert_eq!(
+        panel.device_calls("bearer", true).await.unwrap(),
+        [(from.to_owned(), sealed.clone())]
+    );
+    panel.device_call("bearer", from, &sealed).await.unwrap();
+    assert!(panel.device_calls("bearer", true).await.is_err());
+    let older = panel.device_calls("bearer", false).await.unwrap_err();
+    assert_eq!(older.status(), Some(404));
+    // Neither is sent: the panel would only refuse it.
+    assert!(panel.device_call("bearer", "somebody", &sealed).await.is_err());
+    assert!(panel.device_call("bearer", from, &[7; 400]).await.is_err());
+    let requests = server.await.unwrap();
+    let lines: Vec<_> = requests.iter().map(|r| &*r.line).collect();
+    let path = "/base/api/node/v1/devices/calls";
+    assert_eq!(
+        lines,
+        [
+            format!("GET {path} HTTP/1.1"),
+            format!("GET {path}?wait=25 HTTP/1.1"),
+            format!("POST {path} HTTP/1.1"),
+            format!("GET {path}?wait=25 HTTP/1.1"),
+            format!("GET {path} HTTP/1.1"),
+        ]
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.authorization.as_deref() == Some("Bearer bearer"))
+    );
+    assert_eq!(requests[2].body, json!({"to":from,"call":text}));
+}
+
+#[tokio::test]
 async fn a_stopping_device_says_so_without_a_body_and_takes_any_answer() {
     let statuses = [204, 401, 404, 503];
     let (url, task) = mock(statuses.map(|status| reply(status, "")).into()).await;

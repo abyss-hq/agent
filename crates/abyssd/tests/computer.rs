@@ -205,7 +205,14 @@ async fn status_reports_only_usable_paths_and_explains_a_missing_direct_route() 
     pair.relay.shutdown();
     pair.server.shutdown().await;
     let summary = computer::peer_status;
-    assert_eq!(summary(&p, &[])["reason"], "no relay in this network yet");
+    // Without a Relay the direct path is all there is.
+    assert_eq!(summary(&p, &[])["reason"], "asleep");
+    let asleep = std::mem::take(&mut p.direct);
+    assert_eq!(
+        summary(&p, &[])["reason"],
+        "no direct path and no relay in this network yet"
+    );
+    p.direct = asleep;
     assert_eq!(summary(&p, &relays)["reason"], "asleep");
     p.name = "desktop".into();
     p.delay = Duration::from_millis(64);
@@ -316,15 +323,23 @@ impl Panel {
     }
 
     async fn receive(&self, line: &str) -> Result<(TcpStream, String)> {
-        let (mut conn, _) = self.listener.accept().await?;
-        let mut header = Vec::new();
-        while !header.ends_with(b"\r\n\r\n") {
-            header.push(conn.read_u8().await?);
-            assert!(header.len() < 16384);
+        loop {
+            let (mut conn, _) = self.listener.accept().await?;
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                header.push(conn.read_u8().await?);
+                assert!(header.len() < 16384);
+            }
+            let header = String::from_utf8(header)?;
+            // A running tunnel asks for calls. This panel is an older one.
+            if !line.contains("/devices/calls") && header.starts_with("GET /api/node/v1/devices/calls ") {
+                conn.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await?;
+                continue;
+            }
+            assert!(header.starts_with(line), "{line}");
+            return Ok((conn, header));
         }
-        let header = String::from_utf8(header)?;
-        assert!(header.starts_with(line), "{line}");
-        Ok((conn, header))
     }
 
     /// Nobody has connected since the last request.

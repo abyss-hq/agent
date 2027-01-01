@@ -33,10 +33,11 @@ impl PortMap {
 }
 
 async fn run(device: DeviceHandle, port: NonZeroU16, mut stop: oneshot::Receiver<()>) {
-    // Do not ask the gateway until the first authenticated registration.
+    // Do not ask the gateway until a Relay has registered this computer or
+    // the panel has answered it.
     tokio::select! {
         _ = &mut stop => return,
-        _ = device.relay_ready() => {}
+        _ = device.ready() => {}
     }
     let mut network = observe();
     let mut lease: Option<Lease> = None;
@@ -45,10 +46,10 @@ async fn run(device: DeviceHandle, port: NonZeroU16, mut stop: oneshot::Receiver
     loop {
         let router = network.borrow().router();
         let update = async {
-            // While the router is busy another ready lane can queue one
+            // While the router is busy another registration can queue one
             // more check, but cannot interrupt an in-flight renewal.
             tokio::select! {
-                _ = device.relay_ready() => {}
+                _ = device.ready() => {}
                 _ = sleep_until(next) => {}
             }
             if let Some(current) = &mut lease {

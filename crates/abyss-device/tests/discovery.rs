@@ -805,14 +805,10 @@ async fn authenticated_registrations_queue_only_one_pending_gateway_check() {
             sleep(Duration::from_millis(20)).await;
         }
         lane.reconnect().await;
-        lane.handle.relay_ready().await;
-        assert!(
-            timeout(Duration::from_millis(100), lane.handle.relay_ready())
-                .await
-                .is_err()
-        );
+        lane.handle.ready().await;
+        assert!(timeout(Duration::from_millis(100), lane.handle.ready()).await.is_err());
         lane.reconnect().await;
-        lane.handle.relay_ready().await;
+        lane.handle.ready().await;
     })
     .await
     .unwrap();

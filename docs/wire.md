@@ -283,6 +283,10 @@ Two devices behind routers can reach each other when both send at the same time:
 the other side for answers. For that each has to tell the other where it is and when it begins. It does so with a
 **call**, a probe over the relay. The relay cannot tell it from data.
 
+Devices without a relay in common send the same sealed call through the [panel](../protocol/v1/README.md#devices-of-a-mesh),
+with path 0. The panel learns who calls whom and when, and nothing of what is in it. Nobody has looked at the address of the
+sender then: router and round trip are 0, and there is no address of kind 1 or 5.
+
 | Offset in the tail | Field                                                                                                  |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
 | 0                  | attempt `u64`, random, not 0: whoever brings it in a ping gets an answer from the sender               |

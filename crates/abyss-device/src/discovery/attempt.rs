@@ -1,6 +1,6 @@
 //! Candidate discovery and socket ownership are separate phases. Neither a
 //! PING nor a single PONG authorizes payload traffic to a new address.
-use super::{Duration, Instant, Message, SocketAddr, Target, View};
+use super::{BLIND, Duration, Instant, Message, SocketAddr, Target, Via, View};
 use crate::network::Local;
 use abyss_wire::probe::{Kind, Offer};
 use gcra::{GcraState, RateLimit};
@@ -36,7 +36,7 @@ pub(super) struct Attempt {
     pub started: Instant,
     pub round: usize,
     pub replies: u8,
-    pub crossed: Option<(Instant, Offer)>,
+    pub crossed: Option<(Instant, Via, Offer)>,
     pub step: bool,
     pub unlikely: bool,
     pub outdated: bool,
@@ -79,7 +79,7 @@ impl Attempt {
     /// A peer is sending ordinary PINGs to a recently authenticated source
     /// even though the last confirmation of our own attempt was lost.
     pub fn resume(addr: SocketAddr, now: Instant) -> Self {
-        let mut a = Self::new(0, View::default(), now);
+        let mut a = Self::new(BLIND, View::default(), now);
         a.answer = 1;
         a.heard.push(addr);
         a.round = 3;

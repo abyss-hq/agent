@@ -13,6 +13,8 @@ On a Linux server, an administrator can enable any combination of three function
   Behind an HTTPS server it can take VLESS over WebSocket.
 * **Relay** has two independent services. **Connect Mesh computers** helps computers
   find a direct UDP path and carries their encrypted packets when they need it.
+  Without one the panel can introduce two computers if one of them accepts UDP
+  from outside.
   **Traffic forwarding** accepts connections for a selected Exit node or another
   Relay's Mesh service in the same network. Enable either service or both.
 * **Edge** serves subscription links over HTTPS on the network owner's domains.

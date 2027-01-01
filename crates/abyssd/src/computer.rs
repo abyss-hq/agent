@@ -1,12 +1,13 @@
 //! Device mode. Only signed, identity-bound manifests can change the live
 //! mesh. A stale response never advances the revision we poll with.
+mod calls;
 mod poll;
 mod portmap;
 mod report;
 mod tun;
 use crate::VERSION;
 use abyss_core::{StateDir, now};
-use abyss_device::{Device, DeviceHandle, MTU};
+use abyss_device::{Call, Device, DeviceHandle, MTU};
 use abyss_panel::{Client, DeviceCredentials, Wireguard};
 use abyss_protocol::{DeviceMap, DeviceMapAnswer, DeviceMapRelay, VerifiedMap};
 use abyss_proxy::Carrier;
@@ -14,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use std::{collections::HashMap, future::Future, net::Ipv4Addr, num::NonZeroU16, sync::Arc, time::Duration};
 use tokio::{
     net::UdpSocket,
-    sync::mpsc,
+    sync::{mpsc, watch},
     task::{AbortHandle, JoinSet},
     time::Instant,
 };
@@ -62,7 +63,6 @@ async fn reconnect(handle: DeviceHandle, path: u8) {
         .await;
 }
 
-#[derive(Default)]
 struct Runtime {
     status: crate::cli::RuntimeStatus,
     interface: String,
@@ -74,13 +74,37 @@ struct Runtime {
     // The last signed map is independent of the TUN lifetime. A failed
     // bind must never keep an older set of permissions in force.
     map: Option<Box<DeviceMap>>,
-    handle: Option<DeviceHandle>,
+    handle: watch::Sender<Option<DeviceHandle>>,
+    // CALLs of whichever device is running, on their way to the panel.
+    outbox: mpsc::Sender<Call>,
     ended: bool,
     retry: Option<Instant>,
     tunnel_error: Option<&'static str>,
 }
 
 impl Runtime {
+    fn new(status: crate::cli::RuntimeStatus, outbox: mpsc::Sender<Call>) -> Self {
+        Self {
+            status,
+            interface: String::new(),
+            tun: None,
+            io: JoinSet::new(),
+            connections: JoinSet::new(),
+            paths: HashMap::new(),
+            portmap: None,
+            map: None,
+            handle: watch::Sender::new(None),
+            outbox,
+            ended: false,
+            retry: None,
+            tunnel_error: None,
+        }
+    }
+
+    fn handle(&self) -> Option<DeviceHandle> {
+        self.handle.borrow().clone()
+    }
+
     async fn stop_connections(&mut self) {
         self.paths.clear();
         self.connections.shutdown().await;
@@ -94,7 +118,7 @@ impl Runtime {
         if let Some(exit) = self.status.exit() {
             exit.set_mesh(None);
         }
-        self.handle.take();
+        self.handle.send_replace(None);
         self.tun.take();
         self.interface.clear();
         self.io.shutdown().await;
@@ -102,7 +126,8 @@ impl Runtime {
     }
 
     async fn open(&mut self, key: &Wireguard, map: &DeviceMap) -> Result<DeviceHandle> {
-        let device = Device::new(key.private_key, map)?;
+        let mut device = Device::new(key.private_key, map)?;
+        device.call_through(self.outbox.clone());
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, key.listen_port))
             .await
             .context("bind Mesh UDP socket")?;
@@ -158,23 +183,28 @@ impl Runtime {
             let relays = map.relays.iter().filter_map(DeviceMapRelay::websocket);
             exit.add_names(entrances.chain(relays.map(|(host, ..)| host)));
         }
-        if let Some(handle) = &self.handle
+        let mut running = self.handle();
+        if let Some(handle) = &running
             && self.update(handle, &map).await.is_err()
         {
             self.stop().await;
+            running = None;
         }
-        if self.handle.is_none() {
-            match self.open(key, &map).await {
-                Ok(handle) => self.handle = Some(handle),
+        let handle = match running {
+            Some(handle) => handle,
+            None => match self.open(key, &map).await {
+                Ok(handle) => {
+                    self.handle.send_replace(Some(handle.clone()));
+                    handle
+                }
                 Err(_) => {
                     self.map = Some(map);
                     self.failed("Cannot start the Mesh tunnel");
                     return;
                 }
-            }
-        }
+            },
+        };
         self.tunnel_error = None;
-        let handle = self.handle.as_ref().expect("opened above");
         if self.portmap.is_none()
             && let Some(port) = NonZeroU16::new(key.listen_port)
         {
@@ -263,11 +293,9 @@ pub async fn run(
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     ensure!(client.url() == credentials.url, "device belongs to a different panel");
-    let mut runtime = Runtime {
-        status,
-        ..Runtime::default()
-    };
-    let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), stop).await;
+    let (outbox, calls) = mpsc::channel(64);
+    let mut runtime = Runtime::new(status, outbox);
+    let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), calls, stop).await;
     let farewell = async {
         // Only a stop from outside ends the loop without an error.
         if result.is_ok() {

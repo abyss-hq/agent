@@ -1,4 +1,5 @@
-//! Relay-assisted path discovery. Only a fresh authenticated offer that names
+//! Path discovery with the help of a Relay or, without one, of the panel.
+//! Only a fresh authenticated offer that names
 //! an eligible address can cause a direct probe. Candidate addresses carry
 //! no user data until two independent replies arrive from that exact socket.
 mod attempt;
@@ -26,6 +27,32 @@ const MAX_ACCEPTED: usize = 4;
 const KEEP: Duration = Duration::from_secs(10);
 const CROSS_WAIT: Duration = Duration::from_millis(300);
 const BACKOFF: [u64; 3] = [65, 180, 600];
+/// A Relay normally connects sooner, and then also sees our address.
+const RELAY_GRACE: Duration = Duration::from_secs(3);
+/// In place of the path of the Relay that looks for us. Theirs start at 2.
+const BLIND: u8 = 0;
+
+/// What carries a CALL. The panel passes them on between devices that have
+/// no Relay in common. It never carries anything else, so it is no Path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Via {
+    Relay(u8),
+    Panel,
+}
+impl Via {
+    fn number(self) -> u8 {
+        match self {
+            Self::Relay(id) => id,
+            Self::Panel => BLIND,
+        }
+    }
+    fn up(self, lanes: &HashMap<u8, Lane>, panel: bool) -> bool {
+        match self {
+            Self::Relay(id) => lanes.contains_key(&id),
+            Self::Panel => panel,
+        }
+    }
+}
 
 fn call_rounds(uptime: Duration) -> [u64; 4] {
     if uptime < NEW_CALL_INTERVAL {
@@ -45,7 +72,9 @@ fn peer_limit() -> RateLimit {
 #[derive(Default)]
 pub(super) struct Discovery {
     looking: Option<u8>,
-    waiting: Option<(Instant, Offer)>,
+    waiting: Option<(Instant, Via, Offer)>,
+    // The last attempt had no Relay to look at our address.
+    blind: bool,
     forget_at: Option<Instant>,
     lost_at: Option<Instant>,
     reason: Option<&'static str>,
@@ -192,6 +221,13 @@ impl Discovery {
         self.attempt = None;
     }
 
+    /// An attempt without any Relay says little once there is one.
+    pub fn observed(&mut self) {
+        if std::mem::take(&mut self.blind) {
+            self.mapping_changed();
+        }
+    }
+
     pub fn reconnected(&mut self, now: Instant) {
         // The NAT can have changed even if our local address did not.
         // Keep proven routes, their probes and the per-peer rate limit.
@@ -255,11 +291,13 @@ impl Device {
                 }
             }
             if !eligible
-                || discovery.looking.is_some_and(|id| !self.lanes.contains_key(&id))
+                || discovery
+                    .looking
+                    .is_some_and(|id| id != BLIND && !self.lanes.contains_key(&id))
                 || discovery
                     .waiting
                     .as_ref()
-                    .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(4))
+                    .is_some_and(|(at, ..)| now.saturating_duration_since(*at) >= Duration::from_secs(4))
             {
                 discovery.cancel();
             } else if discovery.attempt.as_ref().is_some_and(|a| a.expired(now)) {
@@ -296,7 +334,14 @@ impl Device {
             }
         }
         let mut packets = Vec::new();
+        let mut calls = Vec::new();
         let mut active = self.active_attempts();
+        // A lost Relay usually comes back at once, and it knows our address.
+        let alone = self.panel
+            && (self.map.relays.is_empty()
+                || self
+                    .alone
+                    .is_some_and(|at| now.saturating_duration_since(at) >= RELAY_GRACE));
         for (&key, p) in &mut self.peers {
             let discovery = &mut p.discovery;
             if p.peer.paths.sleeping() {
@@ -331,7 +376,7 @@ impl Device {
                 && active < MAX_ACTIVE
                 && discovery.next_call.is_none_or(|t| now >= t)
                 && !paths.direct_up()
-                && let Some(relay) = observer(paths, &self.lanes, &self.watches, now)
+                && let Some(relay) = observer(paths, &self.lanes, &self.watches, now).or(alone.then_some(BLIND))
                 && discovery.may_attempt(now)
             {
                 discovery.looking = Some(relay);
@@ -343,25 +388,37 @@ impl Device {
                 if counting.contains(&relay) {
                     continue;
                 }
-                let lane = self.lanes.get_mut(&relay).unwrap();
-                let watch = self.watches.get_mut(&relay).unwrap();
-                let Some(view) = watch.take_view(now) else {
-                    watch.begin(now, lane);
-                    watch.step(now, self.started, s4, lane, &self.network, &mut self.udp);
-                    continue;
+                let view = if relay == BLIND {
+                    View::blind()
+                } else {
+                    let lane = self.lanes.get_mut(&relay).unwrap();
+                    let watch = self.watches.get_mut(&relay).unwrap();
+                    let Some(view) = watch.take_view(now) else {
+                        watch.begin(now, lane);
+                        watch.step(now, self.started, s4, lane, &self.network, &mut self.udp);
+                        continue;
+                    };
+                    view
                 };
                 discovery.looking = None;
+                discovery.blind = relay == BLIND;
                 if view.counts() {
                     counting.insert(relay);
                 }
                 let mut a = Attempt::new(relay, view, now);
-                if let Some((_, offer)) = discovery.waiting.take() {
+                if let Some((_, via, offer)) = discovery.waiting.take() {
                     let lower = public_key_less(&self.map.this.key, key);
                     a.begin(&offer, &self.network, lower, now + a.view.turn_delay(&offer));
                     a.replies = 1;
-                    let call = a.view.call(relay, a.local, a.answer, &self.network);
+                    // Back the way it came. Our Relay may not know the peer.
+                    let via = if via.up(&self.lanes, self.panel) {
+                        via
+                    } else {
+                        Via::Relay(relay)
+                    };
+                    let call = a.view.call(via.number(), a.local, a.answer, &self.network);
                     if let Ok(b) = p.peer.probes.seal(s4, &call) {
-                        packets.push((key, Path::Relay(relay), b))
+                        calls.push((key, via, b))
                     }
                 }
                 if view.closed(&self.network) {
@@ -376,14 +433,17 @@ impl Device {
                 continue;
             };
             if attempt.answer == 0 {
-                let Some(relay) = paths.best_relay(now, |id| self.lanes.contains_key(&id)) else {
+                let Some(mut via) = carrier(paths, &self.lanes, self.panel, now) else {
                     continue;
                 };
                 let age = now.saturating_duration_since(attempt.started);
-                if let Some((at, offer)) = attempt.crossed.as_ref()
+                if let Some((at, from, offer)) = attempt.crossed.as_ref()
                     && now.saturating_duration_since(*at) >= CROSS_WAIT
                 {
                     let offer = offer.clone();
+                    if from.up(&self.lanes, self.panel) {
+                        via = *from;
+                    }
                     attempt.begin(&offer, &self.network, true, now + attempt.view.turn_delay(&offer));
                     attempt.replies += 1;
                 } else if call_rounds(attempt.started.saturating_duration_since(self.started))
@@ -394,9 +454,11 @@ impl Device {
                 } else {
                     continue;
                 }
-                let call = attempt.view.call(relay, attempt.local, attempt.answer, &self.network);
+                let call = attempt
+                    .view
+                    .call(via.number(), attempt.local, attempt.answer, &self.network);
                 if let Ok(b) = p.peer.probes.seal(s4, &call) {
-                    packets.push((key, Path::Relay(relay), b));
+                    calls.push((key, via, b));
                 }
                 continue;
             }
@@ -414,6 +476,56 @@ impl Device {
         }
         for (key, path, b) in packets {
             self.send(key, path, 0, b);
+        }
+        for (key, via, b) in calls {
+            self.send_call(key, via, 0, b);
+        }
+    }
+
+    fn send_call(&mut self, key: Key, via: Via, lane: u8, sealed: Vec<u8>) {
+        match via {
+            Via::Relay(id) => {
+                self.send(key, Path::Relay(id), lane, sealed);
+            }
+            Via::Panel => {
+                let peer = self
+                    .map
+                    .peers
+                    .iter()
+                    .find(|p| super::key(&p.key).is_ok_and(|k| k == key));
+                // A full queue drops it. The attempt repeats its CALL.
+                if let (Some(outbox), Some(peer)) = (&self.outbox, peer) {
+                    let _ = outbox.try_send(super::Call {
+                        peer: peer.id.clone(),
+                        sealed,
+                    });
+                }
+            }
+        }
+    }
+
+    /// The panel only says who sent it. The seal has to prove that too.
+    pub(super) fn panel_call(&mut self, call: &super::Call) {
+        let now = monotonic();
+        let s4 = self.config.s4();
+        let sender = self.map.peers.iter().find(|p| p.id == call.peer);
+        let Some(key) = sender.and_then(|p| super::key(&p.key).ok()) else {
+            return;
+        };
+        let Some(remote) = self.peers.get_mut(&key) else { return };
+        if !self.probe_budget.allow(1, now) {
+            return;
+        }
+        let previous = remote.peer.replay.epoch();
+        let message = remote.peer.probes.open(s4, &call.sealed, &mut remote.peer.replay, now);
+        let Ok(Some(message)) = message else {
+            self.bind.probes_bad += 1;
+            return;
+        };
+        self.bind.probes_in += 1;
+        remote.notice_restart(previous, now);
+        if let Kind::Call(offer) = message.kind {
+            self.called(key, Via::Panel, 0, offer);
         }
     }
 
@@ -502,6 +614,10 @@ impl Device {
                     discovery.forget_at = None;
                     discovery.reason = None;
                     discovery.next_call = None;
+                    if p.peer.paths.select(now) == Some(path) {
+                        let waiting = p.release(now);
+                        self.udp.extend(waiting.into_iter().map(|b| (addr, b)));
+                    }
                 } else if !punch
                     && p.peer
                         .paths
@@ -584,86 +700,114 @@ impl Device {
                 m.silence_ms = rx_age_ms(&p.peer, now);
             }
             Kind::Call(offer) => {
-                let Path::Relay(path) = path else { return };
-                if unix().as_secs().abs_diff(u64::from(offer.at)) > 120 || !p.peer.may_disclose_address(now) {
-                    return;
+                if let Path::Relay(id) = path {
+                    self.called(key, Via::Relay(id), lane, offer);
                 }
-                let lower = public_key_less(&self.map.this.key, key);
-                if offer.answers != 0 {
-                    let Some(a) = &mut discovery.attempt else {
-                        return;
-                    };
-                    // The peer may choose a different authenticated relay.
-                    if a.local != offer.answers || a.answer != 0 || a.expired(now) {
-                        return;
-                    }
-                    a.begin(&offer, &self.network, lower, now);
-                    return;
-                }
-                // The same CALL can arrive in several independently sealed
-                // frames, even after a direct path was confirmed. Only the
-                // original active attempt can repeat an answer to that ID.
-                if discovery.last_call.is_some_and(|(id, _)| id == offer.attempt) {
-                    let Some(a) = discovery.attempt.as_mut() else {
-                        return;
-                    };
-                    if a.answer != offer.attempt || a.replies >= 8 || a.expired(now) {
-                        return;
-                    }
-                    a.replies += 1;
-                    m = a.view.call(path, a.local, a.answer, &self.network);
-                } else {
-                    if discovery.recent_call(now)
-                        || (discovery.failures >= 2
-                            && discovery.next_call.is_some_and(|t| now < t)
-                            && !(discovery.apart && View::accepts_inbound(&offer)))
-                    {
-                        return;
-                    }
-                    if let Some(a) = discovery.attempt.as_mut() {
-                        if a.answer != 0 || a.expired(now) {
-                            return;
-                        }
-                        if lower {
-                            // Retain the local call briefly, but answer the
-                            // crossed offer if our own answer never arrives.
-                            discovery.last_call = Some((offer.attempt, now));
-                            a.crossed = Some((now, offer));
-                            return;
-                        }
-                    } else {
-                        if p.peer.paths.direct_up() && p.peer.paths.learned().is_some() {
-                            p.peer.paths.peer_lost(now);
-                            discovery.lost(now);
-                        }
-                        if !discovery.active() && (active >= MAX_ACTIVE || !discovery.may_attempt(now)) {
-                            return;
-                        }
-                        let Some(relay) = observer(&p.peer.paths, &self.lanes, &self.watches, now) else {
-                            return;
-                        };
-                        p.peer.paths.called(now);
-                        discovery.next_call = None;
-                        discovery.last_call = Some((offer.attempt, now));
-                        discovery.apart = false;
-                        discovery.waiting = Some((now, offer));
-                        discovery.looking.get_or_insert(relay);
-                        return;
-                    }
-                    discovery.last_call = Some((offer.attempt, now));
-                    discovery.apart = false;
-                    let attempt = discovery.attempt.as_mut().unwrap();
-                    attempt.begin(&offer, &self.network, lower, now + attempt.view.turn_delay(&offer));
-                    attempt.replies = 1;
-                    m = attempt.view.call(path, attempt.local, attempt.answer, &self.network);
-                }
+                return;
             }
         }
         if let Ok(b) = p.peer.probes.seal(s4, &m) {
             self.send(key, path, lane, b);
         }
     }
+
+    fn called(&mut self, key: Key, via: Via, lane: u8, offer: Offer) {
+        let now = monotonic();
+        let s4 = self.config.s4();
+        let active = self.active_attempts();
+        let p = self.peers.get_mut(&key).unwrap();
+        let discovery = &mut p.discovery;
+        if unix().as_secs().abs_diff(u64::from(offer.at)) > 120 || !p.peer.may_disclose_address(now) {
+            return;
+        }
+        let lower = public_key_less(&self.map.this.key, key);
+        if offer.answers != 0 {
+            let Some(a) = &mut discovery.attempt else {
+                return;
+            };
+            // The peer may choose a different authenticated relay.
+            if a.local != offer.answers || a.answer != 0 || a.expired(now) {
+                return;
+            }
+            a.begin(&offer, &self.network, lower, now);
+            return;
+        }
+        // The same CALL can arrive in several independently sealed
+        // frames, even after a direct path was confirmed. Only the
+        // original active attempt can repeat an answer to that ID.
+        let m = if discovery.last_call.is_some_and(|(id, _)| id == offer.attempt) {
+            let Some(a) = discovery.attempt.as_mut() else {
+                return;
+            };
+            if a.answer != offer.attempt || a.replies >= 8 || a.expired(now) {
+                return;
+            }
+            a.replies += 1;
+            a.view.call(via.number(), a.local, a.answer, &self.network)
+        } else {
+            if discovery.recent_call(now)
+                || (discovery.failures >= 2
+                    && discovery.next_call.is_some_and(|t| now < t)
+                    && !(discovery.apart && View::accepts_inbound(&offer)))
+            {
+                return;
+            }
+            if let Some(a) = discovery.attempt.as_mut() {
+                if a.answer != 0 || a.expired(now) {
+                    return;
+                }
+                if lower {
+                    // Retain the local call briefly, but answer the
+                    // crossed offer if our own answer never arrives.
+                    discovery.last_call = Some((offer.attempt, now));
+                    a.crossed = Some((now, via, offer));
+                    return;
+                }
+            } else {
+                if p.peer.paths.direct_up() && p.peer.paths.learned().is_some() {
+                    p.peer.paths.peer_lost(now);
+                    discovery.lost(now);
+                }
+                if !discovery.active() && (active >= MAX_ACTIVE || !discovery.may_attempt(now)) {
+                    return;
+                }
+                // The peer waits for an answer, so do not wait for a Relay.
+                let blind = (via == Via::Panel).then_some(BLIND);
+                let Some(relay) = observer(&p.peer.paths, &self.lanes, &self.watches, now).or(blind) else {
+                    return;
+                };
+                p.peer.paths.called(now);
+                discovery.next_call = None;
+                discovery.last_call = Some((offer.attempt, now));
+                discovery.apart = false;
+                discovery.waiting = Some((now, via, offer));
+                discovery.looking.get_or_insert(relay);
+                return;
+            }
+            discovery.last_call = Some((offer.attempt, now));
+            discovery.apart = false;
+            let attempt = discovery.attempt.as_mut().unwrap();
+            attempt.begin(&offer, &self.network, lower, now + attempt.view.turn_delay(&offer));
+            attempt.replies = 1;
+            attempt
+                .view
+                .call(via.number(), attempt.local, attempt.answer, &self.network)
+        };
+        if let Ok(b) = p.peer.probes.seal(s4, &m) {
+            self.send_call(key, via, lane, b);
+        }
+    }
 }
+/// The Relay that is most likely to know the peer. Without one the panel, for
+/// which every CALL is a request and which learns who calls whom.
+fn carrier(paths: &Paths, lanes: &HashMap<u8, Lane>, panel: bool, now: Instant) -> Option<Via> {
+    paths
+        .best_relay(now, |id| lanes.contains_key(&id))
+        .filter(|&id| !panel || !paths.gone(id))
+        .map(Via::Relay)
+        .or(panel.then_some(Via::Panel))
+}
+
 /// The relay to ask for our address: one that sees UDP, if the peer has any.
 fn observer(paths: &Paths, lanes: &HashMap<u8, Lane>, watches: &HashMap<u8, Watch>, now: Instant) -> Option<u8> {
     let sees = |id: &u8| watches.get(id).is_some_and(Watch::sees_udp);

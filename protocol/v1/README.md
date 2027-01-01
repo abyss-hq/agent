@@ -169,6 +169,14 @@ scopes and the secondary one follows the primary enrollment.
 - A personal device that permits a server function can use its Mesh bearer
   with `POST /devices/functions` and an empty body to obtain a machine
   enrollment `{v, machine_id, bearer}`. It starts with no assigned functions.
+- Devices that have no relay in common exchange calls with
+  `/devices/calls`. `POST` takes `{to, call}` for a peer in the map of the
+  sender and answers 204. `GET` returns `{calls: [{from, call}]}`, or 204.
+  Ask without `wait` first. That answer comes at once and says that the
+  panel carries calls. Then keep asking with `wait=25`. A panel that does
+  not know the path answers 404. Calls wait a few seconds at most and can
+  come twice. They are sealed probes as in
+  [wire.md](../../docs/wire.md#opening-a-direct-path), not traffic.
 - A 409 response indicates conflicting enrollment. Do not change ownership
   or discard an existing key on that account. The same paths cannot be
   used to promote a secondary registration again.

@@ -54,7 +54,7 @@ received the probe. The kernel supplies them in `IP_PKTINFO` or
 `IPV6_PKTINFO`. A Direct path saves that choice for subsequent traffic
 only after the peer answers both challenges.
 
-An idle peer rests on a Relay. Data that passes the filter keeps discovery
+An idle peer rests on a Relay, or on nothing if there is none. Data that passes the filter keeps discovery
 and probes awake for 60 seconds. An eligible incoming CALL can wake a peer
 for ten seconds before the first data packet. A peer may learn the device's
 addresses if its access rules allow inbound traffic or a local program has
@@ -113,6 +113,36 @@ its RTT is within 10 ms of IPv4. Before sending user data, it requires the
 chosen socket to answer a second, independent challenge. After three missed
 confirmation requests it tries another candidate. Replaying a reply or
 echoing the wrong send time cannot establish a direct path.
+
+### Without a common Relay
+
+Two devices can also exchange their CALLs through the panel. It passes them
+on and keeps none. The device holds one more long-poll open for them, and a
+panel that is older answers 404 and is asked again after ten minutes.
+
+A Relay comes first. The panel gets a CALL only if no Relay is connected or
+the best one has answered PEER_GONE for that peer. An answer goes back the
+way its CALL came. A device that has Relays in its map waits three seconds
+for one before it starts an attempt of its own without any, and a Relay that
+connects later gets a fresh attempt at once.
+
+The panel cannot see where UDP comes from. Without a Relay a device offers
+its own addresses, native global IPv6 and a UDP mapping of its router with a
+public IPv4 address, as it does with a Relay behind a WebSocket. So one side
+has to accept UDP from outside, or both are in the same network. A server
+does only with the public address on its own card and the UDP port of the
+agent open in the firewall. Clouds often have neither. Two routers
+that forward nothing, or a network that blocks UDP, still need a Relay. The
+panel never carries packets.
+
+While a direct path can still open, the device keeps up to 16 encrypted
+packets for the peer for five seconds, and the last handshake initiation with
+its preamble. They leave on that path as soon as it is confirmed. A new map
+discards the packets.
+
+A device with a valid map needs the panel for this again after every change
+of network and after a minute without traffic. An open direct path works on
+without it.
 
 ## Route selection and recovery
 
@@ -232,7 +262,8 @@ and the number of tracked flows.
 
 ## Router mappings
 
-After the first authenticated Relay registration, the computer asks its private,
+After the first authenticated Relay registration, or once the panel carries its
+CALLs, the computer asks its private,
 directly connected IPv4 gateway to forward only the Mesh socket's UDP port.
 Later registrations trigger a lease check in case the router has restarted.
 New searches on the same network are at least a minute apart.
@@ -294,6 +325,17 @@ unshare -n sh -ec 'ip link set lo up
   ip -6 addr add 2001:db8::2/64 dev meshwan0 nodad
   ip -6 route add default dev meshwan0
   cargo test --locked --offline -p abyss-device --test discovery -- --include-ignored'
+```
+
+Two devices without any Relay need two addresses that a router could have.
+The test takes their CALLs from one to the other, as the panel does.
+
+```sh
+cargo test --locked -p abyss-device --test panel --no-run
+unshare -n sh -ec 'ip link set lo up
+  ip addr add 198.18.0.11/32 dev lo
+  ip addr add 198.18.0.22/32 dev lo
+  cargo test --locked --offline -p abyss-device --test panel -- --ignored'
 ```
 
 On a Linux host with the TUN driver and permission to create a network
