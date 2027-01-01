@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0](https://github.com/abyss-hq/agent/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* **agent:** enroll one device for Mesh and locally permitted server functions ([0d5ee73](https://github.com/abyss-hq/agent/commit/0d5ee736768d3975ef8c8bf8798422da631c1268))
+* **install:** apply selected newer releases on managed Linux servers ([e89f88c](https://github.com/abyss-hq/agent/commit/e89f88cf57aebe703d83d55d949d82044cf4dde5))
+* **mesh:** connect devices without a common Relay through the panel ([0d6ba61](https://github.com/abyss-hq/agent/commit/0d6ba61b859df366a2db877c470b13ee13137c40))
+
+
+### Bug Fixes
+
+* **install:** keep personal permissions clear on agent updates ([6364a3b](https://github.com/abyss-hq/agent/commit/6364a3b56438c9f940c2dcb19d0dc45c3d164179))
+* **install:** replace the unit with the agent and take back a release that does not last ([73d41ff](https://github.com/abyss-hq/agent/commit/73d41ff21a0f41054e0910d1aa81c620b8a47286))
+
 ## [0.3.0](https://github.com/abyss-hq/agent/compare/v0.2.0...v0.3.0) (2026-12-31)
 
 
