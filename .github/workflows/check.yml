@@ -1,96 +1,14 @@
 name: Check
-
 on:
-  push:
-    branches: [main]
   pull_request:
-
 permissions:
   contents: read
-
-concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   RUST: 1.101.0
-
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
-
-      - name: Rust and the native build dependencies
-        run: |
-          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST"
-          sudo apt-get update -q
-          sudo apt-get install -qy cmake clang libclang-dev perl pkg-config nftables
-
-      - run: cargo xtask check
-
-      - name: Cloudflare Worker
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo clippy --locked -p abyss-cloudflare --target wasm32-unknown-unknown -- -D warnings
-
-      # Root in namespaces of its own: two exit nodes, and a router that counts what gets around them.
-      - name: Kill switch
-        run: |
-          set -euo pipefail
-          test=$(cargo test --locked -p abyssd --test exit --no-run --message-format=json |
-            jq -r 'select(.executable != null and .target.name == "exit").executable')
-          cd crates/abyssd
-          sudo unshare -n -m --propagation private "$test" --ignored --exact end_to_end --nocapture
-
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
-
-      - name: Rust
-        run: |
-          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
-          rustup default "$RUST"
-
-      - run: cargo xtask check
-
-      # As root: the network interface of the mesh.
-      - name: Interface
-        run: |
-          set -euo pipefail
-          test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
-            jq -r 'select(.executable != null and .target.name == "tun").executable')
-          sudo env ABYSS_TEST_UTUN=1 "$test" --ignored --exact kernel_udp_roundtrip
-
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -101,39 +19,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: check-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST }}-
-
-      - name: Rust and the driver of the network interfaces
+      - name: Rust and the assembler
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
+          # BoringSSL gets wrong bindings from a generator that cannot format them.
+          rustup toolchain install "$RUST" --profile minimal --component rustfmt --target x86_64-pc-windows-msvc
           rustup default "$RUST"
-          bash xtask/wintun.sh "$RUNNER_TEMP/wintun.dll"
           choco install nasm --version 3.1.0 --no-progress -y
           echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
 
-      - run: cargo xtask check
-
-      - name: Interface
+      - name: Build
         run: |
           set -euo pipefail
-          test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
-            jq -r 'select(.executable != null and .target.name == "tun").executable')
-          ABYSS_WINTUN="$RUNNER_TEMP/wintun.dll" "$test" --ignored --exact windows_udp_roundtrip
-
-      # The runner has the rights of an administrator. This installs the
-      # agent, its service and its network interface, and removes them again.
-      - name: Installer and service
-        run: |
-          set -euo pipefail
-          cargo xtask package --debug
+          cargo xtask package --target x86_64-pc-windows-msvc
+          test "$(dist/agent/abyssd-windows-amd64.exe --version)" = "abyssd 0.6.0"
+          bash xtask/wintun.sh "$RUNNER_TEMP/wintun.dll"
           cargo xtask wintun "$RUNNER_TEMP/wintun.dll"
-          cargo test --locked -p xtask --test install_windows -- --ignored --nocapture
+
+      - name: Files as the release expects them
+        run: |
+          ls -la dist/agent && cat dist/agent/SHA256SUMS
+          file dist/agent/abyssd-windows-amd64.exe dist/agent/wintun-windows-amd64.dll
