@@ -59,6 +59,16 @@ jobs:
           cd crates/abyssd
           sudo unshare -n -m --propagation private "$test" --ignored --exact end_to_end --nocapture
 
+      # As root, each in a network of its own: what Mesh does while another VPN is on.
+      - name: Another VPN
+        run: |
+          set -euo pipefail
+          cargo test --locked -p abyssd --test mesh_vpn --test computer --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.kind == ["test"]) | "\(.target.name)=\(.executable)"' > tests
+          cd crates/abyssd
+          sudo unshare -n "$(sed -n 's/^mesh_vpn=//p' ../../tests)" --ignored --nocapture
+          sudo unshare -n "$(sed -n 's/^computer=//p' ../../tests)" --ignored --exact another_vpn_carries_the_mesh_and_lets_it_pass --nocapture
+
   mac:
     runs-on: macos-latest
     timeout-minutes: 45
@@ -128,6 +138,9 @@ jobs:
           test=$(cargo test --locked -p abyssd --test tun --no-run --message-format=json |
             jq -r 'select(.executable != null and .target.name == "tun").executable')
           ABYSS_WINTUN="$RUNNER_TEMP/wintun.dll" "$test" --ignored --exact windows_udp_roundtrip
+          test=$(cargo test --locked -p abyssd --test computer --no-run --message-format=json |
+            jq -r 'select(.executable != null and .target.name == "computer").executable')
+          ABYSS_WINTUN="$RUNNER_TEMP/wintun.dll" "$test" --ignored --exact another_vpn_carries_the_mesh_on_windows --nocapture
 
       # The runner has the rights of an administrator. This installs the
       # agent, its service and its network interface, and removes them again.

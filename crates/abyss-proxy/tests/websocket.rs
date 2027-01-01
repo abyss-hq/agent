@@ -108,12 +108,16 @@ async fn a_relay_answers_its_credential_behind_a_tls_server() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_relay_never_retries_on_the_default_route_when_its_interface_disappears() -> Result<()> {
     use std::num::NonZeroU32;
 
-    let index = NonZeroU32::new(getifaddrs::if_nametoindex("lo0")?).unwrap();
+    // Windows gives the first number to its loopback interface.
+    #[cfg(unix)]
+    let index = getifaddrs::if_nametoindex(if cfg!(target_os = "macos") { "lo0" } else { "lo" })?;
+    #[cfg(windows)]
+    let index = 1;
+    let index = NonZeroU32::new(index).unwrap();
     let id = Uuid::new_v4();
     let path = format!("/{id}");
     for local in [LOCAL, "[::1]:0"] {

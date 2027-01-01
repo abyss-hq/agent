@@ -219,6 +219,16 @@ impl Report {
         if let Some(current) = &runtime.map {
             name = &current.this.name;
             address = &current.this.ipv4;
+            if let Some(vpn) = &runtime.vpn
+                && runtime.tun.is_some()
+                && let Ok(own) = address.parse()
+                && super::uplink::blocked(own).await
+            {
+                notes.push(format!(
+                    "the VPN on {} blocks connections to the Mesh: allow them in its settings",
+                    vpn.name
+                ));
+            }
             if let Some(handle) = runtime.handle()
                 && let Ok(details) = handle.details().await
             {

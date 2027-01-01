@@ -2,6 +2,7 @@
 //! another VPN. Never enable PF, reload pf.conf or touch routes or states.
 mod policy;
 
+use super::uplink::Tunnel;
 use crate::exit::tool::run;
 use abyss_protocol::DeviceMap;
 use anyhow::{Result, ensure};
@@ -59,7 +60,8 @@ impl MeshPf {
         Ok(())
     }
 
-    pub(super) async fn sync(&mut self, interface: &str, map: &DeviceMap, vpn: Option<&str>) {
+    pub(super) async fn sync(&mut self, interface: &str, map: &DeviceMap, vpn: Option<&Tunnel>) {
+        let vpn = vpn.map(|vpn| vpn.name.as_str());
         let Ok(policy) = Policy::new(interface, vpn, map, abyss_core::now()) else {
             self.clear().await;
             return;

@@ -995,6 +995,287 @@ async fn an_expired_map_leaves_the_same_tun_alone_until_renewal() -> Result<()> 
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "needs root in a new network namespace: see docs/mesh.md"]
+async fn another_vpn_carries_the_mesh_and_lets_it_pass() -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    fn run(program: &str, script: &str) -> Result<String> {
+        let mut child = Command::new(program)
+            .args(if program == "ip" { ["-batch", "-"] } else { ["-f", "-"] })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), script.as_bytes())?;
+        let out = child.wait_with_output()?;
+        anyhow::ensure!(out.status.success(), "{program} refused {script}");
+        Ok(String::from_utf8(out.stdout)?)
+    }
+    /// The interfaces that the Mesh socket belongs to, or `*`.
+    fn bound(port: u16) -> Result<String> {
+        let out = Command::new("ss")
+            .args(["-Huan", &format!("sport = {port}")])
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?)
+    }
+    async fn until(what: &str, mut done: impl FnMut() -> Result<bool>) -> Result<()> {
+        timeout(Duration::from_secs(15), async {
+            while !done()? {
+                sleep(Duration::from_millis(50)).await;
+            }
+            Ok(())
+        })
+        .await
+        .with_context(|| what.to_owned())?
+    }
+
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?,
+        "use an isolated network namespace"
+    );
+    run(
+        "ip",
+        "link set lo up
+        link add eth0 type dummy
+        addr add 192.168.1.2/24 dev eth0
+        link set eth0 up
+        route add default via 192.168.1.1
+        tuntap add dev tun0 mode tun
+        addr add 10.2.0.2/32 dev tun0
+        link set tun0 up
+        route add default dev tun0 table 51820
+        rule add pref 101 not fwmark 51820 table 51820
+        rule add pref 100 table main suppress_prefixlength 0",
+    )?;
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let key: Value = serde_json::from_slice(&state.read("wireguard.json")?.context("no key")?)?;
+    let port = key["listen_port"].as_u64().unwrap() as u16;
+    let runtime = RuntimeStatus::default();
+    let _endpoint = abyssd::cli::Server::start(&state, &dir, runtime.clone())?;
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime,
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let _pending = panel.poll().await?;
+        until("the Mesh socket belongs to the VPN", || {
+            Ok(bound(port)?.contains("%tun0:"))
+        })
+        .await?;
+        let application = UdpSocket::bind("100.65.0.11:0").await?;
+        let peer = |port: u16| std::net::SocketAddr::from(([100, 65, 0, 22], port));
+        // A kill switch of wg-quick, then one that also looks at the
+        // connection: neither lets anything pass without the mark.
+        for (change, rule) in [
+            ("rule show", "meta mark 51820"),
+            (
+                "rule add pref 102 not fwmark 0x6d6f6c65 table 51820
+                rule del pref 101",
+                "ct mark 0xf41 meta mark 0x6d6f6c65",
+            ),
+        ] {
+            run("ip", change)?;
+            run(
+                "nft",
+                &format!(
+                    "add table inet vpn
+                    delete table inet vpn
+                    table inet vpn {{
+                        chain out {{ type filter hook output priority 0; policy drop;
+                            oifname {{ lo, tun0 }} accept
+                            {rule} accept
+                        }}
+                        chain in {{ type filter hook input priority 0; policy drop;
+                            iifname {{ lo, tun0 }} accept
+                            {rule} accept
+                        }}
+                    }}"
+                ),
+            )?;
+            // The agent looks at the rules again every five seconds.
+            until("the kill switch lets the Mesh pass", || {
+                Ok(application.try_send_to(b"inside", peer(443)).is_ok())
+            })
+            .await?;
+            assert!(application.try_send_to(b"dns", peer(53)).is_err(), "DNS got past");
+            let outside = UdpSocket::bind("192.168.1.2:0").await?;
+            outside.connect("192.168.1.1:443").await?;
+            assert!(outside.try_send(b"outside").is_err(), "the local network got past");
+        }
+        drop(application);
+
+        // A firewall without such a mark. Only the user can change it.
+        let notes = async || -> Result<String> { Ok(status(&dir).await?["notes"].to_string()) };
+        assert_eq!(notes().await?, "[]");
+        run("nft", "flush chain inet vpn out")?;
+        let told = timeout(Duration::from_secs(15), async {
+            while !notes()
+                .await?
+                .contains("the VPN on tun0 blocks connections to the Mesh")
+            {
+                sleep(Duration::from_millis(100)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+        told.await.context("the status does not tell about the block")??;
+
+        // The tunnel is gone and its kill switch stays: the agent tries, and
+        // nothing gets out. Once the VPN is off as a whole, Mesh goes on
+        // without a restart.
+        let sent = || -> Result<u64> {
+            let out = Command::new("ip").args(["-j", "-s", "link", "show", "eth0"]).output()?;
+            let links: Value = serde_json::from_slice(&out.stdout)?;
+            links[0]["stats64"]["tx"]["packets"].as_u64().context("no counter")
+        };
+        run("nft", "add rule inet vpn out oifname lo accept")?;
+        run("ip", "link del tun0")?;
+        until("the Mesh tries without the VPN", || {
+            let sockets = bound(port)?;
+            Ok(sockets.contains(&format!("0.0.0.0:{port}")) && !sockets.contains('%'))
+        })
+        .await?;
+        let before = sent()?;
+        sleep(Duration::from_secs(3)).await;
+        assert_eq!(sent()?, before, "the Mesh got past the kill switch");
+        run("nft", "delete table inet vpn")?;
+        until("the Mesh uses the ordinary network", || Ok(sent()? > before)).await?;
+        let marks = Command::new("nft")
+            .args(["list", "table", "inet", "abyss_mesh"])
+            .output()?;
+        assert!(!marks.status.success(), "rules are left");
+        assert_eq!(notes().await?, "[]");
+        run(
+            "ip",
+            "tuntap add dev tun1 mode tun
+            addr add 10.2.0.2/32 dev tun1
+            link set tun1 up
+            route add default dev tun1 table 51820",
+        )?;
+        until("the Mesh returns into the VPN", || Ok(bound(port)?.contains("%tun1:"))).await?;
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(60), async { tokio::try_join!(daemon, exercise) }).await??;
+    let marks = Command::new("nft")
+        .args(["list", "table", "inet", "abyss_mesh"])
+        .output()?;
+    assert!(!marks.status.success(), "rules are left");
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+/// Windows has no namespaces, so this VPN carries only a network that the
+/// computer does not use.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "creates network interfaces: needs an administrator, and wintun.dll at ABYSS_WINTUN"]
+async fn another_vpn_carries_the_mesh_on_windows() -> Result<()> {
+    use route_manager::{Route, RouteManager};
+    use wfp::{ActionType, FilterBuilder, FilterEngineBuilder, IpAddressConditionBuilder, Layer, Transaction};
+
+    let driver = std::env::current_exe()?.with_file_name("wintun.dll");
+    std::fs::copy(std::env::var_os("ABYSS_WINTUN").context("no driver")?, &driver)?;
+    let vpn = async || -> Result<tun_rs::SyncDevice> {
+        let device = tun_rs::DeviceBuilder::new()
+            .wintun_file(driver.to_string_lossy().into())
+            .name("Other VPN")
+            .ipv4(std::net::Ipv4Addr::new(10, 2, 0, 2), 32, None)
+            .build_sync()?;
+        RouteManager::new()?.add(&Route::new([32, 0, 0, 0].into(), 8).with_if_index(device.if_index()?))?;
+        Ok(device)
+    };
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let pair = Pair::new().await?;
+    let map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let key: Value = serde_json::from_slice(&state.read("wireguard.json")?.context("no key")?)?;
+    let port = key["listen_port"].as_u64().unwrap() as u16;
+    // The Mesh socket excludes another one on the address that it has.
+    let free = |address: &str, port: u16| std::net::UdpSocket::bind((address, port)).is_ok();
+    let everywhere = || !free("0.0.0.0", port);
+    let inside = || free("10.2.0.2", 0) && !free("10.2.0.2", port) && !everywhere();
+    let until = async |what: &str, done: &dyn Fn() -> bool| -> Result<()> {
+        timeout(Duration::from_secs(20), async {
+            while !done() {
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .with_context(|| what.to_owned())
+    };
+    let runtime = RuntimeStatus::default();
+    let pipe = std::path::PathBuf::from(format!(r"\\.\pipe\abyss-test-{}", Uuid::new_v4()));
+    let _endpoint = abyssd::cli::Server::bind(&state, &pipe, runtime.clone())?;
+    let http = reqwest::Client::builder().no_proxy().windows_named_pipe(pipe).build()?;
+    let notes = async || -> Result<String> {
+        let status = http.get("http://unix/v1/status").send().await?.bytes().await?;
+        Ok(serde_json::from_slice::<Value>(&status)?["notes"].to_string())
+    };
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let other = vpn().await?;
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime.clone(),
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let _pending = panel.poll().await?;
+        until("the Mesh socket belongs to the VPN", &inside).await?;
+        assert_eq!(notes().await?, "[]");
+        // The kill switch of another program.
+        let mut engine = FilterEngineBuilder::default().dynamic().open()?;
+        let change = Transaction::new(&mut engine)?;
+        let range = IpAddressConditionBuilder::remote().subnet_v4([100, 64, 0, 0].into(), 10);
+        FilterBuilder::default()
+            .name("Abyss test")
+            .description("")
+            .layer(Layer::ConnectV4)
+            .action(ActionType::Block)
+            .condition(range.build())
+            .add(&change)?;
+        change.commit()?;
+        assert!(
+            notes()
+                .await?
+                .contains("the VPN on Other VPN blocks connections to the Mesh")
+        );
+        drop(engine);
+        drop(other);
+        until("the Mesh goes on without the VPN", &everywhere).await?;
+        assert_eq!(notes().await?, "[]");
+        let _other = vpn().await?;
+        until("the Mesh returns into the VPN", &inside).await?;
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(90), async { tokio::try_join!(daemon, exercise) }).await??;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore = "requires TUN and isolated Linux networking"]
 async fn a_busy_udp_port_recovers_while_the_panel_holds_the_poll() -> Result<()> {
     assert_ne!(

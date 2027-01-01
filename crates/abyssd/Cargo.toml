@@ -55,10 +55,12 @@ wfp = "0.3.0"
 zbus = { version = "6.11", default-features = false, features = ["tokio"] }
 zbus_polkit = { version = "7.1", default-features = false, features = ["tokio"] }
 crabtables = { version = "=0.1.0", features = ["lang", "tokio"] }
+netlink-packet-core = "1"
+netlink-packet-route = "=1.0.0-rc3"
+netlink-sys = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 route_manager = "0.2.19"
-socket2 = { version = "0.6", features = ["all"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
 pfctl = "0.7"
 
@@ -67,10 +69,8 @@ ed25519-dalek = "2.2"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen.workspace = true
 shlex = "2"
+socket2 = { version = "0.6", features = ["all"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix = { version = "1", features = ["pty"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-socket2 = "0.6"
