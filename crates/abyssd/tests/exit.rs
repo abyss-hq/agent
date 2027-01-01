@@ -803,6 +803,18 @@ fn end_to_end() -> Result<()> {
         .status()?;
     ensure!(moved.success(), "Mesh lost its route after a new address");
     let agent = Agent::start(&state)?;
+    until("the exit works again", 10, || net.running())?;
+    // Without a network a connection ends at once. It must not wait for nothing.
+    sh("ip link set eth0 down")?;
+    let mut conn = TcpStream::connect((ORIGIN, 80))?;
+    conn.set_read_timeout(Some(PATIENCE))?;
+    let ended = match conn.read(&mut [0]) {
+        Ok(0) => true,
+        Err(err) => err.kind() == std::io::ErrorKind::ConnectionReset,
+        Ok(_) => false,
+    };
+    ensure!(ended, "a connection waits without a network");
+    sh("ip link set eth0 up; ip route add default via 192.168.1.1 dev eth0")?;
     net.exit(&["off"])?;
     direct()?;
     agent.signal("TERM")?;

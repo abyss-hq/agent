@@ -25,7 +25,9 @@ const NFT: &str = "abyss_exit";
 const TABLE: &str = "51788";
 /// Marks our own policy rules and routes, so that others are left alone.
 const PROTOCOL: &str = "171";
-const FIRST: u64 = 90;
+/// Every version removes its own rules up to the last one, which therefore
+/// stays the same.
+const FIRST: u64 = 88;
 const LAST: u64 = 94;
 
 pub struct Guard {
@@ -326,15 +328,23 @@ impl Guard {
                 script += &format!("route replace 100.64.0.0/10 dev {name} table {TABLE} proto {PROTOCOL}\n");
             }
             let local = format!("protocol {PROTOCOL} iif lo");
+            // Without a network the agent itself has no route in the main
+            // table. Its connections to the exit must not enter the TUN, from
+            // where they would come back to it again and again.
+            //
             // A socket bound to a card finds no route in our table. Let its
-            // DNS queries reach the filter, which redirects them. The last
-            // rule stays when the TUN disappears, so that no packet falls
-            // back to the default route.
+            // DNS queries reach the filter, which redirects them. In the same
+            // way the kernel looks for a router before it accepts a route
+            // through it, as when the network comes back. The last rule stays
+            // when the TUN disappears, so that no packet falls back to the
+            // default route.
             for (at, rule) in [
                 format!("{local} uidrange {uid}-{uid} lookup main"),
+                format!("{local} uidrange {uid}-{uid} unreachable"),
                 format!("{local} lookup {TABLE}"),
                 format!("{local} ipproto udp dport 53 lookup main"),
                 format!("{local} ipproto tcp dport 53 lookup main"),
+                format!("{local} lookup main suppress_prefixlength 0"),
                 format!("{local} unreachable"),
             ]
             .iter()

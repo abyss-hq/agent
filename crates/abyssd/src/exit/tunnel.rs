@@ -163,8 +163,14 @@ async fn connection(mut local: TcpStream, to: SocketAddr, exit: Arc<Exit>) {
         host: to.ip().to_string(),
         port: to.port(),
     };
-    if let Ok(mut remote) = exit.client.connect(target).await {
-        let _ = copy_bidirectional_with_sizes(&mut local, &mut remote, 32 << 10, 32 << 10).await;
+    match exit.client.connect(target).await {
+        Ok(mut remote) => {
+            let _ = copy_bidirectional_with_sizes(&mut local, &mut remote, 32 << 10, 32 << 10).await;
+        }
+        // Without a network this takes no time. The stack would forget a
+        // connection that ends during its own handshake, and leave the
+        // application waiting.
+        Err(_) => sleep(Duration::from_millis(100)).await,
     }
 }
 
