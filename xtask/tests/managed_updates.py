@@ -13,6 +13,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "deploy" / "managed-updates.py"
 spec = importlib.util.spec_from_file_location("updates", SOURCE)
 updater = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(updater)
+unit_of = updater.unit_of
 
 
 class ManagedUpdates(unittest.TestCase):
@@ -35,7 +36,13 @@ class ManagedUpdates(unittest.TestCase):
         self.payload = b"0.10.0"
         self.sha = hashlib.sha256(self.payload).hexdigest()
         self.services = []
+        self.unit = home / "abyssd.service"
+        self.unit.write_text("old unit")
+        self.reloads = 0
+        # The process after every check. The last one stays.
+        self.processes = ["7"]
         self.mock(updater, "AGENT", self.agent)
+        self.mock(updater, "UNIT", self.unit)
         self.mock(updater, "STATE", home)
         self.mock(updater, "BINDING", home / "binding")
         self.mock(updater, "LOCK", home / "lock")
@@ -43,6 +50,9 @@ class ManagedUpdates(unittest.TestCase):
         self.mock(updater.pwd, "getpwnam", lambda _: MagicMock(pw_uid=os.getuid()))
         self.mock(updater.time, "sleep", lambda _: None)
         self.mock(updater, "service", self.service)
+        self.mock(updater, "systemctl", self.systemctl)
+        self.mock(updater, "process", self.process)
+        self.mock(updater, "unit_of", lambda binary: "unit of " + binary.read_text())
         self.mock(updater, "version_of", lambda binary: binary.read_text())
         self.mock(updater, "download", self.download)
         self.mock(updater.http.client, "HTTPSConnection", self.connect)
@@ -55,7 +65,15 @@ class ManagedUpdates(unittest.TestCase):
 
     def service(self, action):
         self.services.append(action)
+        return action != "is-failed"
+
+    def systemctl(self, *args):
+        self.assertEqual(args, ("daemon-reload",))
+        self.reloads += 1
         return True
+
+    def process(self):
+        return self.processes.pop(0) if len(self.processes) > 1 else self.processes[0]
 
     def connect(self, host, port, timeout):
         self.assertEqual((host, port), ("panel.example.test", None))
@@ -94,7 +112,10 @@ class ManagedUpdates(unittest.TestCase):
         self.assertEqual(self.requests, [updater.RELEASES + "/v0.10.0/" + name
                                          for name in ("SHA256SUMS", "abyssd-linux-amd64")])
         self.assertEqual(self.agent.read_bytes(), self.payload)
-        self.assertIn("try-restart", self.services)
+        self.assertEqual(self.services.count("try-restart"), 1)
+        self.assertEqual(self.unit.read_text(), "unit of 0.10.0")
+        self.assertEqual(self.unit.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.reloads, 1)
 
     def test_no_downgrade_and_no_arbitrary_release_path(self):
         for version in ("0.9.9", "0.9.8", "0.9.0", "0.10.0-rc", "0.11.0/../../oops", "0.11.0\n"):
@@ -151,12 +172,59 @@ class ManagedUpdates(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.requests)
 
-    def test_failed_restart_restores_working_binary(self):
-        self.mock(updater, "service", lambda action: action != "try-restart")
+    def restored(self):
         with self.assertRaises(updater.Refused):
             self.run_check()
         self.assertEqual(self.agent.read_bytes(), b"0.9.9")
+        self.assertEqual(self.unit.read_text(), "old unit")
+        self.assertEqual(self.reloads, 2)
         self.assertEqual(self.calls[-1]["error"], "restart")
+
+    def test_failed_restart_restores_working_binary_and_unit(self):
+        starts = []
+
+        def service(action):
+            starts.append(action)
+            return action != "try-restart"
+
+        self.mock(updater, "service", service)
+        self.restored()
+        self.assertEqual(starts[-1], "start")
+
+    def test_a_release_that_dies_after_a_while_is_taken_back(self):
+        # systemd has started it again, or is about to.
+        for later in ("8", None):
+            self.processes = ["7"] * 12 + [later]
+            self.services.clear()
+            self.reloads = 0
+            self.restored()
+            self.assertEqual(self.services[-2:], ["is-failed", "try-restart"])
+            self.agent.write_bytes(b"0.9.9")
+
+    def test_the_end_of_the_helper_itself_takes_the_release_back(self):
+        self.mock(updater.time, "sleep", lambda _: updater.stopped())
+        self.restored()
+
+    def test_an_unchanged_unit_needs_no_reload(self):
+        self.unit.write_text("unit of 0.10.0")
+        self.run_check()
+        self.assertEqual(self.agent.read_bytes(), self.payload)
+        self.assertEqual(self.reloads, 0)
+
+    def test_a_release_without_a_usable_unit_changes_nothing(self):
+        for text in ("", "[Unit]\nExecStart=/tmp/other\n"):
+            with self.assertRaises(updater.Refused):
+                with patch.object(updater.subprocess, "check_output", return_value=text.encode()):
+                    unit_of(self.agent)
+
+        def refused(_):
+            raise updater.Refused()
+        self.mock(updater, "unit_of", refused)
+        with self.assertRaises(updater.Refused):
+            self.run_check()
+        self.assertEqual(self.calls[-1]["error"], "verification")
+        self.assertEqual(self.agent.read_bytes(), b"0.9.9")
+        self.assertFalse(self.reloads)
 
 
 if __name__ == "__main__":

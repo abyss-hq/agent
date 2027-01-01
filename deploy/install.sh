@@ -34,7 +34,7 @@ sysctl_conf=/etc/sysctl.conf
 tw_reuse=/proc/sys/net/ipv4/tcp_tw_reuse
 service=abyssd
 updates=abyssd-updates
-update_sha256='4caf1f99d79178dc07d371263a0808e8252de9fddcc4c0bb4319221a86cc3ba4'
+update_sha256='665717dfee0582c2f3f3346b38cb8635a2b96c536bb121a9e721ad1a0c50bfb4'
 update_binding=/etc/abyssd-updates.json
 update_lock=/run/abyssd-install.lock
 python=/usr/bin/python3
@@ -116,7 +116,7 @@ start_linux() {
 	systemctl is-active --quiet "$service" || die "the service stopped again: see $log_hint"
 }
 
-# The agent service has no write permission to /usr/local/bin.
+# The agent service can change neither its binary nor its unit.
 # Confirm eligibility with the host's own panel before registering a timer.
 enable_updates() {
 	case $url in
@@ -148,7 +148,7 @@ UMask=0077
 NoNewPrivileges=true
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 ProtectSystem=full
-ReadWritePaths=$bin_dir
+ReadWritePaths=$bin_dir $unit_dir
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
@@ -425,7 +425,7 @@ main() {
 	umask 022
 	if [ "$mac" = no ] && { has flock || [ "$enable" = yes ] || [ -e "$unit_dir/$updates.timer" ]; }; then
 		exec 9>"$update_lock"
-		flock -w 60 9 || die "another agent installation is in progress"
+		flock -w 180 9 || die "another agent installation is in progress"
 	fi
 	trap cleanup EXIT
 	trap 'exit 1' HUP INT TERM

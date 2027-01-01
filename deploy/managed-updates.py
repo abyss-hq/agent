@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import pwd
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 AGENT = Path("/usr/local/bin/abyssd")
+UNIT = Path("/etc/systemd/system/abyssd.service")
 STATE = Path("/var/lib/abyssd")
 BINDING = Path("/etc/abyssd-updates.json")
 LOCK = Path("/run/abyssd-install.lock")
@@ -25,6 +27,8 @@ RELEASES = "https://github.com/abyss-hq/agent/releases/download"
 ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 PART = r"(?:0|[1-9][0-9]{0,8})"
 VERSION = re.compile(rf"{PART}\.{PART}\.{PART}")
+# A new agent has to run for a minute in one process before the old one goes.
+CHECKS, INTERVAL = 20, 3
 
 
 class Refused(Exception):
@@ -153,9 +157,59 @@ def candidate(directory, version):
     return binary
 
 
-def service(action):
-    return subprocess.run(["/usr/bin/systemctl", action, "abyssd.service"], timeout=35,
+def unit_of(binary):
+    """A release may need other permissions than the one before, so it brings its unit along."""
+    text = subprocess.check_output([binary, "unit"], stderr=subprocess.DEVNULL, timeout=10).decode("ascii")
+    require(text.startswith("[Unit]\n") and f"\nExecStart={AGENT}\n" in text and len(text) <= 16384)
+    return text
+
+
+def systemctl(*args):
+    return subprocess.run(["/usr/bin/systemctl", *args], timeout=35,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def service(action):
+    return systemctl(action, "abyssd.service")
+
+
+def process():
+    """The running process. None while the service is stopped or waits for its next start."""
+    shown = subprocess.check_output(["/usr/bin/systemctl", "show", "--property=ActiveState,MainPID", "abyssd.service"],
+                                    stderr=subprocess.DEVNULL, timeout=10).decode("ascii")
+    state = dict(line.split("=", 1) for line in shown.splitlines())
+    return state["MainPID"] if state["ActiveState"] == "active" and state["MainPID"] != "0" else None
+
+
+def lasts():
+    """systemd starts a broken agent again and again, and it is active for a moment each time."""
+    first = process()
+    for _ in range(CHECKS):
+        if first is None or process() != first:
+            return False
+        time.sleep(INTERVAL)
+    return process() == first
+
+
+def install_unit(text):
+    fresh = UNIT.with_name("." + UNIT.name + ".new")
+    try:
+        fresh.write_text(text, encoding="ascii")
+        fresh.chmod(0o644)
+        os.replace(fresh, UNIT)
+    finally:
+        fresh.unlink(missing_ok=True)
+    require(systemctl("daemon-reload"))
+
+
+def restore(previous, unit):
+    os.replace(previous, AGENT)
+    try:
+        if UNIT.read_text(encoding="ascii") != unit:
+            install_unit(unit)
+    finally:
+        # An administrator may have stopped the service meanwhile. Leave it stopped then.
+        service("start" if service("is-failed") else "try-restart")
 
 
 def update(panel, machine):
@@ -172,6 +226,7 @@ def update(panel, machine):
             directory = Path(temp)
             try:
                 replacement = candidate(directory, offer["version"])
+                unit = unit_of(replacement)
             except (Refused, ValueError, subprocess.SubprocessError):
                 reason = "verification"
                 raise
@@ -187,24 +242,29 @@ def update(panel, machine):
             with credentials(panel, machine, lock=True) as (_, latest):
                 require(latest == bearer and version_of(AGENT) == current and previous.samefile(AGENT))
                 require(number(offer["version"]) > number(current))
+                before = UNIT.read_text(encoding="ascii")
                 os.replace(replacement, AGENT)
             reason = "restart"
             try:
-                require(service("try-restart"))
-                time.sleep(2)
-                require(service("is-active"))
+                if unit != before:
+                    install_unit(unit)
+                require(service("try-restart") and lasts())
             except Exception:
-                # A failed start must leave the working installation in place.
-                os.replace(previous, AGENT)
-                if service("is-failed"):
-                    service("start")
+                # A release that does not run must leave the working installation in place.
+                restore(previous, before)
                 raise
     except Exception:
         ask(panel, bearer, "failed", current, id=offer["id"], error=reason)
         raise
 
 
+def stopped(*_):
+    """Put the old agent back also when systemd ends this helper."""
+    raise Refused()
+
+
 def main(args):
+    signal.signal(signal.SIGTERM, stopped)
     if len(args) == 2 and args[0] == "--enable":
         enable(args[1])
     else:

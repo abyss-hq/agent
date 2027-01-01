@@ -248,7 +248,15 @@ fn managed_updates_need_confirmation_and_keep_the_existing_agent() -> io::Result
     assert!(timer.exists());
     assert_eq!(fs::read(root.join("bin/abyssd"))?, agent);
     assert_eq!(fs::read(root.join("state/credentials.json"))?, identity);
-    assert!(fs::read_to_string(root.join("units/abyssd-updates.service"))?.contains(" -I "));
+    let helper = fs::read_to_string(root.join("units/abyssd-updates.service"))?;
+    assert!(helper.contains(" -I "));
+    // It replaces the binary and the unit, and nothing else.
+    let writes = format!(
+        "ReadWritePaths={} {}\n",
+        root.join("bin").display(),
+        root.join("units").display()
+    );
+    assert!(helper.contains(&writes), "{helper}");
     assert!(install(root, &["--uninstall"])?.status.success());
     assert!(!timer.exists());
     assert!(!root.join("updates.json").exists());

@@ -90,9 +90,19 @@ The `abyssd-updates.timer` unit checks once a minute for a version selected by a
 network administrator. The root-owned helper pins the panel address and machine
 ID. It only accepts a higher stable release from `abyss-hq/agent`, verifies its
 SHA256SUMS entry and binary version, and confirms the same request with the panel
-immediately before replacement. The agent continues to run as `abyssd`. Its
-next report confirms the running version. If you have stopped the agent, start
+immediately before replacement. It replaces `/usr/local/bin/abyssd` and, if the
+release brings another one, `abyssd.service`. Put your own settings into a drop-in
+(`systemctl edit abyssd`), which stays.
+
+The helper then watches the new agent for a minute. If the process ends or
+restarts in that time, the previous binary and unit come back and the panel shows
+the failure. The agent continues to run as `abyssd`. A report after that minute
+confirms the running version. If you have stopped the agent, start
 it first. A new release alone never triggers an installation.
+
+The helper does not replace itself. One that was enabled with agent 0.3.0 or
+earlier leaves the unit as it is and checks the new agent for two seconds only. Run the
+command above once more to renew it.
 
 Inspect the updater with `sudo journalctl -u abyssd-updates.service`. To stop
 checking, run `sudo systemctl disable --now abyssd-updates.timer`. Uninstalling
