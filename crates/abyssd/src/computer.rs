@@ -168,7 +168,9 @@ impl Runtime {
         #[cfg(not(target_os = "macos"))]
         let tun = MeshTun::open(device.ipv4(), MTU as u16)?;
         let (to_device, from_tun) = mpsc::channel(512);
-        let (to_tun, from_device) = mpsc::channel(512);
+        // What a fast connection over a long distance has on the way arrives
+        // in bursts, and the sender takes each loss for a full network.
+        let (to_tun, from_device) = mpsc::channel(4096);
         let handle = device.handle();
         self.interface = tun.name()?;
         if let Some(exit) = self.status.exit() {

@@ -228,6 +228,23 @@ async fn a_burst_keeps_the_size_and_order_of_every_packet() {
     bob.stop().await;
 }
 
+/// The network can deliver faster for a moment than the agent takes over. On
+/// Windows a copy of the socket does not know, but the burst above gets lost.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_socket_has_room_for_a_burst() {
+    let socket = std::net::UdpSocket::bind((LOCAL, 0)).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let same = socket.try_clone().unwrap();
+    let host = Host::start(UdpSocket::from_std(socket).unwrap(), 11, &map(11, 22), None).await;
+    host.handle.status().await.unwrap();
+    let limit = std::fs::read_to_string("/proc/sys/net/core/rmem_max").unwrap();
+    let limit: usize = limit.trim().parse().unwrap();
+    let room = socket2::SockRef::from(&same).recv_buffer_size().unwrap();
+    assert!(room >= limit.min(4 << 20), "{room} bytes");
+    host.stop().await;
+}
+
 async fn watch_ports(relay: &Relay) -> u16 {
     for _ in 0..30 {
         let port = UdpSocket::bind((LOCAL, 0)).await.unwrap().local_addr().unwrap().port();

@@ -96,11 +96,22 @@ mod card {
     }
 }
 
-/// A short burst fills the 64 KiB that a socket has there by default.
-#[cfg(windows)]
+/// A burst on a fast network fills the default, 208 KiB on Linux and 64 KiB
+/// on Windows. Each loss slows a TCP connection inside of the tunnel down, the
+/// more the farther away its other end is.
 fn prepare(socket: &UdpSocket) -> io::Result<()> {
-    socket2::SockRef::from(socket).set_recv_buffer_size(4 << 20)?;
-    abyss_win::net::ignore_unreachable(socket)
+    const SPACE: usize = 4 << 20;
+    // The limit of the system does not apply to the installed service.
+    #[cfg(target_os = "linux")]
+    let done = nix::sys::socket::setsockopt(socket, nix::sys::socket::sockopt::RcvBufForce, &SPACE).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let done = false;
+    if !done {
+        let _ = socket2::SockRef::from(socket).set_recv_buffer_size(SPACE);
+    }
+    #[cfg(windows)]
+    abyss_win::net::ignore_unreachable(socket)?;
+    Ok(())
 }
 
 fn ipv6(port: u16) -> io::Result<UdpSocket> {
@@ -111,7 +122,6 @@ fn ipv6(port: u16) -> io::Result<UdpSocket> {
     let socket = UdpSocket::from_std(socket.into())?;
     #[cfg(target_os = "linux")]
     pktinfo::enable(&socket, true)?;
-    #[cfg(windows)]
     prepare(&socket)?;
     Ok(socket)
 }
@@ -121,7 +131,6 @@ impl Sockets {
         let bound = primary.local_addr()?;
         #[cfg(target_os = "linux")]
         pktinfo::enable(&primary, bound.is_ipv6())?;
-        #[cfg(windows)]
         prepare(&primary)?;
         Ok(Self {
             primary,

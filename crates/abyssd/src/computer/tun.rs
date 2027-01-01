@@ -43,7 +43,8 @@ impl MeshTun {
         ensure!((1280..=1400).contains(&mtu), "unsupported Mesh MTU");
         let builder = builder.mtu(mtu).enable(true);
         #[cfg(target_os = "linux")]
-        let builder = builder.name("abyss%d");
+        // The same for what the kernel passes to us, 500 packets by default.
+        let builder = builder.name("abyss%d").tx_queue_len(4096);
         // tun-rs logs a failed route addition on macOS but returns a usable
         // file descriptor. Install the route explicitly to make it part of
         // readiness. Closing the utun releases only routes on that device.
