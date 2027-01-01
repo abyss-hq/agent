@@ -21,12 +21,21 @@ impl MeshTun {
     /// Creates a transient TUN (utun on macOS). Its OS handle and connected
     /// route are released when the owner is cancelled or completes.
     pub fn open(address: Ipv4Addr, mtu: u16) -> Result<Arc<Self>> {
+        Self::create(address, mtu, DeviceBuilder::new())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn inside_vpn(address: Ipv4Addr, mtu: u16) -> Result<Arc<Self>> {
+        Self::create(address, mtu, DeviceBuilder::new().name(super::mesh_pf::MESH_TUN))
+    }
+
+    fn create(address: Ipv4Addr, mtu: u16, builder: DeviceBuilder) -> Result<Arc<Self>> {
         ensure!(
             matches!(address.octets(), [100, 64..=127, _, _]),
             "address is outside of Mesh"
         );
         ensure!((1280..=1400).contains(&mtu), "unsupported Mesh MTU");
-        let builder = DeviceBuilder::new().mtu(mtu).enable(true);
+        let builder = builder.mtu(mtu).enable(true);
         #[cfg(target_os = "linux")]
         let builder = builder.name("abyss%d");
         // tun-rs logs a failed route addition on macOS but returns a usable

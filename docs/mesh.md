@@ -26,6 +26,43 @@ preserves established AmneziaWG sessions, Direct paths and Relay connections.
 Applications bound to the previous IP need to bind again. If the OS rejects
 the update the daemon reopens the tunnel with the new map.
 
+## macOS with another VPN
+
+The agent checks the unscoped internet routes, including split defaults,
+and the routes to public relay IPs in the signed map. An external `utun`
+on those routes automatically becomes the uplink for Mesh. An idle tunnel
+or the Mesh subnet alone does not trigger this. A tunnel name does not
+identify a VPN provider or prove that it protects traffic.
+
+The agent binds the IPv4 UDP socket and each Relay TCP connection to that
+interface index. It stops router port mapping and omits LAN, physical IPv6
+and mapped addresses from peer discovery. A peer may learn the public IPv4
+endpoint a Relay observed. Direct can still work through the VPN. If UDP
+cannot get through, a common Relay can carry the packets. System DNS and
+the panel client continue to use macOS routing and the external VPN's
+firewall.
+
+When a tunnel disappears or the routes point to conflicting tunnels,
+the agent pauses Mesh and checks again. After using a VPN it waits for
+an eligible tunnel for the rest of that daemon session. Starting the
+daemon without a VPN permits ordinary physical networking again.
+
+Some VPNs use Packet Filter (PF) to block packets on every other tunnel.
+When PF is active and a compatible VPN policy permits the selected uplink
+and blocks other traffic, the system agent automatically installs its own
+filter rules under `com.apple/io.abyssd.mesh`. This is a limited exception
+to that block. It applies only on the agent's inner `utun519` between
+this device and specific peers in the signed map. It covers ICMP echo,
+TCP and UDP, except port 53. Mesh access rules still apply. The agent
+removes its rules on shutdown, map expiry or loss of the uplink. It leaves
+the VPN's rules, external routes and existing PF states in place.
+
+Other PF layouts and Network Extension filters can still block Mesh.
+Check both the path reported by the agents and a service on the peer.
+For a local check, compare `route -n get default`, `route -n get PEER_IP`
+and the interfaces in `nettop -n -p abyssd -l 1 -x`. Check the source
+seen at the remote end separately.
+
 ## Port rules and connection tracking
 
 Before accepting a packet from a peer, the filter checks that its source

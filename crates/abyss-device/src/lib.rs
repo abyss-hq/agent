@@ -459,12 +459,24 @@ impl Device {
         self.local
     }
 
+    /// The caller supplies a VPN-bound IPv4 socket and transports for this
+    /// device's lifetime. Never publish physical addresses or router leases
+    /// and never open an unbound companion socket for IPv6.
+    pub fn restrict_to_vpn(&mut self) {
+        self.refresh_network(network::Local {
+            vpn_only: true,
+            ..Default::default()
+        });
+    }
+
     /// Seed a peer with an explicitly trusted UDP address. All traffic is
     /// still authenticated against the key in the signed map.
     pub fn set_endpoint(&mut self, peer: Ipv4Addr, addr: SocketAddr) -> Result<()> {
         let peer_key = *self.addresses.get(&peer).context("unknown Mesh peer")?;
         ensure!(
-            addr.port() != 0 && self.direct.get(&addr).is_none_or(|ep| ep.owner == peer_key),
+            addr.port() != 0
+                && self.network.allows(addr.ip())
+                && self.direct.get(&addr).is_none_or(|ep| ep.owner == peer_key),
             "invalid or conflicting direct endpoint"
         );
         self.direct.insert(
@@ -814,7 +826,7 @@ impl Device {
                 let _ = reply.send(self.replace(*map));
             }
             Command::Mapped(addr) => {
-                if !self.ended && self.network.mapped != addr {
+                if !self.ended && !self.network.vpn_only && self.network.mapped != addr {
                     self.network.mapped = addr;
                     if addr.is_some() {
                         for remote in self.peers.values_mut() {
@@ -836,8 +848,7 @@ impl Device {
                 }
             }
             Command::NetworkChanged(done) => {
-                sockets.rebind_v6();
-                self.refresh_network(sockets.local());
+                self.refresh_network(sockets.local(self.network.vpn_only));
                 let _ = done.send(());
             }
             Command::Status(tx) => {
@@ -938,9 +949,13 @@ impl Device {
         mut tun_rx: mpsc::Receiver<Vec<u8>>,
         tun_tx: mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
+        ensure!(
+            !self.network.vpn_only || socket.local_addr()?.is_ipv4(),
+            "expected IPv4 VPN socket"
+        );
         let mut buf = vec![0; 65535];
         let mut sockets = network::Sockets::new(socket)?;
-        self.network = sockets.local();
+        self.network = sockets.local(self.network.vpn_only);
         let mut refresh = monotonic() + Duration::from_secs(30);
         let mut clock = tokio::time::interval(Duration::from_millis(50));
         clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -978,8 +993,7 @@ impl Device {
                 _ = clock.tick() => {
                     if self.expired() { continue }
                     if monotonic() >= refresh {
-                        sockets.rebind_v6();
-                        self.check_network(sockets.local());
+                        self.check_network(sockets.local(self.network.vpn_only));
                         refresh = monotonic() + Duration::from_secs(30);
                     }
                     self.tick(&tun_tx)

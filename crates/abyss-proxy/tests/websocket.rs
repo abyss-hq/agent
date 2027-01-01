@@ -108,6 +108,31 @@ async fn a_relay_answers_its_credential_behind_a_tls_server() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_relay_never_retries_on_the_default_route_when_its_interface_disappears() -> Result<()> {
+    use std::num::NonZeroU32;
+
+    let index = NonZeroU32::new(getifaddrs::if_nametoindex("lo0")?).unwrap();
+    let id = Uuid::new_v4();
+    let path = format!("/{id}");
+    for local in [LOCAL, "[::1]:0"] {
+        let listener = TcpListener::bind(local).await?;
+        let relay = client(listener.local_addr()?, id, &path, vec![]);
+        // Even the TCP handshake must stay on the selected interface. The
+        // listener deliberately never replies to TLS.
+        tokio::select! {
+            _ = listener.accept() => panic!("unbound relay connection"),
+            result = relay.relay_monitored_on(NonZeroU32::MAX) => assert!(result.is_err()),
+        }
+        tokio::select! {
+            accepted = timeout(WAIT, listener.accept()) => { accepted??; }
+            _ = relay.relay_monitored_on(index) => panic!("loopback interface did not connect"),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_exit_shares_the_port_with_a_relay() -> Result<()> {
     let (device, relay) = (Uuid::new_v4(), Uuid::new_v4());

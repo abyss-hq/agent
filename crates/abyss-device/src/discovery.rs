@@ -711,7 +711,7 @@ impl Device {
         }
     }
 
-    fn called(&mut self, key: Key, via: Via, lane: u8, offer: Offer) {
+    fn called(&mut self, key: Key, via: Via, lane: u8, mut offer: Offer) {
         let now = monotonic();
         let s4 = self.config.s4();
         let active = self.active_attempts();
@@ -720,6 +720,9 @@ impl Device {
         if unix().as_secs().abs_diff(u64::from(offer.at)) > 120 || !p.peer.may_disclose_address(now) {
             return;
         }
+        // Apply the same restriction to every target, including predicted
+        // ports and spacer packets built from the peer's observation.
+        offer.addresses.retain(|(_, addr)| self.network.allows(addr.ip()));
         let lower = public_key_less(&self.map.this.key, key);
         if offer.answers != 0 {
             let Some(a) = &mut discovery.attempt else {

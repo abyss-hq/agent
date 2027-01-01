@@ -75,7 +75,10 @@ struct Host {
 }
 
 async fn start(me: u8, map: &DeviceMap, addr: Ipv4Addr) -> Host {
-    let mut device = Device::new([me; 32], map).unwrap();
+    start_device(Device::new([me; 32], map).unwrap(), addr).await
+}
+
+async fn start_device(mut device: Device, addr: Ipv4Addr) -> Host {
     let (outbox, calls) = mpsc::channel(16);
     device.call_through(outbox);
     let handle = device.handle();
@@ -126,6 +129,54 @@ impl Peer {
 
 async fn quiet(calls: &mut mpsc::Receiver<Call>) -> bool {
     timeout(Duration::from_millis(300), calls.recv()).await.is_err()
+}
+
+#[test]
+fn vpn_accepts_only_public_ipv4_endpoints() {
+    let mut device = Device::new([11; 32], &map(11, 22)).unwrap();
+    device.restrict_to_vpn();
+    for addr in [
+        "127.0.0.1:32768",
+        "10.0.0.1:32768",
+        "100.64.0.1:32768",
+        "[2001:4860::1]:32768",
+    ] {
+        assert!(device.set_endpoint(ip(22), addr.parse().unwrap()).is_err());
+    }
+    device.set_endpoint(ip(22), "8.8.8.8:32768".parse().unwrap()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn vpn_never_offers_a_router_lease_or_a_physical_address() {
+    let mut device = Device::new([11; 32], &map(11, 22)).unwrap();
+    device.restrict_to_vpn();
+    let mut host = start_device(device, Ipv4Addr::UNSPECIFIED).await;
+    let mut peer = Peer::new();
+    host.handle.set_panel(true).await.unwrap();
+    host.handle.network_changed().await.unwrap();
+    // A late lease cannot be disclosed, even when no Relay can observe us.
+    host.handle
+        .set_mapped_endpoint(Some("8.8.8.8:32768".parse().unwrap()))
+        .await
+        .unwrap();
+    host.tx.send(udp(11, 22, 0)).await.unwrap();
+    let call = timeout(Duration::from_secs(1), host.calls.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let offer = peer.open(&call.sealed);
+    assert!(offer.addresses.is_empty());
+    // This peer proposes a reserved endpoint as its only candidate.
+    host.handle
+        .call(Call {
+            peer: id(22),
+            sealed: peer.call(987, offer.attempt),
+        })
+        .await
+        .unwrap();
+    sleep(Duration::from_millis(150)).await;
+    let details = host.handle.details().await.unwrap();
+    assert_eq!(details.peers[0].direct.reason, Some("peer-udp-closed"));
 }
 
 #[tokio::test]

@@ -1,10 +1,14 @@
 //! Device mode. Only signed, identity-bound manifests can change the live
 //! mesh. A stale response never advances the revision we poll with.
 mod calls;
+#[cfg(target_os = "macos")]
+mod mesh_pf;
 mod poll;
 mod portmap;
 mod report;
 mod tun;
+#[cfg(target_os = "macos")]
+mod uplink;
 use crate::VERSION;
 use abyss_core::{StateDir, now};
 use abyss_device::{Call, Device, DeviceHandle, MTU};
@@ -25,11 +29,15 @@ pub use tun::MeshTun;
 
 const REFRESH_AFTER: Duration = Duration::from_secs(86_400);
 
-async fn reconnect(handle: DeviceHandle, path: u8) {
+async fn reconnect(
+    handle: DeviceHandle,
+    path: u8,
+    #[cfg(target_os = "macos")] interface: Option<std::num::NonZeroU32>,
+) {
     let _ = handle
         .maintain_monitored(path, |relay: DeviceMapRelay, index| async move {
-            if let Some((host, port, path)) = relay.websocket() {
-                let proxy = abyss_proxy::Client {
+            let proxy = if let Some((host, port, path)) = relay.websocket() {
+                abyss_proxy::Client {
                     server: host.into(),
                     port,
                     name: host.into(),
@@ -38,26 +46,30 @@ async fn reconnect(handle: DeviceHandle, path: u8) {
                         path: path.into(),
                         roots: Vec::new(),
                     },
-                };
-                return proxy.relay_monitored().await;
-            }
-            let reality = relay.reality.context("unknown kind of relay")?;
-            let (server, port) = if index == 0 {
-                (reality.address, reality.port)
+                }
             } else {
-                let e = &relay.entrances[index - 1];
-                (e.address.clone(), e.port)
+                let reality = relay.reality.context("unknown kind of relay")?;
+                let (server, port) = if index == 0 {
+                    (reality.address, reality.port)
+                } else {
+                    let e = &relay.entrances[index - 1];
+                    (e.address.clone(), e.port)
+                };
+                abyss_proxy::Client {
+                    server,
+                    port,
+                    name: reality.server_name,
+                    uuid: uuid::Uuid::parse_str(&reality.uuid)?,
+                    carrier: Carrier::Reality {
+                        public_key: abyss_proxy::decode_key(&reality.public_key)?,
+                        short_id: reality.short_id,
+                    },
+                }
             };
-            let proxy = abyss_proxy::Client {
-                server,
-                port,
-                name: reality.server_name,
-                uuid: uuid::Uuid::parse_str(&reality.uuid)?,
-                carrier: Carrier::Reality {
-                    public_key: abyss_proxy::decode_key(&reality.public_key)?,
-                    short_id: reality.short_id,
-                },
-            };
+            #[cfg(target_os = "macos")]
+            if let Some(index) = interface {
+                return proxy.relay_monitored_on(index).await;
+            }
             proxy.relay_monitored().await
         })
         .await;
@@ -66,6 +78,10 @@ async fn reconnect(handle: DeviceHandle, path: u8) {
 struct Runtime {
     status: crate::cli::RuntimeStatus,
     interface: String,
+    #[cfg(target_os = "macos")]
+    vpn: Option<uplink::Tunnel>,
+    #[cfg(target_os = "macos")]
+    pf: mesh_pf::MeshPf,
     tun: Option<Arc<MeshTun>>,
     io: JoinSet<Result<()>>,
     connections: JoinSet<()>,
@@ -87,6 +103,10 @@ impl Runtime {
         Self {
             status,
             interface: String::new(),
+            #[cfg(target_os = "macos")]
+            vpn: None,
+            #[cfg(target_os = "macos")]
+            pf: mesh_pf::MeshPf::default(),
             tun: None,
             io: JoinSet::new(),
             connections: JoinSet::new(),
@@ -113,16 +133,22 @@ impl Runtime {
         }
     }
 
-    async fn stop(&mut self) {
+    async fn suspend(&mut self) {
         self.status.waiting();
+        self.io.shutdown().await;
+        self.handle.send_replace(None);
+        self.stop_connections().await;
+        #[cfg(target_os = "macos")]
+        self.pf.clear().await;
+    }
+
+    async fn stop(&mut self) {
+        self.suspend().await;
         if let Some(exit) = self.status.exit() {
             exit.set_mesh(None);
         }
-        self.handle.send_replace(None);
         self.tun.take();
         self.interface.clear();
-        self.io.shutdown().await;
-        self.stop_connections().await;
     }
 
     async fn open(&mut self, key: &Wireguard, map: &DeviceMap) -> Result<DeviceHandle> {
@@ -131,6 +157,15 @@ impl Runtime {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, key.listen_port))
             .await
             .context("bind Mesh UDP socket")?;
+        #[cfg(target_os = "macos")]
+        let tun = if let Some(vpn) = &self.vpn {
+            socket2::SockRef::from(&socket).bind_device_by_index_v4(Some(vpn.index))?;
+            device.restrict_to_vpn();
+            MeshTun::inside_vpn(device.ipv4(), MTU as u16)?
+        } else {
+            MeshTun::open(device.ipv4(), MTU as u16)?
+        };
+        #[cfg(not(target_os = "macos"))]
         let tun = MeshTun::open(device.ipv4(), MTU as u16)?;
         let (to_device, from_tun) = mpsc::channel(512);
         let (to_tun, from_device) = mpsc::channel(512);
@@ -183,6 +218,21 @@ impl Runtime {
             let relays = map.relays.iter().filter_map(DeviceMapRelay::websocket);
             exit.add_names(entrances.chain(relays.map(|(host, ..)| host)));
         }
+        #[cfg(target_os = "macos")]
+        {
+            let Ok(next) = uplink::detect(&map, self.vpn.is_some()) else {
+                // Keep the private route while paused. Never forward its
+                // pending packets after a different network takes over.
+                self.suspend().await;
+                self.map = Some(map);
+                self.failed("Waiting for a usable Mesh uplink");
+                return;
+            };
+            if next != self.vpn || (self.tun.is_some() && self.handle().is_none()) {
+                self.stop().await;
+                self.vpn = next;
+            }
+        }
         let mut running = self.handle();
         if let Some(handle) = &running
             && self.update(handle, &map).await.is_err()
@@ -205,7 +255,16 @@ impl Runtime {
             },
         };
         self.tunnel_error = None;
-        if self.portmap.is_none()
+        #[cfg(target_os = "macos")]
+        self.pf
+            .sync(&self.interface, &map, self.vpn.as_ref().map(|v| v.name.as_str()))
+            .await;
+        #[cfg(target_os = "macos")]
+        let allow_mapping = self.vpn.is_none();
+        #[cfg(not(target_os = "macos"))]
+        let allow_mapping = true;
+        if allow_mapping
+            && self.portmap.is_none()
             && let Some(port) = NonZeroU16::new(key.listen_port)
         {
             self.portmap = Some(portmap::PortMap::start(handle.clone(), port));
@@ -219,10 +278,17 @@ impl Runtime {
             }
         });
         while self.connections.try_join_next().is_some() {}
+        #[cfg(target_os = "macos")]
+        let interface = self.vpn.as_ref().map(|vpn| vpn.index);
         for relay in &map.relays {
-            self.paths
-                .entry(relay.path)
-                .or_insert_with(|| self.connections.spawn(reconnect(handle.clone(), relay.path)));
+            self.paths.entry(relay.path).or_insert_with(|| {
+                self.connections.spawn(reconnect(
+                    handle.clone(),
+                    relay.path,
+                    #[cfg(target_os = "macos")]
+                    interface,
+                ))
+            });
         }
         self.map = Some(map);
     }
@@ -235,8 +301,24 @@ impl Runtime {
             if !self.ended {
                 self.ended = true;
                 self.stop_connections().await;
+                #[cfg(target_os = "macos")]
+                self.pf.clear().await;
             }
-        } else if self.ended || self.retry.is_some_and(|at| Instant::now() >= at) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if !self.ended && self.retry.is_none() {
+            if uplink::detect(map, self.vpn.is_some()).is_ok_and(|next| next == self.vpn) {
+                if let Some(vpn) = &self.vpn {
+                    self.pf.sync(&self.interface, map, Some(&vpn.name)).await;
+                }
+                return;
+            }
+            // Existing Direct candidates and Relay workers belong to the
+            // old interface. Recreate both from the verified map.
+            self.retry = Some(Instant::now());
+        }
+        if self.ended || self.retry.is_some_and(|at| Instant::now() >= at) {
             let map = self.map.take().unwrap();
             self.apply(key, map).await;
         }
@@ -295,6 +377,8 @@ pub async fn run(
     ensure!(client.url() == credentials.url, "device belongs to a different panel");
     let (outbox, calls) = mpsc::channel(64);
     let mut runtime = Runtime::new(status, outbox);
+    #[cfg(target_os = "macos")]
+    runtime.pf.clear().await;
     let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), calls, stop).await;
     let farewell = async {
         // Only a stop from outside ends the loop without an error.

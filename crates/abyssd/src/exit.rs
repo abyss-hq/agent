@@ -9,7 +9,7 @@ mod dns;
 mod guard;
 pub mod links;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-mod tool;
+pub(crate) mod tool;
 mod tunnel;
 
 use abyss_core::StateDir;

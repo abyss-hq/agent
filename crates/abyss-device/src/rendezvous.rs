@@ -157,7 +157,7 @@ impl Watch {
             return;
         };
         let age = now.saturating_duration_since(look.started);
-        if age >= LOOK_END || look.probes.iter().all(|p| p.seen.is_some()) {
+        if !local.allows(relay) || age >= LOOK_END || look.probes.iter().all(|p| p.seen.is_some()) {
             self.finish(now, start, local);
             return;
         }
@@ -193,6 +193,7 @@ impl Watch {
         if req != look.request
             || now.saturating_duration_since(look.started) >= LOOK_END
             || addr.port() == 0
+            || !local.allows(addr.ip())
             || addr.is_ipv4() != relay.is_ipv4()
             || addr.ip().is_loopback() != relay.is_loopback()
         {
@@ -370,6 +371,11 @@ impl View {
     pub fn call(&self, path: u8, attempt: u64, answers: u64, local: &Local) -> Message {
         let mut addresses = Vec::new();
         let mut add = |kind, addr: SocketAddr| {
+            // Only the address and port measured through the VPN belong
+            // in a CALL, even if a new candidate source is added later.
+            if local.vpn_only && kind != SEEN {
+                return;
+            }
             let loopback =
                 self.observed.is_some_and(|a| a.ip().is_loopback()) && addr.ip().is_loopback() && addr.port() >= 1024;
             if (reachable(addr) || loopback) && !addresses.iter().any(|&(_, a)| a == addr) {
@@ -431,6 +437,9 @@ impl View {
     // The peer still needs our fresh attempt ID, authenticated with its key.
     pub fn permits_source(&self, addr: SocketAddr, local: &Local) -> bool {
         let ip = addr.ip();
+        if !local.allows(ip) {
+            return false;
+        }
         if ip.is_loopback() {
             return addr.port() >= 1024 && self.observed.is_some_and(|seen| seen.ip().is_loopback());
         }

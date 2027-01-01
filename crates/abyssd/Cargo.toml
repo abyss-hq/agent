@@ -51,6 +51,7 @@ crabtables = { version = "=0.1.0", features = ["lang", "tokio"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 route_manager = "0.2.19"
+socket2 = { version = "0.6", features = ["all"] }
 nix = { version = "0.32", default-features = false, features = ["user"] }
 pfctl = "0.7"
 

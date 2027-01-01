@@ -71,15 +71,11 @@ impl Sockets {
         let bound = primary.local_addr()?;
         #[cfg(target_os = "linux")]
         pktinfo::enable(&primary, bound.is_ipv6())?;
-        let v6 = (bound.ip() == Ipv4Addr::UNSPECIFIED)
-            .then(|| ipv6(bound.port()).ok())
-            .flatten();
-        Ok(Self { primary, v6, bound })
-    }
-    pub fn rebind_v6(&mut self) {
-        if self.v6.is_none() && self.bound.ip() == Ipv4Addr::UNSPECIFIED {
-            self.v6 = ipv6(self.bound.port()).ok();
-        }
+        Ok(Self {
+            primary,
+            v6: None,
+            bound,
+        })
     }
     pub async fn recv(&self, buf: &mut [u8]) -> io::Result<Received> {
         loop {
@@ -138,7 +134,17 @@ impl Sockets {
         let _ = source;
         lost
     }
-    pub fn local(&self) -> Local {
+    pub fn local(&mut self, vpn_only: bool) -> Local {
+        if vpn_only {
+            return Local {
+                vpn_only,
+                port: self.bound.port(),
+                ..Default::default()
+            };
+        }
+        if self.v6.is_none() && self.bound.ip() == Ipv4Addr::UNSPECIFIED {
+            self.v6 = ipv6(self.bound.port()).ok();
+        }
         let has_v6 = self.bound.is_ipv6() || self.v6.is_some();
         let mut own = if self.bound.ip().is_unspecified() {
             interfaces()
@@ -156,6 +162,7 @@ impl Sockets {
         };
         own.sort_unstable();
         Local {
+            vpn_only,
             own,
             port: self.bound.port(),
             mapped: None,
@@ -165,12 +172,17 @@ impl Sockets {
 
 #[derive(Default)]
 pub(super) struct Local {
+    pub vpn_only: bool,
     pub own: Vec<IpNet>,
     pub port: u16,
     pub mapped: Option<SocketAddr>,
 }
 
 impl Local {
+    pub fn allows(&self, ip: IpAddr) -> bool {
+        !self.vpn_only || ip.is_ipv4() && abyss_core::egress::destination_allowed(ip, &[], false)
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         self.own.iter().any(|network| network.addr() == ip)
     }

@@ -14,6 +14,8 @@ use meow_transport::{
     tls::{RealityConfig, TlsConfig, TlsLayer},
     ws::{WsConfig, WsLayer},
 };
+#[cfg(target_os = "macos")]
+use std::num::NonZeroU32;
 use std::{
     net::SocketAddr,
     sync::{Arc, OnceLock},
@@ -25,14 +27,49 @@ use uuid::Uuid;
 // Vision owns the raw stream after dialing. Capture its identity before
 // the handshake without keeping a second descriptor or changing the dial.
 #[derive(Default)]
-struct RelayDialer(OnceLock<TcpMonitor>);
+struct RelayDialer {
+    monitor: OnceLock<TcpMonitor>,
+    #[cfg(target_os = "macos")]
+    interface: Option<NonZeroU32>,
+}
+
+#[cfg(target_os = "macos")]
+async fn bound_relay(host: &str, port: u16, interface: NonZeroU32) -> std::io::Result<tokio::net::TcpStream> {
+    use socket2::SockRef;
+    use tokio::net::TcpSocket;
+
+    let addresses = meow_common::resolve_host_all(host, port).await?;
+    // Apply the same constraint to every candidate before the first SYN.
+    meow_common::connect_tcp_candidates(addresses, |address| async move {
+        let address = meow_common::canonical_socket_addr(address);
+        let socket = if address.is_ipv4() {
+            let socket = TcpSocket::new_v4()?;
+            SockRef::from(&socket).bind_device_by_index_v4(Some(interface))?;
+            socket
+        } else {
+            let socket = TcpSocket::new_v6()?;
+            SockRef::from(&socket).bind_device_by_index_v6(Some(interface))?;
+            socket
+        };
+        let stream = socket.connect(address).await?;
+        stream.set_nodelay(true)?;
+        Ok(stream)
+    })
+    .await
+}
 
 #[async_trait::async_trait]
 impl TcpDialer for RelayDialer {
     async fn dial(&self, host: &str, port: u16, internal: bool) -> std::io::Result<Box<dyn Stream>> {
+        #[cfg(target_os = "macos")]
+        if let Some(interface) = self.interface {
+            let tcp = bound_relay(host, port, interface).await?;
+            let _ = self.monitor.set(TcpMonitor::capture(&tcp));
+            return Ok(Box::new(tcp));
+        }
         let stream = DirectDialer.dial(host, port, internal).await?;
         if let Some(tcp) = stream.as_ref().as_any().downcast_ref::<tokio::net::TcpStream>() {
-            let _ = self.0.set(TcpMonitor::capture(tcp));
+            let _ = self.monitor.set(TcpMonitor::capture(tcp));
         }
         Ok(stream)
     }
@@ -146,13 +183,27 @@ impl Client {
 
     /// The destination is ignored, the credential leads to the relay alone.
     pub async fn relay_monitored(&self) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
-        let dialer = Arc::new(RelayDialer::default());
+        self.relay_with(RelayDialer::default()).await
+    }
+
+    /// Dial only through the selected VPN interface, including retries on other addresses.
+    #[cfg(target_os = "macos")]
+    pub async fn relay_monitored_on(&self, interface: NonZeroU32) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
+        self.relay_with(RelayDialer {
+            interface: Some(interface),
+            ..Default::default()
+        })
+        .await
+    }
+
+    async fn relay_with(&self, dialer: RelayDialer) -> Result<(Box<dyn ProxyConn>, TcpMonitor)> {
+        let dialer = Arc::new(dialer);
         let target = Target {
             host: "127.0.0.1".into(),
             port: 1,
         };
         let stream = dial(self.adapter(dialer.clone())?, target).await?;
-        Ok((stream, dialer.0.get().cloned().unwrap_or_default()))
+        Ok((stream, dialer.monitor.get().cloned().unwrap_or_default()))
     }
 }
 

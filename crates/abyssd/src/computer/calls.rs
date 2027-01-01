@@ -18,12 +18,33 @@ const MAX_SENDING: usize = 8;
 pub(super) type Devices = watch::Receiver<Option<DeviceHandle>>;
 
 pub(super) async fn run(session: &Session<'_>, outbox: mpsc::Receiver<Call>, devices: Devices) -> Infallible {
-    tokio::join!(send(session, outbox), receive(session, devices)).1
+    tokio::join!(send(session, outbox, devices.clone()), receive(session, devices)).1
 }
 
-async fn send(session: &Session<'_>, mut outbox: mpsc::Receiver<Call>) {
+async fn send(session: &Session<'_>, mut outbox: mpsc::Receiver<Call>, mut devices: Devices) {
     let mut sending = JoinSet::new();
-    while let Some(call) = outbox.recv().await {
+    let mut active = devices.borrow_and_update().is_some();
+    loop {
+        let call = tokio::select! {
+            biased;
+            changed = devices.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                // Never deliver physical candidates queued by the previous
+                // device after switching the transport to a VPN.
+                if active {
+                    sending.abort_all();
+                    while outbox.try_recv().is_ok() {}
+                }
+                active = devices.borrow_and_update().is_some();
+                continue;
+            }
+            call = outbox.recv(), if active => match call {
+                Some(call) => call,
+                None => return,
+            },
+        };
         while sending.try_join_next().is_some() {}
         // The map poll reports a changed identity. A device repeats its CALL,
         // so one that is lost here needs nothing else.
