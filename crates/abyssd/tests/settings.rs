@@ -30,6 +30,8 @@ fn an_empty_file_has_the_defaults_of_the_service() -> Result<()> {
         );
         assert_eq!(conf.run.acme_directory.as_deref(), Some(""));
         assert!(conf.ca.is_none() && !conf.allow_private_destinations);
+        // Whose machine it is decides then.
+        assert_eq!(conf.monitor, None);
         assert!(conf.http.normalize("http://127.0.0.1").is_err());
         if cfg!(target_os = "linux") {
             assert_eq!(conf.state_dir, Path::new(DEFAULT_STATE));
@@ -81,6 +83,7 @@ fn every_example_in_the_file_is_a_real_key() -> Result<()> {
         .collect();
     let conf = load(&all, &[])?;
     assert!(conf.ca.is_some() && conf.run.acme_directory.is_some_and(|url| !url.is_empty()));
+    assert_eq!(conf.monitor, Some(true));
     Ok(())
 }
 
@@ -92,6 +95,7 @@ fn the_file_and_the_flags_over_it() -> Result<()> {
         edge_port = 7000
         log_level = "warn"
         allow_private_destinations = true
+        monitor = false
         acme_directory = "https://ca.example.org/directory"
         [panel]
         ca_file = "ca.pem"
@@ -111,6 +115,7 @@ fn the_file_and_the_flags_over_it() -> Result<()> {
         ("warn", true)
     );
     assert_eq!(conf.ca, Some(PathBuf::from("ca.pem")));
+    assert_eq!(conf.monitor, Some(false));
     assert_eq!(conf.http.normalize("http://10.0.0.202:80/")?, "http://10.0.0.202");
     assert!(conf.http.normalize("http://169.254.169.254").is_err());
     let flags = [

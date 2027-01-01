@@ -94,6 +94,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "abyss-monitor"
+version = "0.4.0"
+dependencies = [
+ "abyss-protocol",
+ "rustix",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
 name = "abyss-node"
 version = "0.4.0"
 dependencies = [
@@ -264,6 +274,7 @@ dependencies = [
  "abyss-core",
  "abyss-device",
  "abyss-ipc",
+ "abyss-monitor",
  "abyss-node",
  "abyss-panel",
  "abyss-portmap",

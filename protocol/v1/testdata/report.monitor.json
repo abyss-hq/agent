@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "node_id": null,
+  "boot_id": "b7a6c5d4-e3f2-4a1b-9c8d-7e6f5a4b3c2d",
+  "seq": 2,
+  "from": 1796400000,
+  "to": 1796400060,
+  "users": [],
+  "traffic": {
+    "up": 0,
+    "down": 0
+  },
+  "online": 0,
+  "generation": 0,
+  "version": "abyssd/0.5.0",
+  "inbound": {
+    "listening": false
+  },
+  "host": {
+    "os": "Ubuntu 26.04",
+    "arch": "arm64",
+    "cpus": 2,
+    "memory": 4101824512
+  },
+  "monitor": {
+    "seconds": 60,
+    "cpu": 134,
+    "load": 42,
+    "memory": {
+      "used": 1288490188,
+      "total": 4101824512
+    },
+    "swap": {
+      "used": 0,
+      "total": 1073741824
+    },
+    "disk": {
+      "used": 9663676416,
+      "total": 41322520576
+    },
+    "network": {
+      "received": 73400320,
+      "sent": 81264640
+    },
+    "booted": 1795190400
+  }
+}

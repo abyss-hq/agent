@@ -68,6 +68,7 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Edge and Relay on Cloudflare Workers |
 | `abyss-wire` | Mesh messages, Noise registration, framed streams and the VLESS request without a flow |
 | `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
+| `abyss-monitor` | How busy the machine is, for the reports: processors, memory, disk and network |
 | `abyss-portmap` | Network observation and UDP mappings via PCP, NAT-PMP and UPnP |
 | `xtask` | Local checks, native packages and interoperability tests |
 

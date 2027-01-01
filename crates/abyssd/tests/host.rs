@@ -1,6 +1,6 @@
 mod panel;
 
-use abyss_protocol::{Report, ReportRoles, Snapshot, Traffic};
+use abyss_protocol::{Report, ReportMonitor, ReportRoles, Snapshot, Traffic};
 use abyssd::control::Runtime;
 
 struct Machine;
@@ -8,6 +8,14 @@ struct Machine;
 impl Runtime for Machine {
     async fn apply(&mut self, _: &Snapshot) -> anyhow::Result<()> {
         Ok(())
+    }
+
+    fn monitor(&mut self) -> Option<ReportMonitor> {
+        Some(ReportMonitor {
+            seconds: 60,
+            cpu: 134,
+            ..Default::default()
+        })
     }
 
     fn collect(&mut self) -> Report {
@@ -36,6 +44,8 @@ async fn idle_advertises_capabilities_and_machine_information_without_usage() ->
     assert_eq!(report.by_role, Some(ReportRoles::default()));
     assert_eq!(report.inbounds, Some(vec![]));
     assert!(report.local_controls);
+    // How busy a machine is does not depend on what it is assigned.
+    assert_eq!(report.monitor.as_ref().map(|m| (m.seconds, m.cpu)), Some((60, 134)));
     assert_eq!(report.roles.as_ref().unwrap().len(), 4);
     let host = report.host.as_ref().expect("machine memory is available");
     assert_eq!(host.cpus, std::thread::available_parallelism()?.get() as u64);

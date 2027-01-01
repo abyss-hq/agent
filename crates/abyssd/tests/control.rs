@@ -30,6 +30,13 @@ struct Engine {
 }
 
 impl Runtime for Engine {
+    fn monitor(&mut self) -> Option<abyss_protocol::ReportMonitor> {
+        Some(abyss_protocol::ReportMonitor {
+            seconds: 60,
+            ..Default::default()
+        })
+    }
+
     fn status(&self) -> Option<abyssd::cli::RuntimeStatus> {
         self.status.clone()
     }
@@ -208,7 +215,7 @@ async fn a_server_without_a_node_says_that_it_stops() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn only_the_last_part_of_a_split_report_says_that_the_agent_stops() -> anyhow::Result<()> {
+async fn a_split_report_says_once_how_busy_the_machine_is_and_that_the_agent_stops() -> anyhow::Result<()> {
     let user = ReportUser {
         up: 1,
         ..Default::default()
@@ -231,6 +238,7 @@ async fn only_the_last_part_of_a_split_report_says_that_the_agent_stops() -> any
     };
     assert_eq!((first.users.len(), second.users.len()), (20_000, 1));
     assert_eq!(first.seq + 1, second.seq);
+    assert!(first.monitor.is_some() && second.monitor.is_none());
     assert!(second.stopping);
     assert_eq!(reports.iter().filter(|r| r.stopping).count(), 1);
     Ok(())
@@ -383,6 +391,7 @@ async fn local_reads_sample_live_traffic_during_a_slow_poll_and_report() -> anyh
             listen: "127.0.0.1".parse()?,
             edge_port: 443,
             lab_private: true,
+            monitor: false,
             acme_directory: None,
             status,
         },
@@ -742,6 +751,7 @@ async fn enrolled_node_serves_edge_and_forwarder_on_the_same_socket() -> anyhow:
             listen: "127.0.0.1".parse()?,
             edge_port: port,
             lab_private: true,
+            monitor: false,
             acme_directory: None,
             status: Default::default(),
         },

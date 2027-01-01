@@ -18,7 +18,7 @@ use crate::{
 };
 use abyss_core::{StateDir, now};
 use abyss_panel::{Client, Credentials, Error};
-use abyss_protocol::{Report, ReportHost, Snapshot, Traffic};
+use abyss_protocol::{Report, ReportHost, ReportMonitor, Snapshot, Traffic};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
@@ -61,6 +61,11 @@ pub trait Runtime {
     /// Stop accepting and forwarding while keeping the last counters available.
     /// This must also work after a partially failed apply.
     async fn quiesce(&mut self) {}
+
+    /// How busy the machine is since the last answer, if that is to be said.
+    fn monitor(&mut self) -> Option<ReportMonitor> {
+        None
+    }
 
     /// Return current health and drain traffic deltas once. Retries never call
     /// this method to rebuild a previously transmitted report.
@@ -311,6 +316,7 @@ impl Outbox {
         let mut written = 0;
         if occasion != Occasion::Move {
             (report.logs, written) = events.take();
+            report.monitor = runtime.monitor();
         }
         let mut parts = batches(report);
         if let Some(last) = parts.last_mut() {
@@ -355,6 +361,7 @@ fn batches(mut report: Report) -> Vec<Report> {
             part.traffic += role.traffic;
         }
         report.logs.clear();
+        report.monitor = None;
         parts.push(part);
     }
     parts

@@ -28,6 +28,10 @@ pub struct Settings {
     pub status_socket: Option<PathBuf>,
     pub log_level: String,
     pub allow_private_destinations: bool,
+    /// Whether the panel gets to know how busy this machine is. None leaves it
+    /// to whose machine it is: a server of the network says it, a personal
+    /// computer does not.
+    pub monitor: Option<bool>,
     pub http: HttpPolicy,
     pub installed: bool,
 }
@@ -57,6 +61,7 @@ struct File {
     acme_directory: String,
     log_level: String,
     allow_private_destinations: bool,
+    monitor: Option<bool>,
     panel: Panel,
 }
 
@@ -70,6 +75,7 @@ impl Default for File {
             acme_directory: String::new(),
             log_level: "info".into(),
             allow_private_destinations: false,
+            monitor: None,
             panel: Panel::default(),
         }
     }
@@ -234,6 +240,7 @@ impl Settings {
             },
             log_level: "info".into(),
             allow_private_destinations: false,
+            monitor: None,
             http: HttpPolicy::Loopback,
             installed: false,
         }
@@ -275,6 +282,7 @@ impl Settings {
             status_socket: (!socket.as_os_str().is_empty()).then_some(socket),
             log_level: file.log_level,
             allow_private_destinations: file.allow_private_destinations,
+            monitor: file.monitor,
             http: if file.panel.allow_insecure_http {
                 HttpPolicy::Private
             } else {

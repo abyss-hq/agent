@@ -155,6 +155,7 @@ async fn serve(
         listen: settings.run.listen,
         edge_port: settings.run.edge_port,
         lab_private: settings.allow_private_destinations,
+        monitor: settings.monitor.unwrap_or(!device),
         acme_directory: settings
             .run
             .acme_directory

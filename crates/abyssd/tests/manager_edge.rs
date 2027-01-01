@@ -38,6 +38,7 @@ fn enrolled_at(state: &StateDir, port: u16, url: &str, listen: &str) -> Result<M
         listen: listen.parse()?,
         edge_port: port,
         lab_private: true,
+        monitor: false,
         acme_directory: Some(DIRECTORY.into()),
         status: Default::default(),
     };

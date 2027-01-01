@@ -31,6 +31,7 @@ fn options() -> Options {
         listen: "127.0.0.1".parse().unwrap(),
         edge_port: 443,
         lab_private: true,
+        monitor: false,
         acme_directory: None,
         status: Default::default(),
     }

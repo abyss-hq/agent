@@ -188,6 +188,8 @@ The service needs no settings. It reads `/etc/abyssd/config.toml` if present, an
 
 With a `state_dir` of its own an agent has its status socket there, as `status.sock`. The listener defaults to `0.0.0.0`. `panel.ca_file` selects a replacement PEM trust bundle. Use HTTPS for enrollment and operation. The lab option `panel.allow_insecure_http` allows HTTP only for private and loopback IP literals. Keep `allow_private_destinations` disabled on public servers.
 
+With every report the panel gets to know how busy the machine is: the use of its processors, memory and the disk of `/`, and the bytes on its network interfaces. It learns no names of programs, files or connections. `monitor = false` turns this off. A personal computer does not say it until its owner sets `monitor = true`. Restart the service after a change.
+
 The state directory is private (0700). Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
 
 If the computer lost its key file, repeat `join --device --url` with the
