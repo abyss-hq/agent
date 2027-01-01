@@ -122,6 +122,24 @@ impl Settings {
             settings.log_level = "debug".into();
         }
         match &args.command {
+            // The console user's read-only queries use the same filtered status
+            // as the Mac app. Keep the daemon and privileged commands private.
+            #[cfg(target_os = "macos")]
+            Some(
+                Command::Status {
+                    socket: None,
+                    users: false,
+                    ..
+                }
+                | Command::Exit {
+                    socket: None,
+                    action: crate::cli::ExitAction::List { .. },
+                },
+            ) if settings.status_socket.as_deref() == Some(Path::new(DEFAULT_SOCKET))
+                && !rustix::process::geteuid().is_root() =>
+            {
+                settings.status_socket = Some(abyss_ipc::DESKTOP_SOCKET.into());
+            }
             Some(Command::Join { hostname, panel, .. }) => {
                 if let Some(v) = hostname {
                     settings.hostname = Some(v.clone());

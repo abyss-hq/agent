@@ -39,6 +39,36 @@ fn an_empty_file_has_the_defaults_of_the_service() -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn only_unprivileged_status_reads_use_the_desktop_socket_by_default() -> Result<()> {
+    let private = Some(Path::new(DEFAULT_SOCKET));
+    let read = if rustix::process::geteuid().is_root() {
+        private
+    } else {
+        Some(Path::new(abyss_ipc::DESKTOP_SOCKET))
+    };
+    for args in [&["status"][..], &["status", "--json"], &["exit", "list"]] {
+        assert_eq!(load("", args)?.status_socket.as_deref(), read);
+        assert!(load("status_socket = ''", args)?.status_socket.is_none());
+        let other = load("status_socket = '/tmp/other.sock'", args)?;
+        assert_eq!(other.status_socket.as_deref(), Some(Path::new("/tmp/other.sock")));
+    }
+    for args in [
+        &["device"][..],
+        &["status", "--users"],
+        &["status", "-s", DEFAULT_SOCKET],
+        &["exit", "list", "-s", DEFAULT_SOCKET],
+        &["exit", "import"],
+        &["exit", "off"],
+    ] {
+        assert_eq!(load("", args)?.status_socket.as_deref(), private);
+    }
+    let manual = load("", &["--state-dir", "/tmp/own", "status"])?;
+    assert_eq!(manual.status_socket.as_deref(), Some(Path::new("/tmp/own/status.sock")));
+    Ok(())
+}
+
 #[test]
 fn every_example_in_the_file_is_a_real_key() -> Result<()> {
     let example = include_str!("../../../deploy/config.toml");

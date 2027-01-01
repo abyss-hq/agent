@@ -152,12 +152,18 @@ GUI without sudo. Imports and [exit recovery](exit.md) stay in the CLI.
 ## macOS desktop
 
 The system launchd job for a personal device with the default socket also
-serves `/var/run/abyss-ipc/desktop.sock`. Run the following as the logged-in
-user to check access.
+serves `/var/run/abyss-ipc/desktop.sock`. The logged-in user can read the
+same filtered status as the Mac app without sudo.
 
 ```sh
-abyss status -s /var/run/abyss-ipc/desktop.sock --json
+abyss status
+abyss status --json
+abyss exit list
 ```
+
+An explicit `--socket` or a custom socket in the configuration takes
+precedence. For full diagnostics, use `sudo abyss status`. An older CLI
+can query the desktop listener with `abyss status -s /var/run/abyss-ipc/desktop.sock`.
 
 The agent checks the kernel-provided peer UID against the current owner of
 `/dev/console` on every request. Processes running as the active non-root
