@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/abyss-hq/agent/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* **ipc:** share the desktop agent socket with the macOS client ([264816c](https://github.com/abyss-hq/agent/commit/264816c5acaa9af4d101711a6dfa80af8aff140c))
+* **mesh:** carry Direct and Relay traffic through an active VPN on macOS ([cb942f7](https://github.com/abyss-hq/agent/commit/cb942f743be6d9a73ed2d4178761fec1973adc27))
+* **monitor:** tell the panel how busy a machine is ([#6](https://github.com/abyss-hq/agent/issues/6)) ([f765c79](https://github.com/abyss-hq/agent/commit/f765c79c1b181ada91f5f412674ff37ccb051cd9))
+
+
+### Bug Fixes
+
+* **cli:** use the desktop socket for unprivileged status on macOS ([d7c277c](https://github.com/abyss-hq/agent/commit/d7c277cd62117166c5c851301b77e5a7a74d884d))
+
 ## [0.4.0](https://github.com/abyss-hq/agent/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 
