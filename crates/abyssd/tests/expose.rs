@@ -6,7 +6,10 @@ use abyssd::{
     names::Names,
 };
 use anyhow::{Context, Result};
-use std::{net::Ipv4Addr, sync::Arc};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     net::TcpListener,
@@ -190,7 +193,17 @@ async fn a_websocket_stays_open_in_both_directions() -> Result<()> {
 
 #[tokio::test]
 async fn other_protocols_pass_as_they_are() -> Result<()> {
-    let listener = TcpListener::bind("[::1]:0").await?;
+    // A program on IPv6 alone. Another test would answer on IPv4 if it got the
+    // same port, so this one is below those that systems hand out.
+    let mut ports = 20_000..30_000_u16;
+    let listener = loop {
+        let port = ports.next().context("no free port")?;
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.is_ok()
+            && let Ok(listener) = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await
+        {
+            break listener;
+        }
+    };
     let port = listener.local_addr()?.port();
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
