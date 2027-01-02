@@ -23,6 +23,30 @@ use tokio_util::{
     task::{AbortOnDropHandle, TaskTracker},
 };
 
+// All sessions and entrances share this socket. Leave room for bursts while
+// the UDP driver is descheduled. The Linux service has CAP_NET_ADMIN, but a
+// local run can still ask for the largest buffers the system permits.
+fn socket_buffers(socket: &UdpSocket) {
+    const BYTES: usize = 4 << 20;
+    let options = socket2::SockRef::from(socket);
+    if options.recv_buffer_size().is_ok_and(|size| size < BYTES) {
+        let _ = options.set_recv_buffer_size(BYTES);
+    }
+    if options.send_buffer_size().is_ok_and(|size| size < BYTES) {
+        let _ = options.set_send_buffer_size(BYTES);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::socket::{setsockopt, sockopt};
+        if options.recv_buffer_size().is_ok_and(|size| size < BYTES) {
+            let _ = setsockopt(socket, sockopt::RcvBufForce, &BYTES);
+        }
+        if options.send_buffer_size().is_ok_and(|size| size < BYTES) {
+            let _ = setsockopt(socket, sockopt::SndBufForce, &BYTES);
+        }
+    }
+}
+
 type Pending = (Incoming, Arc<str>);
 type Datagram = (RecvMeta, Box<[u8]>);
 
@@ -96,6 +120,7 @@ impl Port {
         changes: watch::Receiver<Arc<Entrances>>,
         drivers: Arc<Drivers>,
     ) -> io::Result<(Self, Listener)> {
+        socket_buffers(&socket);
         let (tx, pending) = mpsc::channel(256);
         let forwarders = Arc::new(Forwarders {
             entries: changes.clone(),

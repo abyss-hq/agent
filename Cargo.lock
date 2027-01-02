@@ -247,6 +247,7 @@ dependencies = [
  "meow-dns",
  "meow-proxy",
  "meow-transport",
+ "nix 0.32.0",
  "prost",
  "quinn",
  "quinn-proto",
