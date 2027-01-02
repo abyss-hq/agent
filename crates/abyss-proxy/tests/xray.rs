@@ -42,6 +42,8 @@ async fn socks(addr: SocketAddr, cmd: u8, port: u16) -> Result<(TcpStream, u16)>
 struct Stock {
     bin: PathBuf,
     sing_box: bool,
+    /// Older than the ones in use now.
+    old: bool,
     fingerprint: &'static str,
 }
 
@@ -52,6 +54,7 @@ impl Stock {
             clients.push(Self {
                 bin: bin.into(),
                 sing_box: true,
+                old: false,
                 fingerprint: "chrome",
             });
         }
@@ -62,6 +65,7 @@ impl Stock {
         Ok(Self {
             bin: env::var("ABYSS_STOCK_XRAY")?.into(),
             sing_box: false,
+            old: false,
             fingerprint: "chrome",
         })
     }
@@ -154,11 +158,17 @@ async fn check_client(
         let kind = if fronts.is_empty() { "reality" } else { "tls" };
         stream["security"] = json!(kind);
         stream[format!("{kind}Settings")] = xray_tls;
+        // Xray 26.12.22 refuses `vnext`, and an old one knows nothing else.
+        let mut settings = json!({"address":"127.0.0.1","port":entrance.port(),
+            "id":user.to_string(),"encryption":"none","flow":flow});
+        if client.old {
+            settings = json!({"vnext":[{"address":"127.0.0.1","port":entrance.port(),
+                "users":[{"id":user.to_string(),"encryption":"none","flow":flow}]}]});
+        }
         json!({"log":{"loglevel":"warning","access":"none"},
             "inbounds":[{"listen":"127.0.0.1","port":socks_addr.port(),"protocol":"socks","settings":{"udp":true}}],
             "outbounds":[{"protocol":"vless","sendThrough":source,
-                "settings":{"vnext":[{"address":"127.0.0.1","port":entrance.port(),
-                    "users":[{"id":user.to_string(),"encryption":"none","flow":flow}]}]},
+                "settings":settings,
                 "streamSettings":stream}]
         })
     };
@@ -272,6 +282,7 @@ async fn vision() -> Result<()> {
             clients.push(Stock {
                 bin,
                 sing_box,
+                old: true,
                 fingerprint: "chrome",
             });
         }
