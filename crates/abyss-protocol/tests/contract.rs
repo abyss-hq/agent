@@ -89,6 +89,40 @@ fn policies_and_credentials_must_survive_reloading_safely() {
 }
 
 #[test]
+fn a_name_on_the_https_port_has_one_destination() {
+    let good = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.forwarder-names.json"
+    ))
+    .unwrap();
+    let refused = |change: fn(&mut SnapshotNode)| {
+        let mut bad = good.clone();
+        change(bad.node.as_mut().unwrap());
+        matches!(bad.validate(), Err(Error::Invalid("forward names")))
+    };
+    assert!(refused(|n| n.forwards[3].server_names = vec!["www.example.edu".into()]));
+    assert!(refused(|n| n.forwards[2].server_names = vec!["www.example.net".into()]));
+    assert!(!refused(|n| n.forwards[2].server_names = vec!["www.example.edu".into()]));
+    // The names of an exit node on the port are its own.
+    let with_exit = |node: &mut SnapshotNode, port| {
+        let other = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.active.json")).unwrap();
+        let mut inbound = other.node.unwrap().inbound.unwrap();
+        inbound.port = port;
+        inbound.server_names = vec![node.forwards[0].server_names[0].clone()];
+        node.role.clear();
+        node.roles = vec!["exit_node".into(), "forwarder".into()];
+        node.forward = Some(None);
+        node.inbound = Some(inbound);
+    };
+    let check = |port| {
+        let mut snapshot = good.clone();
+        with_exit(snapshot.node.as_mut().unwrap(), port);
+        snapshot.validate()
+    };
+    assert!(matches!(check(443), Err(Error::Invalid("forward names"))));
+    assert!(check(9443).is_ok());
+}
+
+#[test]
 fn a_relay_over_websocket_shares_its_port_with_one_listener_of_that_kind() {
     let good = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.websocket.json")).unwrap();
     let node = good.node.as_ref().unwrap();

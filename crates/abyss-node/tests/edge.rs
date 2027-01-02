@@ -1,6 +1,9 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use abyss_node::edge::{Edge, EdgeConfig, EdgeService};
+use abyss_node::{
+    edge::{Edge, EdgeConfig, EdgeService},
+    hello,
+};
 use abyss_protocol::LinkRequest;
 use rcgen::generate_simple_self_signed;
 use tokio::{
@@ -10,7 +13,7 @@ use tokio::{
 };
 use tokio_rustls::{
     TlsConnector,
-    rustls::{ClientConfig, RootCertStore, crypto::ring},
+    rustls::{ClientConfig, RootCertStore, crypto::ring, server::ClientHello},
 };
 
 const HOST: &str = "downloads.example.org";
@@ -155,15 +158,17 @@ async fn shared_port_routing_keeps_client_hello_intact() {
     let mut wrong = TcpStream::connect(addr).await.unwrap();
     wrong.write_all(b"other role").await.unwrap();
     let (mut conn, _) = server.accept().await.unwrap();
-    assert!(!svc.matches(&conn).await);
+    assert_eq!(hello::peek(&conn, |hello| svc.owns(hello)).await, None);
     let mut buf = [0; 10];
     conn.read_exact(&mut buf).await.unwrap();
     assert_eq!(&buf, b"other role");
 
     let task = tokio::spawn(async move {
         let (conn, _) = server.accept().await.unwrap();
-        assert_eq!(svc.matched_host(&conn).await.as_deref(), Some(HOST));
-        assert!(svc.matches(&conn).await);
+        for _ in 0..2 {
+            let seen = |hello: &ClientHello<'_>| (hello.server_name() == Some(HOST), svc.owns(hello));
+            assert_eq!(hello::peek(&conn, seen).await, Some((true, true)));
+        }
         svc.serve(conn).await.unwrap();
     });
     let resp = request(&client, addr, HOST, "GET /").await;

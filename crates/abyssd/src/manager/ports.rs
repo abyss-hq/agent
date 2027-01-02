@@ -52,7 +52,7 @@ impl Manager {
             .map(|p| p.id.as_str())
             .collect();
         let forwards: BTreeSet<_> = config::forwards(node)
-            .filter(|f| config::forwards(previous).any(|old| old == *f))
+            .filter(|f| config::forwards(previous).any(|old| config::same_path(&old, f)))
             .map(|f| f.id)
             .collect();
         if !keep_primary {
@@ -233,6 +233,24 @@ impl Manager {
         Ok(())
     }
 
+    /// Let the HTTPS port lead to the paths that are open now.
+    fn lead_by_name(&self, node: &SnapshotNode) {
+        let Some(shared) = &self.live.shared else { return };
+        let mut names = shared::Names::new();
+        for path in config::forwards(node) {
+            if let Some(queue) = self.live.forward.get(&path.id).and_then(Forwarder::queue) {
+                names.extend(config::names_of(node, &path).map(|name| (name.clone(), queue.clone())));
+            }
+        }
+        shared.lead(names);
+    }
+
+    /// Whether the HTTPS port leads to this path by all of its names.
+    pub(super) fn is_led_by_name(&self, path: &api::ForwardPath) -> bool {
+        let Some(shared) = &self.live.shared else { return false };
+        !path.server_names.is_empty() && path.server_names.iter().all(|name| shared.leads(name))
+    }
+
     pub(super) async fn activate(&mut self, node: &SnapshotNode, own: &[IpAddr], devices: Vec<[u8; 32]>) -> Result<()> {
         let mut failed = vec![];
         if self.prepare_edge(node).await.is_err() {
@@ -268,6 +286,7 @@ impl Manager {
                 failed.push(port);
             }
         }
+        self.lead_by_name(node);
         failed.sort_unstable();
         failed.dedup();
         let pending = self.live.quic.values().any(|q| q.server.is_none());

@@ -4,6 +4,9 @@ use std::collections::HashSet;
 use crate::{Error, Inbound, Profile, Relay, Snapshot, SnapshotNode, User, WatchPorts};
 use Error::Invalid;
 
+/// The port that forwarding paths share by name.
+const HTTPS: u16 = 443;
+
 pub(crate) fn noncanonical(id: &str) -> bool {
     id.bytes().any(|b| b.is_ascii_uppercase())
 }
@@ -218,6 +221,30 @@ impl SnapshotNode {
         for f in &self.forwards {
             if !ids.insert(&f.id) || !ports.insert((&f.network, f.port)) {
                 return Err(Invalid("forward port or id"));
+            }
+        }
+        self.check_forward_names()
+    }
+
+    /// A connection to the HTTPS port has one destination at most.
+    fn check_forward_names(&self) -> Result<(), Error> {
+        let mut taken = HashSet::new();
+        if let Some(relay) = self.relay.as_ref().filter(|r| r.port == HTTPS) {
+            taken.extend(&relay.server_names);
+        }
+        if let Some(inbound) = &self.inbound {
+            let reality = |kind: &str, port| !matches!(kind, "ws" | "hysteria2") && port == HTTPS;
+            if reality(&inbound.transport.kind, inbound.port)
+                || inbound.profiles.iter().any(|p| reality(&p.transport.kind, p.port))
+            {
+                taken.extend(&inbound.server_names);
+            }
+        }
+        let primary = self.primary_forward().map(|f| ("tcp", &f.server_names));
+        let others = self.forwards.iter().map(|f| (f.network.as_str(), &f.server_names));
+        for (network, names) in primary.into_iter().chain(others) {
+            if !names.is_empty() && network != "tcp" || !names.iter().all(|name| taken.insert(name)) {
+                return Err(Invalid("forward names"));
             }
         }
         Ok(())

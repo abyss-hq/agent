@@ -102,9 +102,9 @@ impl Manager {
         for f in config::forwards(node) {
             let ready = self.live.forward.get(&f.id).is_some_and(|server| !server.is_finished());
             profiles.push(ReportProfile {
-                id: f.id,
                 ready,
-                shared: false,
+                shared: ready && self.is_led_by_name(&f),
+                id: f.id,
             });
         }
         let edge = node.edge.is_some()
@@ -137,6 +137,11 @@ impl Manager {
                 }
             }
             "forwarder" => {
+                let https = self.opts.edge_port;
+                let named = profiles.iter().any(|p| p.shared);
+                if named && !config::forwards(node).any(|f| f.network == "tcp" && f.port == https && ready(&f.id)) {
+                    listen(https, false);
+                }
                 for f in config::forwards(node).filter(|f| ready(&f.id)) {
                     listen(f.port, f.network == "udp");
                 }

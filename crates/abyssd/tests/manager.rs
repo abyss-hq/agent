@@ -700,6 +700,7 @@ async fn tcp_forwarders_can_swap_ports_and_a_null_primary_is_absent() -> Result<
                 address: "127.0.0.1".into(),
                 port: target.local_addr()?.port(),
             },
+            ..Default::default()
         });
     }
     drop((a, b));
@@ -724,6 +725,219 @@ async fn tcp_forwarders_can_swap_ports_and_a_null_primary_is_absent() -> Result<
             assert_eq!(&buf, b"hi");
         }
     }
+    mgr.shutdown().await;
+    Ok(())
+}
+
+/// The first bytes of a browser that opens the site `name`.
+fn client_hello(name: &str) -> Result<Vec<u8>> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+    let mut tls = rustls::ClientConnection::new(Arc::new(config), name.to_owned().try_into()?)?;
+    let mut bytes = Vec::new();
+    tls.write_tls(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Send `first` to a port in two pieces. Returns both ends of the connection
+/// once `target` has all of it.
+async fn arrives(port: u16, first: &[u8], target: &TcpListener) -> Result<(TcpStream, TcpStream)> {
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await?;
+    client.set_nodelay(true)?;
+    let (start, rest) = first.split_at(first.len() / 2);
+    client.write_all(start).await?;
+    sleep(Duration::from_millis(20)).await;
+    client.write_all(rest).await?;
+    let (mut origin, _) = timeout(WAIT, target.accept()).await??;
+    let mut got = vec![0; first.len()];
+    timeout(WAIT, origin.read_exact(&mut got)).await??;
+    assert!(got == first);
+    Ok((client, origin))
+}
+
+async fn free_port() -> Result<u16> {
+    Ok(TcpListener::bind(LOCAL).await?.local_addr()?.port())
+}
+
+fn led_by_name(mgr: &mut Manager) -> Vec<(String, bool)> {
+    let profiles = mgr.collect().inbounds.unwrap();
+    assert!(profiles.iter().all(|p| p.ready));
+    profiles.into_iter().map(|p| (p.id, p.shared)).collect()
+}
+
+#[tokio::test]
+async fn destinations_share_the_https_port_by_name() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let state = StateDir::open(tmp.path().join("node"))?;
+    let (main, de, home) = (
+        TcpListener::bind(LOCAL).await?,
+        TcpListener::bind(LOCAL).await?,
+        TcpListener::bind(LOCAL).await?,
+    );
+    let mut opts = options();
+    opts.edge_port = free_port().await?;
+    let https = opts.edge_port;
+    let ports = [free_port().await?, free_port().await?];
+    let mut mgr = Manager::new(state, opts, None)?;
+    let mut config = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.forwarder-names.json"
+    ))?;
+    let node = config.node.as_mut().unwrap();
+    let here = |target: &TcpListener| -> Result<api::Upstream> {
+        Ok(api::Upstream {
+            address: "127.0.0.1".into(),
+            port: target.local_addr()?.port(),
+        })
+    };
+    let first = node.forward.as_mut().unwrap().as_mut().unwrap();
+    first.port = https;
+    first.upstream = here(&main)?;
+    node.forwards.truncate(2);
+    for ((path, port), target) in node.forwards.iter_mut().zip(ports).zip([&de, &home]) {
+        path.port = port;
+        path.upstream = here(target)?;
+    }
+    mgr.apply(&config).await?;
+    let told = |de, home| vec![("forward".into(), false), ("de".into(), de), ("home".into(), home)];
+    assert_eq!(led_by_name(&mut mgr), told(true, true));
+
+    let (mut client, mut origin) = arrives(https, &client_hello("www.Example.org")?, &de).await?;
+    arrives(https, &client_hello("example.org")?, &de).await?;
+    arrives(https, &client_hello("www.example.net")?, &home).await?;
+    // Everything else stays with the path that has the port.
+    arrives(https, &client_hello("www.example.com")?, &main).await?;
+    arrives(https, b"no TLS at all", &main).await?;
+    // On the port of a path no name matters.
+    arrives(ports[0], &client_hello("www.example.net")?, &de).await?;
+
+    // The names move to the other path, and the open connection stays.
+    let forwards = &mut config.node.as_mut().unwrap().forwards;
+    let names = std::mem::take(&mut forwards[0].server_names);
+    forwards[1].server_names = names;
+    mgr.apply(&config).await?;
+    assert_eq!(led_by_name(&mut mgr), told(false, true));
+    origin.write_all(b"a").await?;
+    assert_eq!(timeout(WAIT, client.read_u8()).await??, b'a');
+    client.write_all(b"b").await?;
+    assert_eq!(timeout(WAIT, origin.read_u8()).await??, b'b');
+    arrives(https, &client_hello("www.example.org")?, &home).await?;
+    arrives(https, &client_hello("www.example.net")?, &main).await?;
+
+    // Without a listener of its own the port is open for the names alone.
+    config.node.as_mut().unwrap().forward = Some(None);
+    mgr.apply(&config).await?;
+    arrives(https, &client_hello("www.example.org")?, &home).await?;
+    let mut stranger = TcpStream::connect(("127.0.0.1", https)).await?;
+    stranger.write_all(&client_hello("www.example.com")?).await?;
+    assert!(!matches!(timeout(WAIT, stranger.read(&mut [0])).await?, Ok(1..)));
+    config.node.as_mut().unwrap().forwards[1].server_names.clear();
+    mgr.apply(&config).await?;
+    assert!(TcpStream::connect(("127.0.0.1", https)).await.is_err());
+    arrives(ports[1], b"still here", &home).await?;
+    mgr.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn apps_reach_two_exits_over_one_port_of_an_entrance() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (mut front, mut nodes, mut apps) = (Vec::new(), Vec::new(), Vec::new());
+    for site in ["www.example.org", "www.example.net"] {
+        let state = StateDir::open(tmp.path().join(site))?;
+        let mut exit = Manager::new(state, options(), None)?;
+        let mut config = Snapshot::decode(include_bytes!("../../../protocol/v1/testdata/config.active.json"))?;
+        let user = &mut config.users[0];
+        user.expires_at = None;
+        let uuid = user.uuid.parse()?;
+        let inbound = config.node.as_mut().unwrap().inbound.as_mut().unwrap();
+        inbound.port = free_port().await?;
+        inbound.server_names = vec![site.into()];
+        let (port, short_id) = (inbound.port, inbound.short_ids[0].clone());
+        exit.apply(&config).await?;
+        let public_key = decode_key(&exit.collect().inbound.public_key)?;
+        front.push(api::ForwardPath {
+            id: format!("path-{port}"),
+            network: "tcp".into(),
+            port: free_port().await?,
+            upstream: api::Upstream {
+                address: "127.0.0.1".into(),
+                port,
+            },
+            server_names: vec![site.into()],
+        });
+        apps.push((site, uuid, proxy::Carrier::Reality { public_key, short_id }));
+        nodes.push(exit);
+    }
+    let mut opts = options();
+    opts.edge_port = free_port().await?;
+    let port = opts.edge_port;
+    let mut entrance = Manager::new(StateDir::open(tmp.path().join("entrance"))?, opts, None)?;
+    let mut config = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.forwarder-unset.json"
+    ))?;
+    config.node.as_mut().unwrap().forwards = front;
+    entrance.apply(&config).await?;
+    assert!(led_by_name(&mut entrance).iter().all(|(_, shared)| *shared));
+    for ((site, uuid, carrier), exit) in apps.into_iter().zip(&mut nodes) {
+        let client = proxy::Client {
+            server: "127.0.0.1".into(),
+            port,
+            name: site.into(),
+            uuid,
+            carrier,
+        };
+        let (origin, echo) = echo().await?;
+        let host = "127.0.0.1".into();
+        let mut conn = client.connect(proxy::Target { host, port: origin }).await?;
+        conn.write_all(b"hello").await?;
+        conn.flush().await?;
+        let mut buf = [0; 5];
+        timeout(WAIT, conn.read_exact(&mut buf)).await??;
+        assert_eq!(&buf, b"hello");
+        assert_eq!(exit.collect().traffic, api::Traffic { up: 5, down: 5 });
+        drop(conn);
+        timeout(WAIT, echo).await??;
+    }
+    entrance.shutdown().await;
+    for mut exit in nodes {
+        exit.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_taken_https_port_leaves_the_paths_on_their_own() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let state = StateDir::open(tmp.path().join("node"))?;
+    let other = TcpListener::bind(LOCAL).await?;
+    let target = TcpListener::bind(LOCAL).await?;
+    let mut opts = options();
+    opts.edge_port = other.local_addr()?.port();
+    let https = opts.edge_port;
+    let mut mgr = Manager::new(state, opts, None)?;
+    let mut config = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.forwarder-names.json"
+    ))?;
+    let node = config.node.as_mut().unwrap();
+    node.forward = Some(None);
+    node.forwards.truncate(1);
+    let port = free_port().await?;
+    node.forwards[0].port = port;
+    node.forwards[0].upstream = api::Upstream {
+        address: "127.0.0.1".into(),
+        port: target.local_addr()?.port(),
+    };
+    assert!(mgr.apply(&config).await.is_err());
+    assert_eq!(led_by_name(&mut mgr), [("de".to_owned(), false)]);
+    arrives(port, b"hello", &target).await?;
+    // The agent tries again once the other program has gone.
+    drop(other);
+    mgr.apply(&config).await?;
+    assert_eq!(led_by_name(&mut mgr), [("de".to_owned(), true)]);
+    arrives(https, &client_hello("www.example.org")?, &target).await?;
     mgr.shutdown().await;
     Ok(())
 }
@@ -939,6 +1153,26 @@ async fn edge_serves_renewed_certificate_files() -> Result<()> {
     mgr.maintain().await?;
     assert_eq!(get(&next_cert).await?.status(), 404);
     assert!(get(&cert).await.is_err());
+
+    // A name of the edge leads to no forwarding path, its other names do.
+    let target = TcpListener::bind(LOCAL).await?;
+    let node = config.node.as_mut().unwrap();
+    node.role.clear();
+    node.roles = vec!["edge".into(), "forwarder".into()];
+    node.forwards = vec![api::ForwardPath {
+        id: "de".into(),
+        network: "tcp".into(),
+        port: free_port().await?,
+        upstream: api::Upstream {
+            address: "127.0.0.1".into(),
+            port: target.local_addr()?.port(),
+        },
+        server_names: vec![name.clone(), "www.example.org".into()],
+    }];
+    mgr.apply(&config).await?;
+    assert_eq!(led_by_name(&mut mgr), [("de".to_owned(), false)]);
+    assert_eq!(get(&next_cert).await?.status(), 404);
+    arrives(port, &client_hello("www.example.org")?, &target).await?;
     mgr.shutdown().await;
     Ok(())
 }

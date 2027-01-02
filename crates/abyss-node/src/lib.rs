@@ -39,4 +39,5 @@ impl Usage {
 
 pub mod edge;
 pub mod forwarder;
+pub mod hello;
 mod listener;

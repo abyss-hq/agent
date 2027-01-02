@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "revision": "4d3c2b1a.44",
+  "generation": 44,
+  "node": {
+    "id": "4d3c2b1a-0f9e-4d8c-a7b6-5e4d3c2b1a09",
+    "role": "forwarder",
+    "status": "active",
+    "forward": {
+      "port": 443,
+      "upstream": {
+        "address": "nl1.example.com",
+        "port": 443
+      }
+    },
+    "forwards": [
+      {
+        "id": "de",
+        "network": "tcp",
+        "port": 8443,
+        "upstream": {
+          "address": "de1.example.com",
+          "port": 443
+        },
+        "server_names": [
+          "*.example.org"
+        ]
+      },
+      {
+        "id": "home",
+        "network": "tcp",
+        "port": 8444,
+        "upstream": {
+          "address": "192.0.2.7",
+          "port": 8443
+        },
+        "server_names": [
+          "www.example.net"
+        ]
+      },
+      {
+        "id": "same",
+        "network": "tcp",
+        "port": 8445,
+        "upstream": {
+          "address": "192.0.2.8",
+          "port": 443
+        }
+      },
+      {
+        "id": "quic",
+        "network": "udp",
+        "port": 443,
+        "upstream": {
+          "address": "de1.example.com",
+          "port": 443
+        }
+      }
+    ]
+  },
+  "users": [],
+  "report_interval_sec": 60
+}

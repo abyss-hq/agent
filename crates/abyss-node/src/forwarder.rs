@@ -160,6 +160,7 @@ impl Upstream {
 pub struct Forwarder {
     listener: Listener,
     usage: Arc<Usage>,
+    queue: Option<mpsc::Sender<TcpStream>>,
 }
 
 impl Forwarder {
@@ -195,11 +196,15 @@ impl Forwarder {
         let cfg = &upstream.cfg;
         let usage = Arc::new(Usage::default());
         let counter = usage.clone();
+        let mut queue = None;
         let listener = match cfg.protocol {
             Protocol::Tcp => {
-                let (addr, source) = match incoming {
-                    Some(queue) => (cfg.listen, Source::Shared(queue)),
-                    None => Source::bind(cfg.listen).await?,
+                let (addr, source) = if let Some(shared) = incoming {
+                    (cfg.listen, Source::shared(shared))
+                } else {
+                    let (addr, mut source) = Source::bind(cfg.listen).await?;
+                    queue = Some(source.join());
+                    (addr, source)
                 };
                 Listener::tcp(addr, source, cfg.max_sessions, move |client| {
                     tcp_session(client, upstream.clone(), counter.clone())
@@ -210,7 +215,7 @@ impl Forwarder {
                 Listener::new(sock.local_addr()?, |stop| udp_loop(sock, upstream, counter, stop))
             }
         };
-        Ok(Self { listener, usage })
+        Ok(Self { listener, usage, queue })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -219,6 +224,12 @@ impl Forwarder {
 
     pub fn is_finished(&self) -> bool {
         self.listener.is_finished()
+    }
+
+    /// Where a shared port sends the connections that it has accepted for
+    /// this path. Of a TCP path with a port of its own.
+    pub fn queue(&self) -> Option<mpsc::Sender<TcpStream>> {
+        self.queue.clone()
     }
 
     /// Active client TCP connections or UDP associations, including idle ones.

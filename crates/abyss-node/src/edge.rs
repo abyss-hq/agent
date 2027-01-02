@@ -28,13 +28,11 @@ use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
 };
-use tokio::{
-    io::AsyncWriteExt,
-    net::TcpStream,
-    sync::watch,
-    time::{sleep, timeout},
+use tokio::{io::AsyncWriteExt, net::TcpStream, sync::watch, time::timeout};
+use tokio_rustls::{
+    LazyConfigAcceptor,
+    rustls::server::{Acceptor, ClientHello},
 };
-use tokio_rustls::{LazyConfigAcceptor, rustls::server::Acceptor};
 
 mod acme;
 pub use acme::retain_certificates;
@@ -47,7 +45,6 @@ use crate::listener::{Listener, Source};
 
 const MAX_HEADERS: usize = 64;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-const PEEK_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_HEADER_BYTES: usize = 16 << 10;
 const MAX_CONNECTIONS: usize = 1024;
 type Reply = Response<Full<Bytes>>;
@@ -258,51 +255,10 @@ impl EdgeService {
         Ok(())
     }
 
-    /// Recognize a TLS ClientHello without consuming bytes from another role.
-    pub async fn matches(&self, socket: &TcpStream) -> bool {
-        self.matched_host(socket).await.is_some()
-    }
-
-    /// Peek without taking any bytes from the next protocol on a shared port.
-    /// The caller can track the name and retire only connections to removed hosts.
-    pub async fn matched_host(&self, socket: &TcpStream) -> Option<String> {
-        timeout(PEEK_TIMEOUT, self.peek(socket)).await.ok().flatten()
-    }
-
-    async fn peek(&self, socket: &TcpStream) -> Option<String> {
-        let mut bytes = vec![0_u8; MAX_HEADER_BYTES];
-        let mut acceptor = Acceptor::default();
-        let mut consumed = 0;
-        while consumed < bytes.len() {
-            let Ok(size) = socket.peek(&mut bytes).await else {
-                return None;
-            };
-            if size == 0 || bytes[0] != 22 {
-                return None;
-            }
-            if size <= consumed {
-                // peek stays readable while an incomplete record is buffered.
-                sleep(Duration::from_millis(5)).await;
-                continue;
-            }
-            let mut input = &bytes[consumed..size];
-            while !input.is_empty() {
-                match acceptor.read_tls(&mut input) {
-                    Ok(0) | Err(_) => return None,
-                    Ok(n) => consumed += n,
-                }
-                match acceptor.accept() {
-                    Ok(Some(accepted)) => {
-                        let hello = accepted.client_hello();
-                        let name = hello.server_name()?.to_ascii_lowercase();
-                        return self.0.hosts.read().unwrap().owns(hello).then_some(name);
-                    }
-                    Ok(None) => {}
-                    Err(_) => return None,
-                }
-            }
-        }
-        None
+    /// Whether a connection on a shared port is for one of these names, or a
+    /// challenge of the certificate authority.
+    pub fn owns(&self, hello: &ClientHello<'_>) -> bool {
+        self.0.hosts.read().unwrap().owns(hello)
     }
 
     pub async fn serve(&self, socket: TcpStream) -> io::Result<()> {
@@ -317,7 +273,7 @@ impl EdgeService {
                 .hosts
                 .read()
                 .unwrap()
-                .select(start.client_hello())
+                .select(&start.client_hello())
                 .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "unavailable Edge host"))?;
             Ok::<_, io::Error>((start.into_stream(cfg).await?, challenge))
         })

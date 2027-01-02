@@ -9,32 +9,64 @@ use tokio::{
     time::sleep,
 };
 
-/// A port of its own, or connections already accepted on a shared one.
-pub(crate) enum Source {
-    Direct(TcpListener),
-    Shared(mpsc::Receiver<TcpStream>),
+/// Connections from a shared port that wait for their turn.
+const QUEUED: usize = 512;
+
+/// A port of its own, connections already accepted on a shared one, or both.
+pub(crate) struct Source {
+    listener: Option<TcpListener>,
+    queue: Option<mpsc::Receiver<TcpStream>>,
 }
 
 impl Source {
     pub(crate) async fn bind(addr: SocketAddr) -> io::Result<(SocketAddr, Self)> {
         let listener = TcpListener::from_std(abyss_core::listen::tcp(addr)?)?;
-        Ok((listener.local_addr()?, Self::Direct(listener)))
+        let addr = listener.local_addr()?;
+        Ok((
+            addr,
+            Self {
+                listener: Some(listener),
+                queue: None,
+            },
+        ))
+    }
+
+    pub(crate) fn shared(queue: mpsc::Receiver<TcpStream>) -> Self {
+        Self {
+            listener: None,
+            queue: Some(queue),
+        }
+    }
+
+    /// Take connections from another port as well.
+    pub(crate) fn join(&mut self) -> mpsc::Sender<TcpStream> {
+        let (sender, queue) = mpsc::channel(QUEUED);
+        self.queue = Some(queue);
+        sender
     }
 
     async fn next(&mut self) -> Option<TcpStream> {
-        let listener = match self {
-            Self::Shared(queue) => return queue.recv().await,
-            Self::Direct(listener) => listener,
-        };
-        let mut pause = Duration::from_millis(10);
-        loop {
-            if let Ok((socket, _)) = listener.accept().await {
-                return Some(socket);
-            }
-            // A full file descriptor table must not spin the executor.
-            sleep(pause).await;
-            pause = (pause * 2).min(Duration::from_secs(1));
+        match (&self.listener, &mut self.queue) {
+            (Some(listener), Some(queue)) => tokio::select! {
+                socket = accept(listener) => Some(socket),
+                Some(socket) = queue.recv() => Some(socket),
+            },
+            (Some(listener), None) => Some(accept(listener).await),
+            (None, Some(queue)) => queue.recv().await,
+            (None, None) => None,
         }
+    }
+}
+
+async fn accept(listener: &TcpListener) -> TcpStream {
+    let mut pause = Duration::from_millis(10);
+    loop {
+        if let Ok((socket, _)) = listener.accept().await {
+            return socket;
+        }
+        // A full file descriptor table must not spin the executor.
+        sleep(pause).await;
+        pause = (pause * 2).min(Duration::from_secs(1));
     }
 }
 

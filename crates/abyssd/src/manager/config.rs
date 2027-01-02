@@ -10,8 +10,21 @@ pub(super) fn forwards(node: &SnapshotNode) -> impl Iterator<Item = ForwardPath>
             network: "tcp".into(),
             port: f.port,
             upstream: f.upstream.clone(),
+            server_names: f.server_names.clone(),
         })
         .chain(node.forwards.iter().cloned())
+}
+
+/// The names that lead to a path on the HTTPS port. Those of an edge have
+/// other links there.
+pub(super) fn names_of<'a>(node: &'a SnapshotNode, path: &'a ForwardPath) -> impl Iterator<Item = &'a String> {
+    let taken = |name: &&String| node.edge.iter().any(|edge| edge.hosts.contains(name));
+    path.server_names.iter().filter(move |name| !taken(name))
+}
+
+/// Another list of names closes no connection of a path.
+pub(super) fn same_path(a: &ForwardPath, b: &ForwardPath) -> bool {
+    (&a.id, &a.network, a.port, &a.upstream) == (&b.id, &b.network, b.port, &b.upstream)
 }
 
 /// The relay on the primary listener.
@@ -72,8 +85,9 @@ pub(super) fn needs_reality(node: &SnapshotNode) -> bool {
     node.has_role("exit_node") || reality_relay(node).is_some()
 }
 
+/// Whether anything but an edge needs the HTTPS port.
 pub(super) fn uses_port(node: &SnapshotNode, port: u16, live: &super::Active) -> bool {
-    if forwards(node).any(|f| f.network == "tcp" && f.port == port) {
+    if forwards(node).any(|f| f.network == "tcp" && (f.port == port || !f.server_names.is_empty())) {
         return true;
     }
     let relay = |r: &Relay| live.link.is_some() && r.port == port;

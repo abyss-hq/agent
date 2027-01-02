@@ -107,7 +107,7 @@
       }
     },
     "NodeConfigSeveral": {
-      "description": "Each role has the settings it has alone. The primary VPN listener and a relay with REALITY share it with the same `port`, `server_names`, `short_ids` and `target`. The VLESS UUID distinguishes a computer from a VPN app. Forwarding paths have ports of their own. An edge shares TCP port 443 with any other role.",
+      "description": "Each role has the settings it has alone. The primary VPN listener and a relay with REALITY share it with the same `port`, `server_names`, `short_ids` and `target`. The VLESS UUID distinguishes a computer from a VPN app. Forwarding paths have ports of their own, and may share TCP port 443 by name. An edge shares that port with any other role.",
       "type": "object",
       "required": ["id", "roles", "status"],
       "properties": {
@@ -518,7 +518,8 @@
       "required": ["port", "upstream"],
       "properties": {
         "port": { "description": "The TCP port clients dial.", "$ref": "common.schema.json#/$defs/Port" },
-        "upstream": { "$ref": "#/$defs/NodeUpstream" }
+        "upstream": { "$ref": "#/$defs/NodeUpstream" },
+        "server_names": { "$ref": "#/$defs/NodeForwardNames" }
       }
     },
     "NodeForwards": {
@@ -535,8 +536,13 @@
         "id": { "$ref": "#/$defs/NodeProfileId" },
         "network": { "type": "string", "enum": ["tcp", "udp"] },
         "port": { "$ref": "common.schema.json#/$defs/Port" },
-        "upstream": { "$ref": "#/$defs/NodeUpstream" }
+        "upstream": { "$ref": "#/$defs/NodeUpstream" },
+        "server_names": { "$ref": "#/$defs/NodeForwardNames" }
       }
+    },
+    "NodeForwardNames": {
+      "description": "Of a TCP path only: TCP port 443 takes this path as well, for a TLS connection with one of these names (SNI), so that several destinations share the port. `port` stays open. A name leads to one path, and to none when a listener of the node on port 443 has it. An older agent ignores the names.",
+      "$ref": "#/$defs/ServerNames"
     },
     "NodeUpstream": {
       "description": "The address and port of the exit node or relay behind a forwarder.",

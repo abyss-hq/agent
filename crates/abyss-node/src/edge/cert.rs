@@ -95,14 +95,14 @@ impl Hosts {
 
     /// Keep a subscription's ClientHello away from fallback services even
     /// while the first certificate is pending.
-    pub fn owns(&self, hello: ClientHello<'_>) -> bool {
+    pub fn owns(&self, hello: &ClientHello<'_>) -> bool {
         hello
             .server_name()
             .is_some_and(|s| self.names.contains(&s.to_ascii_lowercase()))
             || self.select(hello).is_some()
     }
 
-    pub fn select(&self, hello: ClientHello<'_>) -> Option<(Arc<ServerConfig>, bool)> {
+    pub fn select(&self, hello: &ClientHello<'_>) -> Option<(Arc<ServerConfig>, bool)> {
         let host = hello.server_name()?.to_ascii_lowercase();
         if hello
             .alpn()

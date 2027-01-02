@@ -2,7 +2,10 @@
 #[path = "support/tls.rs"]
 mod tls;
 
-use abyss_node::forwarder::{ForwardConfig, Forwarder, Protocol};
+use abyss_node::{
+    forwarder::{ForwardConfig, Forwarder, Protocol},
+    hello,
+};
 use abyss_proxy::*;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -302,6 +305,42 @@ async fn vision() -> Result<()> {
         )
         .await??;
     }
+    Ok(())
+}
+
+/// Forwarding paths share a port by the name in a ClientHello. It has to be
+/// readable whatever browser an app imitates.
+#[tokio::test]
+#[ignore = "requires ABYSS_STOCK_XRAY"]
+async fn the_name_is_readable_with_every_fingerprint() -> Result<()> {
+    let server = TcpListener::bind("127.0.0.1:0").await?;
+    let port = server.local_addr()?.port();
+    let (mut inbounds, mut outbounds, mut rules, mut clients) = (vec![], vec![], vec![], vec![]);
+    for fingerprint in ["chrome", "firefox", "safari", "ios", "edge", "qq", "random"] {
+        let addr = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
+        let name = format!("{fingerprint}.example");
+        inbounds.push(json!({"tag":fingerprint,"listen":"127.0.0.1","port":addr.port(),"protocol":"socks"}));
+        outbounds.push(json!({"tag":name,"protocol":"vless",
+            "settings":{"address":"127.0.0.1","port":port,
+                "id":Uuid::new_v4().to_string(),"encryption":"none","flow":"xtls-rprx-vision"},
+            "streamSettings":{"network":"tcp","security":"reality","realitySettings":{
+                "serverName":name,"fingerprint":fingerprint,"publicKey":public_key(new_key()),"shortId":"1234"}}}));
+        rules.push(json!({"inboundTag":[fingerprint],"outboundTag":name}));
+        clients.push((addr, name));
+    }
+    let config = json!({"log":{"loglevel":"warning","access":"none"},
+        "inbounds":inbounds,"outbounds":outbounds,"routing":{"rules":rules}});
+    let mut child = Stock::xray()?.start(&config).await?;
+    // Xray dials again when a connection is closed.
+    let mut open = vec![];
+    for (addr, name) in clients {
+        let app = socks(addr, 1, 1).await?;
+        let (conn, _) = timeout(Duration::from_secs(3), server.accept()).await??;
+        let seen = hello::peek(&conn, |hello| hello.server_name().map(str::to_owned)).await;
+        assert_eq!(seen.flatten(), Some(name));
+        open.push((app, conn));
+    }
+    child.kill().await?;
     Ok(())
 }
 
