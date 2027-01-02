@@ -32,6 +32,8 @@ sysctl_file=/etc/sysctl.d/00-abyssd.conf
 sysctl_dirs='/etc/sysctl.d /run/sysctl.d /usr/local/lib/sysctl.d /usr/lib/sysctl.d /lib/sysctl.d'
 sysctl_conf=/etc/sysctl.conf
 tw_reuse=/proc/sys/net/ipv4/tcp_tw_reuse
+# The service writes its permission to set the names of the Mesh there.
+polkit_dir=/etc/polkit-1
 service=abyssd
 updates=abyssd-updates
 update_sha256='665717dfee0582c2f3f3346b38cb8635a2b96c536bb121a9e721ad1a0c50bfb4'
@@ -205,7 +207,12 @@ uninstall() {
 		systemctl daemon-reload
 	fi
 	rm -f "$bin_dir/abyss" "$bin_dir/abyssd"
-	if [ "$mac" = yes ]; then rm -f "$mac_log"; else forget_ports; fi
+	if [ "$mac" = yes ]; then
+		rm -f "$mac_log"
+	else
+		forget_ports
+		rm -f "$polkit_dir/rules.d/50-abyssd.rules" "$polkit_dir/localauthority/50-local.d/50-abyssd.pkla"
+	fi
 	if [ "$purge" = yes ]; then
 		rm -rf "$state_dir"
 		echo "The agent and its state are removed."

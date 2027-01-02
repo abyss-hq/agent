@@ -236,6 +236,11 @@ Otherwise it keeps the one it has. A relay or a peer is left out alone when
 The rest of the map applies. Of more than 8 relays or 999 peers the device reads the first. At `expires_at` it drops all
 relays and peers.
 
+Devices have names for each other: the `name` of a device, a dot and the suffix in the optional `dns.suffix`, or
+`abyss.internal` without it. Each agent answers for them itself, at 100.100.100.53 on its Mesh interface, so give no
+device an address in 100.100.100.0/24. A name below the suffix is never looked up elsewhere. Choose a zone that holds
+nothing else.
+
 The optional `entrances` of a relay are TCP forwarders, up to 64 pairs of `address` (IP or DNS name) and `port`.
 Try `reality.address` and `reality.port` first, then the entrances in order. A connection is ready only after the
 relay accepts the device. After a loss, try the next address. Use the last working address to start subsequent retry

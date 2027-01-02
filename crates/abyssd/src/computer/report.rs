@@ -372,9 +372,15 @@ impl Report {
                 });
             }
         }
+        let names = runtime
+            .system_dns
+            .as_ref()
+            .filter(|_| runtime.tun.is_some())
+            .map(|system| json!({"suffix":runtime.names.borrow().suffix(), "error":system.problem()}));
         runtime.status.set_info(json!({
             "name":name, "address":address, "panel":panel, "map":map,
             "notes":notes, "peers":peers,"relays":relays,"mesh":mesh,
+            "names":names,
         }));
     }
 }

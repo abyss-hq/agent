@@ -21,6 +21,9 @@ impl Status {
             if let Some(map) = &mut device.map {
                 map.error = map.error.take().map(|_| "unavailable".into());
             }
+            if let Some(names) = &mut device.names {
+                names.error = names.error.take().map(|_| "unavailable".into());
+            }
         }
         self
     }
@@ -42,6 +45,17 @@ pub struct DeviceStatus {
     pub map: Option<MapStatus>,
     // Missing on older agents. Absence is not evidence of a direct connection.
     pub internet: Option<ExitStatus>,
+    // Missing on older agents, and where the host owns the DNS.
+    pub names: Option<NamesStatus>,
+}
+
+/// The name of every device is its own one, a dot and this suffix.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamesStatus {
+    pub suffix: String,
+    /// Other programs cannot look the names up.
+    pub error: Option<String>,
 }
 
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]

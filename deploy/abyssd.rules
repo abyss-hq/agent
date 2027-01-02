@@ -1,0 +1,19 @@
+// From the Abyss agent, which writes it again at every start of its service.
+// The service tells systemd-resolved who knows the names of the Mesh. The
+// agent changes nothing but its own network interface.
+polkit.addRule(function (action, subject) {
+  if (
+    subject.user == "abyssd" &&
+    [
+      "org.freedesktop.resolve1.set-dns-servers",
+      "org.freedesktop.resolve1.set-domains",
+      "org.freedesktop.resolve1.set-default-route",
+      "org.freedesktop.resolve1.set-llmnr",
+      "org.freedesktop.resolve1.set-mdns",
+      "org.freedesktop.resolve1.set-dns-over-tls",
+      "org.freedesktop.resolve1.set-dnssec",
+    ].indexOf(action.id) >= 0
+  ) {
+    return polkit.Result.YES;
+  }
+});

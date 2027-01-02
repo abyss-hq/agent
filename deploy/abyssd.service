@@ -12,6 +12,8 @@ StateDirectoryMode=0700
 RuntimeDirectory=abyssd
 RuntimeDirectoryMode=0700
 UMask=0077
+# As root: the service itself may not change the DNS of the system.
+ExecStartPre=-+/usr/local/bin/abyssd permit-names
 ExecStart=/usr/local/bin/abyssd
 Restart=on-failure
 RestartSec=5s

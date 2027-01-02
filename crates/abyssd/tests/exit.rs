@@ -616,6 +616,7 @@ fn end_to_end() -> Result<()> {
     mesh()?;
     let status = cli(&["status", "-s", state.join("status.sock").to_str().unwrap()])?;
     ensure!(status.contains("\n  Internet     via First\n"), "{status}");
+    ensure!(status.contains("  *.abyss.internal\n"), "{status}");
     // Names, also through a socket bound like that of systemd-resolved.
     let host = ("origin.test", 80)
         .to_socket_addrs()?
@@ -631,6 +632,18 @@ fn end_to_end() -> Result<()> {
     ensure!(
         ask(&socket, "192.168.1.1:53", &query(5, "a.test"))?.ends_with(&[93, 184, 216, 34]),
         "wrong answer"
+    );
+    // Names of the Mesh are answered here. Both networks would know another
+    // address for them.
+    let known = query(8, "desktop.abyss.internal");
+    let unknown = query(9, "printer.abyss.internal");
+    ensure!(
+        ask(&socket, "192.168.1.1:53", &known)?.ends_with(&[100, 83, 4, 17]),
+        "a name of the Mesh went elsewhere"
+    );
+    ensure!(
+        ask(&socket, "192.168.1.1:53", &unknown)?[3] & 15 == 3,
+        "a name that the Mesh does not have went elsewhere"
     );
     // The agent asks the system for its own servers. Only the local network
     // may answer that, or a failed exit would take the relays with it.

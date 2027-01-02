@@ -14,8 +14,8 @@ out. A removed computer says nothing.
 The Mesh TUN has MTU 1280 and the connected IPv4 network `100.64.0.0/10`.
 On Windows its driver is Wintun, and the installer lets this network through
 the firewall, which closes unknown interfaces.
-It leaves default routes and system DNS unchanged. A selected
-[internet exit](exit.md) takes over both. Each peer has one AmneziaWG
+It leaves default routes unchanged, and the system DNS for all but the
+[names](#names) of the Mesh. A selected [internet exit](exit.md) takes over both. Each peer has one AmneziaWG
 tunnel across direct UDP and relay paths. A relay lane uses VLESS + REALITY
 with Vision, or VLESS in a WebSocket at a relay with a `url`, then the
 Noise registration. A relay transports sealed
@@ -27,6 +27,44 @@ When a peer moves, only that peer's flows expire. An address change alone
 preserves established AmneziaWG sessions, Direct paths and Lighthouse connections.
 Applications bound to the previous IP need to bind again. If the OS rejects
 the update the daemon reopens the tunnel with the new map.
+
+## Names
+
+Every device has a name, and the agent knows those of the signed map. Programs
+use them in place of addresses, in full or without the suffix.
+
+```sh
+ssh nas.abyss.internal
+ssh nas
+```
+
+The suffix is `abyss.internal`, unless the map has another one in `dns.suffix`.
+`abyss status` shows it, and what keeps the names from working. A computer knows
+only the devices that it may reach or that may reach it. A new name or address
+counts with the next map.
+
+The agent answers at 100.100.100.53 inside of the Mesh interface, for names
+below the suffix and for the addresses of devices. The panel gives no device an
+address near it. No port of the computer is taken, no other device can ask, and
+no name below the suffix goes to another server, known or not. Devices have IPv4
+addresses alone.
+
+The system keeps its servers for everything else. It learns about the suffix in
+its own way:
+
+| | |
+| --- | --- |
+| Linux | systemd-resolved, on the Mesh interface alone. The settings go with the interface, also after a crash |
+| macOS | files in `/etc/resolver`, which the agent removes when it stops or starts |
+| Windows | a rule in the Name Resolution Policy Table and the search list of the interface, removed in the same way |
+
+On Linux the service runs without the rights of root. Its unit lets it set these
+names with polkit, so after an update from a version without names run the
+installer again. A system without systemd-resolved or polkit has no names, and
+neither have programs that bring a resolver of their own, as a browser with
+"secure DNS" does. On Windows a group policy with such rules takes precedence.
+On Android names work with an exit only. Inside of another VPN with a kill
+switch they work on Linux, if the VPN has a mark as described below.
 
 ## With another VPN
 
@@ -53,8 +91,8 @@ The agent binds the IPv4 UDP socket and each Lighthouse TCP connection to that
 interface. It stops router port mapping and omits LAN, physical IPv6
 and mapped addresses from peer discovery. A peer may learn the public IPv4
 endpoint a Lighthouse observed. Direct can still work through the VPN. If UDP
-cannot get through, a common Lighthouse can carry the packets. System DNS and
-the panel client continue to use the routes of the system and the external
+cannot get through, a common Lighthouse can carry the packets. Lookups of all
+other names and the panel client continue to use the routes of the system and the external
 VPN's firewall.
 
 When the VPN goes away, Mesh takes the ordinary network within a few seconds,
@@ -454,6 +492,24 @@ answers and checks that the process still ends in time.
 ```sh
 unshare -n -m --propagation private sh -ec 'ip link set lo up
   cargo test --offline --locked -p abyssd --test cli a_silent_name_server -- --ignored'
+```
+
+### Names in a real system
+
+A container with systemd-resolved and polkit shows what other programs find.
+The agent runs there as the service does, without root. The test also plays the
+server of the network, and fails if that one hears of a name of the Mesh.
+
+```sh
+cargo test --locked -p abyssd --test computer --no-run
+crates/abyssd/tests/resolved/names.sh target/debug/deps/computer-<hash> target/debug/abyssd
+```
+
+On Windows run the same test as an administrator, with `wintun.dll` next to it.
+
+```powershell
+$env:ABYSS_TEST_RESOLVED = 1
+computer-<hash>.exe --ignored --exact names_reach_other_programs --nocapture
 ```
 
 ### Simulated routers on Linux

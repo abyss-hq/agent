@@ -69,6 +69,14 @@ jobs:
           sudo unshare -n "$(sed -n 's/^mesh_vpn=//p' ../../tests)" --ignored --nocapture
           sudo unshare -n "$(sed -n 's/^computer=//p' ../../tests)" --ignored --exact another_vpn_carries_the_mesh_and_lets_it_pass --nocapture
 
+      # A system with systemd-resolved in a container.
+      - name: Names
+        run: |
+          set -euo pipefail
+          test=$(sed -n 's/^computer=//p' tests)
+          cargo build --locked -p abyssd
+          sudo crates/abyssd/tests/resolved/names.sh "$test" target/debug/abyssd
+
   mac:
     runs-on: macos-latest
     timeout-minutes: 45

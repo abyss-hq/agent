@@ -36,6 +36,7 @@
         "network": { "$ref": "#/$defs/DeviceMapNetwork" },
         "self": { "$ref": "#/$defs/DeviceMapSelf" },
         "awg": { "x-go-name": "AWG", "$ref": "#/$defs/DeviceMapAwg" },
+        "dns": { "x-go-name": "DNS", "$ref": "#/$defs/DeviceMapDns" },
         "relays": {
           "description": "Empty while the network has no relay that is ready.",
           "type": "array",
@@ -47,6 +48,18 @@
           "type": "array",
           "items": { "$ref": "#/$defs/DeviceMapPeer" },
           "maxItems": 999
+        }
+      }
+    },
+    "DeviceMapDns": {
+      "description": "The names of the devices, which each of them answers for itself: `name` of `self` or of a peer, a dot and the suffix. Without this the suffix is `abyss.internal`. An older agent ignores it and has no names.",
+      "x-go-name": "DeviceMapDNS",
+      "type": "object",
+      "required": ["suffix"],
+      "properties": {
+        "suffix": {
+          "description": "Nobody below it is ever looked up outside of the mesh, so it is a zone that holds nothing else.",
+          "$ref": "config.schema.json#/$defs/DnsName"
         }
       }
     },

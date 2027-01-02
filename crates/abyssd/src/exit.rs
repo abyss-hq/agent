@@ -16,7 +16,7 @@ pub mod links;
 pub(crate) mod tool;
 mod tunnel;
 
-use crate::packets::Port;
+use crate::{names::Names, packets::Port};
 use abyss_core::StateDir;
 use anyhow::{Context, Result, bail, ensure};
 use dns::{Channel, Listener, Resolver};
@@ -75,6 +75,7 @@ pub struct Handle {
     status: watch::Receiver<Status>,
     mesh: watch::Sender<Option<Interface>>,
     names: watch::Sender<HashSet<String>>,
+    mesh_names: watch::Sender<Arc<Names>>,
     stop: CancellationToken,
 }
 
@@ -110,6 +111,11 @@ impl Handle {
 
     pub fn set_mesh(&self, interface: Option<Interface>) {
         self.mesh.send_replace(interface);
+    }
+
+    /// The devices of the Mesh, which an exit knows nothing about.
+    pub fn set_mesh_names(&self, names: Arc<Names>) {
+        self.mesh_names.send_replace(names);
     }
 
     /// What `Exit::stop` does, for the Mesh client. It returns once the
@@ -156,6 +162,7 @@ impl Exit {
         let (publish, status) = watch::channel(Status::default());
         let (mesh, interface) = watch::channel(None);
         let names = watch::Sender::new(HashSet::new());
+        let mesh_names = watch::Sender::default();
         let mut control = Control {
             shared,
             state: state.clone(),
@@ -170,6 +177,7 @@ impl Exit {
             status: publish,
             mesh: interface,
             names: names.clone(),
+            mesh_names: mesh_names.clone(),
             channel: watch::Sender::new(None),
         };
         control.restore().await;
@@ -182,6 +190,7 @@ impl Exit {
                 status,
                 mesh,
                 names,
+                mesh_names,
                 stop,
             },
             task,
@@ -211,6 +220,7 @@ struct Control {
     mesh: watch::Receiver<Option<Interface>>,
     /// Hosts of the panel, the entrances to relays and the exits.
     names: watch::Sender<HashSet<String>>,
+    mesh_names: watch::Sender<Arc<Names>>,
     channel: watch::Sender<Option<Arc<Channel>>>,
 }
 
@@ -431,6 +441,7 @@ impl Control {
         Resolver {
             exit: self.channel.subscribe(),
             names: self.names.subscribe(),
+            mesh: self.mesh_names.subscribe(),
         }
     }
 
@@ -473,6 +484,7 @@ impl Control {
             let resolver = Resolver {
                 exit: self.channel.subscribe(),
                 names: watch::channel(HashSet::new()).1,
+                mesh: self.mesh_names.subscribe(),
             };
             Tunnel::shared(&shared.port, client, resolver)
         } else {
