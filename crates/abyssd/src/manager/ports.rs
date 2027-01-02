@@ -40,8 +40,8 @@ impl Manager {
         let Some(previous) = self.live.shape.as_ref() else {
             return;
         };
-        let keep_primary =
-            config::same_primary(previous, node) && self.live.primary.as_ref().is_some_and(Server::is_running);
+        let keep_primary = config::same_primary(previous, node, self.opts.edge_port)
+            && self.live.primary.as_ref().is_some_and(Server::is_running);
         let keep_websocket =
             config::same_websocket(previous, node) && self.live.websocket.as_ref().is_some_and(Server::is_running);
         let keep: BTreeSet<_> = node
@@ -59,6 +59,7 @@ impl Manager {
             self.stop_primary().await;
         } else if let Some(primary) = &self.live.primary {
             primary.set_exit(node.inbound.as_ref().is_some_and(|i| !i.paused));
+            primary.set_profiles(self.shared_transports(node));
         }
         if !keep_websocket {
             self.stop_websocket().await;
@@ -105,8 +106,17 @@ impl Manager {
         }
     }
 
+    /// What the primary listener carries besides its own transport. A snapshot
+    /// with an unknown one or two that overlap has been refused before.
+    fn shared_transports(&self, node: &SnapshotNode) -> Vec<Transport> {
+        config::shared(node, self.opts.edge_port)
+            .map(|p| &p.transport)
+            .filter_map(|t| transport(&t.kind, &t.service_name, &t.path, &t.mode).ok())
+            .collect()
+    }
+
     async fn primary(&mut self, node: &SnapshotNode, reality: &Reality, devices: Vec<[u8; 32]>) -> Result<()> {
-        if !config::primary(node) {
+        if !config::primary(node, self.opts.edge_port) {
             return Ok(());
         }
         let settings = config::reality_relay(node);
@@ -125,6 +135,7 @@ impl Manager {
             (self.exit(Transport::Tcp, reality), port)
         };
         listener.exit = node.inbound.as_ref().is_some_and(|i| !i.paused);
+        listener.profiles = self.shared_transports(node);
         let mut relay = None;
         if let Some(r) = settings {
             let hub = self.hub(abyss_relay::Transport::Reality, r, devices)?;

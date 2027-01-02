@@ -133,6 +133,87 @@ fn a_relay_over_websocket_shares_its_port_with_one_listener_of_that_kind() {
 }
 
 #[test]
+fn a_connection_to_a_shared_port_is_for_one_profile() {
+    let good = Snapshot::decode(include_bytes!(
+        "../../../protocol/v1/testdata/config.profiles-shared.json"
+    ))
+    .unwrap();
+    let shared = |s: &Snapshot| -> Vec<String> {
+        let inbound = s.node.as_ref().unwrap().inbound.as_ref().unwrap();
+        inbound.with_primary().map(|p| p.id.clone()).collect()
+    };
+    assert_eq!(shared(&good), ["web", "feed"]);
+    let after = |change: &dyn Fn(&mut Inbound)| {
+        let mut snapshot = good.clone();
+        change(snapshot.node.as_mut().unwrap().inbound.as_mut().unwrap());
+        snapshot.validate().map(|()| shared(&snapshot))
+    };
+    let refused = |change: &dyn Fn(&mut Inbound)| {
+        let result = after(change);
+        assert!(matches!(result, Err(Error::Invalid("profiles on a shared port"))));
+    };
+    // The root is above every other path of XHTTP.
+    refused(&|i| i.profiles[2].with_primary = true);
+    let paths = |a: &str, b: &str| {
+        let (a, b) = (a.to_owned(), b.to_owned());
+        move |i: &mut Inbound| {
+            i.profiles[0].transport.path.clone_from(&a);
+            i.profiles[2].transport.path.clone_from(&b);
+            i.profiles[2].with_primary = true;
+        }
+    };
+    for (a, b) in [
+        ("/feed", "/feed"),
+        ("/feed", "/feed/"),
+        ("/feed/one", "/feed"),
+        ("/", "/"),
+    ] {
+        refused(&paths(a, b));
+    }
+    for (a, b) in [("/feed", "/feeds"), ("/feed/one", "/feed/two")] {
+        assert_eq!(after(&paths(a, b)).unwrap(), ["web", "feed", "own"]);
+    }
+    // A service has two methods. The same word can be a path of XHTTP.
+    refused(&|i| i.profiles[0].transport.path = "/example.Feed/TunMulti".into());
+    refused(&|i| i.profiles[0].transport.path = "/example.Feed/Tun/".into());
+    assert!(after(&|i| i.profiles[0].transport.path = "/example.Feed".into()).is_ok());
+    let grpc = |i: &mut Inbound| {
+        i.transport.kind = "grpc".into();
+        i.transport.service_name = "example.Feed".into();
+    };
+    refused(&grpc);
+    // The primary counts while it is paused, and Vision can be a guest of another.
+    let mut paused = good.clone();
+    let inbound = paused.node.as_mut().unwrap().inbound.as_mut().unwrap();
+    grpc(inbound);
+    inbound.paused = true;
+    paused.protected_users = std::mem::take(&mut paused.users);
+    assert!(paused.validate().is_err());
+    let vision = |i: &mut Inbound| {
+        i.profiles[2].transport = ProfileTransport {
+            kind: "tcp".into(),
+            ..Default::default()
+        };
+        i.profiles[2].with_primary = true;
+    };
+    refused(&vision);
+    let guest = after(&|i| {
+        vision(i);
+        grpc(i);
+        i.transport.service_name = "example.Other".into();
+    });
+    assert_eq!(guest.unwrap(), ["web", "feed", "own"]);
+    // Whoever does not ask for it is left alone, and the field means nothing without REALITY.
+    let asked = |i: &mut Inbound| i.profiles.iter_mut().for_each(|p| p.with_primary = false);
+    assert!(after(&asked).unwrap().is_empty());
+    let websocket = after(&|i| {
+        i.transport.kind = "ws".into();
+        i.transport.path = "/feed".into();
+    });
+    assert!(websocket.unwrap().is_empty());
+}
+
+#[test]
 fn empty_rule_keeps_the_cache_valid_and_disabled_status_is_authoritative() {
     let mut raw: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../protocol/v1/testdata/config.active.json")).unwrap();

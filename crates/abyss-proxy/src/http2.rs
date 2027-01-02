@@ -1,7 +1,12 @@
 //! VLESS over gRPC and XHTTP on an authenticated REALITY connection.
 //! A split upload starts on one ingress address. A later packet may move
 //! between direct addresses only with independent VLESS authentication.
-use crate::{Accounts, access::Lease, egress};
+use crate::{
+    Accounts,
+    access::Lease,
+    egress,
+    exits::{Exit, Exits},
+};
 use abyss_wire::vless;
 use anyhow::{Result, bail, ensure};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -58,6 +63,23 @@ impl Transport {
         }
         Ok(())
     }
+
+    pub(crate) fn is_http(&self) -> bool {
+        matches!(self, Self::Grpc { .. } | Self::Xhttp { .. })
+    }
+
+    /// Whether a request opens a tunnel of this gRPC service.
+    pub(crate) fn is_method(&self, method: &Method, path: &str) -> bool {
+        let Self::Grpc { service } = self else { return false };
+        method == Method::POST
+            && below(&format!("/{service}"), path).is_some_and(|name| matches!(name, "/Tun" | "/TunMulti"))
+    }
+}
+
+/// What a path has after the one of an XHTTP profile, if it is below that.
+pub(crate) fn below<'a>(base: &str, path: &'a str) -> Option<&'a str> {
+    path.strip_prefix(base.trim_end_matches('/'))
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -224,12 +246,13 @@ impl Sessions {
     }
 }
 
+/// A connection belongs to the profile of its first request that has one, as
+/// an app has a connection of its own for each of its servers.
 pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
     peer: IpAddr,
     accounts: Accounts,
-    transport: Transport,
-    sessions: Sessions,
+    exits: Exits,
 ) -> Result<()> {
     let mut h2 = timeout(
         INTRO,
@@ -243,21 +266,40 @@ pub async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             .handshake(io),
     )
     .await??;
-    let accounts = accounts.http(peer, matches!(transport, Transport::Xhttp { .. }));
-    let revoked = accounts.carrier_stop();
+    let mut carrier: Option<(Exit, Accounts)> = None;
     let mut tasks = JoinSet::new();
     loop {
-        tokio::select! {
+        let ended = async {
+            let Some((exit, accounts)) = &carrier else {
+                return std::future::pending().await;
+            };
+            let revoked = accounts.carrier_stop();
+            tokio::select! { _ = exit.stop.cancelled() => {}, _ = revoked.cancelled() => {} }
+        };
+        let stream = tokio::select! {
             biased;
-            _=revoked.cancelled()=>break,
-            Some(_)=tasks.join_next(),if !tasks.is_empty()=>{}
-            stream=h2.accept()=>{
-                let Some(stream)=stream else{break};
-                let (req,resp)=stream?;
-                tasks.spawn(accounts.tasks.track_future(request(
-                    req, resp, peer, accounts.clone(), transport.clone(), sessions.clone(),
-                )));
-            }
+            _ = ended => break,
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => continue,
+            stream = h2.accept() => stream,
+        };
+        let Some(stream) = stream else { break };
+        let (req, resp) = stream?;
+        if carrier.is_none() {
+            carrier = exits.route(req.method(), req.uri().path()).map(|exit| {
+                let split = matches!(exit.transport, Transport::Xhttp { .. });
+                (exit, accounts.http(peer, split))
+            });
+        }
+        // Without an exit both halves are dropped, which resets the stream.
+        if let Some((exit, accounts)) = &carrier {
+            tasks.spawn(accounts.tasks.track_future(request(
+                req,
+                resp,
+                peer,
+                accounts.clone(),
+                exit.transport.clone(),
+                exit.sessions.clone(),
+            )));
         }
     }
     Ok(())
@@ -291,16 +333,9 @@ async fn request(
     let grpc = matches!(transport, Transport::Grpc { .. });
     match transport {
         Transport::Tcp | Transport::WebSocket { .. } => bail!("not HTTP/2"),
-        Transport::Grpc { service } => {
-            ensure!(
-                parts.method == Method::POST
-                    && (path == format!("/{service}/Tun") || path == format!("/{service}/TunMulti")),
-                "gRPC method mismatch"
-            );
-        }
+        Transport::Grpc { .. } => ensure!(transport.is_method(&parts.method, path), "gRPC method mismatch"),
         Transport::Xhttp { path: base, mode } => {
-            let base = base.trim_end_matches('/');
-            let Some(rest) = path.strip_prefix(base).filter(|s| s.is_empty() || s.starts_with('/')) else {
+            let Some(rest) = below(&base, path) else {
                 bail!("path mismatch")
             };
             let rest = rest.trim_matches('/');

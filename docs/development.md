@@ -126,7 +126,11 @@ The protocol between computers and relays is in [wire.md](wire.md).
 - Each listener is reconciled independently. Unchanged profiles keep their
   sessions during a neighboring port change. A failed bind is retried and
   readiness is reported per entrance. The shared TCP port also supports
-  Edge alongside Relay traffic forwarding. The local status socket shows lifetime usage.
+  Edge alongside Relay traffic forwarding. On that port the primary REALITY
+  listener can serve more profiles: the first byte tells Vision from HTTP/2,
+  and an HTTP/2 connection belongs to the profile of its first request that
+  has one. Strangers reach the REALITY target before either is looked at.
+  The local status socket shows lifetime usage.
   Unsent traffic deltas stay in memory and can be lost on process failure.
   An agent that is told to stop has two seconds to send them. Its last report
   has `stopping`, also without traffic or while a listener is retried.

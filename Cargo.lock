@@ -338,6 +338,7 @@ dependencies = [
  "crabtables",
  "ed25519-dalek",
  "futures-util",
+ "meow-transport",
  "netdev",
  "netlink-packet-core 1.0.0",
  "netlink-packet-route 1.0.0-rc3",

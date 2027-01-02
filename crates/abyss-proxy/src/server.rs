@@ -1,6 +1,6 @@
-use crate::{Accounts, Target, decode_short, egress, udp};
+use crate::{Accounts, Target, Transport, decode_short, egress, exits::Exits, udp};
 use abyss_wire::vless;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use meow_proxy::vless_inbound::{
     VisionServerConn, VisionServerMode, VlessAddr, VlessRequestCommand, read_vless_request,
 };
@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     net::{IpAddr, SocketAddr},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -22,10 +22,7 @@ use tokio::{
     task::JoinSet,
     time::{Instant, sleep, timeout},
 };
-use tokio_util::{
-    sync::CancellationToken,
-    task::{AbortOnDropHandle, TaskTracker},
-};
+use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use uuid::Uuid;
 
 const HANDSHAKE: Duration = Duration::from_secs(12);
@@ -265,42 +262,6 @@ impl Incoming {
     }
 }
 
-// One token per enabled period. Pausing an exit never touches a Relay stream
-// on the same socket, even when the exit resumes before the old tasks wake.
-#[derive(Clone, Default)]
-struct Exit(Arc<Mutex<Option<Period>>>);
-
-// Split XHTTP sends the request body and reads its response on separate
-// connections. Uploads queued before a pause cannot join a later download.
-#[derive(Clone, Default)]
-struct Period {
-    stop: CancellationToken,
-    sessions: crate::http2::Sessions,
-}
-
-impl Exit {
-    fn active(&self) -> bool {
-        self.0.lock().unwrap().is_some()
-    }
-
-    fn set(&self, enabled: bool) {
-        let mut current = self.0.lock().unwrap();
-        if enabled {
-            current.get_or_insert_with(Period::default);
-        } else if let Some(period) = current.take() {
-            period.stop.cancel();
-        }
-    }
-
-    fn grant(&self) -> Result<Period> {
-        self.0
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("exit paused"))
-    }
-}
-
 #[derive(Clone)]
 pub struct Listener {
     /// Every transport has it, except for a WebSocket.
@@ -310,8 +271,11 @@ pub struct Listener {
     pub relay: Option<(Uuid, RelayHandler)>,
     pub edge: Option<EdgeHandler>,
     pub exit: bool,
-    pub transport: crate::Transport,
-    enabled: Exit,
+    pub transport: Transport,
+    /// More transports on the same REALITY port, whether `exit` or not. The
+    /// caller sees to it that no request fits two of them.
+    pub profiles: Vec<Transport>,
+    exits: Exits,
 }
 
 impl Listener {
@@ -322,10 +286,10 @@ impl Listener {
     /// Plain HTTP behind a server that ends TLS. Every client has the address
     /// of that server here. A relay is found at its credential as well.
     pub fn websocket(path: String, accounts: Accounts) -> Self {
-        Self::open(None, crate::Transport::WebSocket { path }, accounts)
+        Self::open(None, Transport::WebSocket { path }, accounts)
     }
 
-    fn open(reality: Option<Reality>, transport: crate::Transport, accounts: Accounts) -> Self {
+    fn open(reality: Option<Reality>, transport: Transport, accounts: Accounts) -> Self {
         Self {
             reality,
             accounts,
@@ -333,7 +297,8 @@ impl Listener {
             edge: None,
             exit: true,
             transport,
-            enabled: Default::default(),
+            profiles: Vec::new(),
+            exits: Default::default(),
         }
     }
 
@@ -346,8 +311,13 @@ impl Listener {
             ensure!(!self.accounts.contains(*id), "relay identity conflicts with a device");
         }
         self.transport.validate()?;
-        let websocket = matches!(self.transport, crate::Transport::WebSocket { .. });
+        let websocket = matches!(self.transport, Transport::WebSocket { .. });
         ensure!(websocket == self.reality.is_none(), "invalid transport security");
+        for profile in &self.profiles {
+            profile.validate()?;
+            let shares = !websocket && !matches!(profile, Transport::WebSocket { .. });
+            ensure!(shares, "only REALITY profiles share a port");
+        }
         self.reality.as_ref().map(Reality::acceptor).transpose()
     }
 
@@ -366,9 +336,13 @@ impl Listener {
     fn start(mut self, addr: SocketAddr, mut listener: Incoming) -> Result<Server> {
         let acceptor = self.acceptor()?;
         self.accounts = self.accounts.listener();
-        self.enabled = Exit::default();
-        self.enabled.set(self.exit);
-        let enabled = self.enabled.clone();
+        self.exits = Exits::default();
+        let own = self.exit.then(|| self.transport.clone());
+        for transport in own.into_iter().chain(self.profiles.drain(..)) {
+            self.exits.open(transport);
+        }
+        let exits = self.exits.clone();
+        let transport = self.transport.clone();
         let tasks = self.accounts.tasks.clone();
         let opts = Arc::new(self);
         let task = tokio::spawn(async move {
@@ -378,7 +352,7 @@ impl Listener {
                 let mut wait = None;
                 let mut waiting = 0;
                 if let Some(gate) = &mut gate {
-                    let entrances = opts.enabled.active().then(|| opts.accounts.entrance_sources());
+                    let entrances = (!opts.exits.is_empty()).then(|| opts.accounts.entrance_sources());
                     match gate.next(Instant::now(), entrances.as_deref()) {
                         Admission::Ready((socket, peer), known) => {
                             let config = opts.clone();
@@ -420,7 +394,7 @@ impl Listener {
                             }
                         };
                         if let Some(gate) = &mut gate {
-                            let entrances = opts.enabled.active().then(|| opts.accounts.entrance_sources());
+                            let entrances = (!opts.exits.is_empty()).then(|| opts.accounts.entrance_sources());
                             gate.push(peer.ip(), (socket, peer.ip()), Instant::now(), entrances.as_deref());
                             continue;
                         }
@@ -436,7 +410,8 @@ impl Listener {
         Ok(Server {
             addr,
             tasks,
-            enabled,
+            exits,
+            transport,
             task: AbortOnDropHandle::new(task),
         })
     }
@@ -459,12 +434,13 @@ impl Listener {
         };
         // A multiplexed carrier may stay idle between requests indefinitely.
         // Discover a vanished client even when no stream is writing to it.
-        if self.transport != crate::Transport::Tcp {
-            let keepalive = socket2::TcpKeepalive::new()
-                .with_time(Duration::from_secs(300))
-                .with_interval(Duration::from_secs(15))
-                .with_retries(9);
-            let _ = socket2::SockRef::from(&socket).set_tcp_keepalive(&keepalive);
+        let mut carrier = None;
+        if self.transport != Transport::Tcp {
+            keep_alive(&socket2::SockRef::from(&socket));
+        } else if self.exits.has_http() {
+            // Next to Vision only an authenticated client that speaks HTTP/2
+            // gets the probes. A stranger sees the port as it is without it.
+            carrier = socket2::SockRef::from(&socket).try_clone().ok();
         }
         let Some((receiver, reality)) = receiver.zip(self.reality.as_ref()) else {
             return self.websocket_connection(socket, peer, verified).await;
@@ -472,6 +448,7 @@ impl Listener {
         let mut stream = match timeout(HANDSHAKE, receiver.accept(Box::new(socket))).await?? {
             RealityServerAccept::Authenticated(s) => s,
             RealityServerAccept::Cover(cover) => {
+                drop(carrier);
                 let origin = timeout(HANDSHAKE, TcpStream::connect(&reality.target)).await??;
                 cover.relay(Box::new(origin)).await?;
                 return Ok(());
@@ -480,7 +457,7 @@ impl Listener {
         // A shared exit may carry an idle HTTP/2 session before its first
         // VLESS stream. REALITY ends the admission timeout, while every
         // stream must still authenticate its own credential below.
-        if self.enabled.active()
+        if !self.exits.is_empty()
             && let Some(tx) = verified.take()
         {
             let _ = tx.send(());
@@ -488,19 +465,15 @@ impl Listener {
         use tokio::io::AsyncReadExt;
         let first = timeout(HANDSHAKE, stream.read_u8()).await??;
         let head = [first];
-        if first == b'P' && self.transport != crate::Transport::Tcp {
-            let enabled = self.enabled.grant()?;
+        if first == b'P' && self.exits.has_http() {
+            if let Some(socket) = carrier.take() {
+                keep_alive(&socket);
+            }
             let (reader, writer) = tokio::io::split(stream);
             let joined = tokio::io::join(head.as_slice().chain(reader), writer);
-            let serve = crate::http2::serve(
-                joined,
-                peer,
-                self.accounts.clone(),
-                self.transport.clone(),
-                enabled.sessions,
-            );
-            return tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()),res=serve=>res};
+            return crate::http2::serve(joined, peer, self.accounts.clone(), self.exits.clone()).await;
         }
+        drop(carrier);
         let request = timeout(HANDSHAKE, read_vless_request(&mut head.as_slice().chain(&mut stream))).await??;
         let id = Uuid::from_bytes(request.uuid);
         let mode = match request.command {
@@ -517,8 +490,7 @@ impl Listener {
             }
             return handler(Box::new(io)).await;
         }
-        ensure!(self.transport == crate::Transport::Tcp, "no TCP exit");
-        let enabled = self.enabled.grant()?;
+        let exit = self.exits.find(&Transport::Tcp).context("no TCP exit")?;
         let lease = self.accounts.grant(Ok(id), peer)?;
         let run = async {
             match request.command {
@@ -530,10 +502,10 @@ impl Listener {
                     };
                     egress::tcp(io, &lease, Target { host, port }).await
                 }
-                VlessRequestCommand::Mux => udp::xudp(io, &lease, &enabled.sessions.udp).await,
+                VlessRequestCommand::Mux => udp::xudp(io, &lease, &exit.sessions.udp).await,
             }
         };
-        tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), _=lease.revoked()=>Ok(()), res=run=>res}
+        tokio::select! {biased; _=exit.stop.cancelled()=>Ok(()), _=lease.revoked()=>Ok(()), res=run=>res}
     }
 
     async fn websocket_connection(
@@ -550,7 +522,10 @@ impl Listener {
             let relay = self.relay.as_ref().filter(|(known, _)| id == *known);
             let exit = match relay {
                 Some(_) => None,
-                None => Some((self.enabled.grant()?, self.accounts.grant(Ok(id), peer)?)),
+                None => Some((
+                    self.exits.find(&self.transport).context("exit paused")?,
+                    self.accounts.grant(Ok(id), peer)?,
+                )),
             };
             let request = vless::request(&mut stream).await?;
             Ok(Some((stream, relay, exit, request)))
@@ -566,23 +541,31 @@ impl Listener {
             stream.write_all(&vless::ACCEPTED).await?;
             return handler(stream).await;
         }
-        let Some((enabled, lease)) = exit else { return Ok(()) };
-        let serve = egress::serve(stream, &lease, request, &enabled.sessions.udp);
-        tokio::select! {biased; _=enabled.stop.cancelled()=>Ok(()), res=serve=>res}
+        let Some((exit, lease)) = exit else { return Ok(()) };
+        let serve = egress::serve(stream, &lease, request, &exit.sessions.udp);
+        tokio::select! {biased; _=exit.stop.cancelled()=>Ok(()), res=serve=>res}
     }
 
     fn serves(&self, path: &str) -> bool {
         let relay = self.relay.as_ref().map(|(id, _)| format!("/{id}"));
-        relay.as_deref() == Some(path)
-            || matches!(&self.transport, crate::Transport::WebSocket { path: own } if own == path)
+        relay.as_deref() == Some(path) || matches!(&self.transport, Transport::WebSocket { path: own } if own == path)
     }
+}
+
+fn keep_alive(socket: &socket2::Socket) {
+    let probes = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(300))
+        .with_interval(Duration::from_secs(15))
+        .with_retries(9);
+    let _ = socket.set_tcp_keepalive(&probes);
 }
 
 /// Dropping the listener drops every accepted connection, including half-open handshakes.
 pub struct Server {
     addr: SocketAddr,
     task: AbortOnDropHandle<()>,
-    enabled: Exit,
+    exits: Exits,
+    transport: Transport,
     tasks: TaskTracker,
 }
 impl Server {
@@ -592,15 +575,28 @@ impl Server {
     pub fn is_running(&self) -> bool {
         !self.task.is_finished()
     }
-    /// Pause or resume this exit independently of co-located Relay lanes.
+    /// Pause or resume the transport of the listener itself, independently of
+    /// co-located Relay lanes and profiles.
     pub fn set_exit(&self, enabled: bool) {
-        self.enabled.set(enabled)
+        if enabled {
+            self.exits.open(self.transport.clone());
+        } else {
+            self.exits.close(|t| *t == self.transport);
+        }
+    }
+
+    /// Replace the other profiles on this port. Those that stay keep their connections.
+    pub fn set_profiles(&self, profiles: Vec<Transport>) {
+        self.exits.close(|t| *t != self.transport && !profiles.contains(t));
+        for transport in profiles {
+            self.exits.open(transport);
+        }
     }
 
     pub async fn shutdown(self) {
         // Release queued split uploads and their expiry tasks before waiting
         // for the last transport worker.
-        self.enabled.set(false);
+        self.exits.close(|_| true);
         self.task.abort();
         let _ = self.task.await;
         self.tasks.close();
