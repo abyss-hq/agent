@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/abyss-hq/agent/compare/v0.7.0...v0.8.0) (2027-01-02)
+
+
+### Features
+
+* **forwarder:** lead to several destinations on port 443 by server name ([b3e9e03](https://github.com/abyss-hq/agent/commit/b3e9e0375403c5f05af5d1a1e71697cd0c845821))
+
 ## [0.7.0](https://github.com/abyss-hq/agent/compare/v0.6.1...v0.7.0) (2027-01-02)
 
 
