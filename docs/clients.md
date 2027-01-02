@@ -18,7 +18,8 @@ and UDP through VLESS with REALITY and Vision, gRPC, a WebSocket behind an
 HTTPS server and Hysteria 2. They
 check usage by entrance and close a live connection when access changes.
 Without REALITY the client verifies a certificate hash in Xray or a public
-key hash in sing-box. Xray also tests XHTTP modes and gRPC multiMode.
+key hash in sing-box. Xray also tests XHTTP modes and gRPC multiMode, each
+on its own port and next to Vision on one.
 Linux tests include TCP and UDP forwarding through Relay on separate loopback addresses.
 
 The optional `ABYSS_STOCK_OLD` list exercises Vision on previous client

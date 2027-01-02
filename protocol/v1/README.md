@@ -110,6 +110,14 @@ service even if the panel is offline.
     agent obtains a certificate for it on TCP port 443, even without the edge role. Only `edge.hosts` serve links.
     Set `inbound.paused` to stop the primary VPN listener while keeping any relay and profiles active.
     All VPN listeners share the same devices, access and outbound rules.
+    A profile `with_primary` is served on the port of the primary listener as well, if both use REALITY and that is TCP
+    port 443, as some networks let nothing else through. Its own `port` stays open, so links with that keep working.
+    Inside REALITY the first bytes tell Vision (and a mesh lane) from HTTP/2, and the path of a request tells the profile:
+    first `/<service_name>/Tun` and `/<service_name>/TunMulti` of each gRPC service, then XHTTP by its `path` and
+    everything below it, which can be `/`. Refuse a snapshot in which the primary and the profiles `with_primary` overlap:
+    two with Vision, two with the same service, two XHTTP paths of which one is the other or below it, an XHTTP path that
+    is one of those methods. With another port or transport the field changes nothing. Pausing the primary and changing one
+    profile leave the others and their connections alone.
   - Reserve `primary` for `inbound` and `forward` for the main forwarder path. Listener ids are unique per node.
     Port numbers can be used once per network protocol, including the relay's UDP watch range, except for the
     primary and relay sharing REALITY, a relay with `ws` and one VPN listener with `ws`, which the path and the
@@ -144,6 +152,8 @@ service even if the panel is offline.
   Send the optional `inbounds` array at every report, even empty, to announce support for profiles,
   `protected_users`, `direct_blocked` and UDP forwarding. Each item reports `id` and `ready` for one configured
   VPN or forwarding listener. The paused primary and listeners waiting for a certificate have `ready: false`.
+  `shared: true` says that TCP port 443 leads to this listener as well, next to its own port. A panel writes port 443 into
+  a link only then: an older agent ignores what asks for it, and has no such field.
   Sum bytes across all exit listeners per device and entrance. Count each online device once across those listeners.
   `edge` says until when the certificate of each host holds, or why there is none. `block_lists` says of each list in the
   rules how many names it has, when it was loaded, and why the last attempt failed. Which names were asked for is never sent.

@@ -365,6 +365,37 @@ async fn xhttp() -> Result<()> {
     Ok(())
 }
 
+/// Every profile at the port of Vision, with the path of XHTTP above all others.
+#[tokio::test]
+#[ignore = "requires ABYSS_STOCK_XRAY"]
+async fn profiles_share_the_port_of_vision() -> Result<()> {
+    let xhttp = |mode| json!({"network":"xhttp","xhttpSettings":{"path":"/","mode":mode}});
+    let grpc = |multi| json!({"network":"grpc","grpcSettings":{"serviceName":"example.Feed","multiMode":multi}});
+    for client in Stock::current()? {
+        let mut cases = vec![(json!({"network":"tcp"}), "xtls-rprx-vision"), (grpc(false), "")];
+        if !client.sing_box {
+            cases.push((grpc(true), ""));
+            cases.extend(["auto", "stream-one", "stream-up", "packet-up"].map(|mode| (xhttp(mode), "")));
+        }
+        for (transport, flow) in cases {
+            let (mut listener, id) = config(false)?;
+            listener.profiles = vec![
+                Transport::Xhttp {
+                    path: "/".into(),
+                    mode: "auto".into(),
+                },
+                Transport::Grpc {
+                    service: "example.Feed".into(),
+                },
+            ];
+            eprintln!("checking {transport} next to the others");
+            let run = check_client(&client, transport, flow, listener, id, false);
+            timeout(Duration::from_secs(12), run).await??;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "requires ABYSS_STOCK_XRAY and multiple 127/8 addresses"]

@@ -55,8 +55,17 @@ pub(super) fn is_own(node: &SnapshotNode, id: &str) -> bool {
     guest(node).is_none_or(|g| g.id != id)
 }
 
-pub(super) fn primary(node: &SnapshotNode) -> bool {
-    reality_relay(node).is_some() || node.inbound.as_ref().is_some_and(|i| !i.paused) && is_own(node, "primary")
+/// The profiles that the primary listener serves too, as it has the HTTPS port.
+pub(super) fn shared(node: &SnapshotNode, https: u16) -> impl Iterator<Item = &Profile> {
+    let inbound = node.inbound.iter().filter(move |i| i.port == https);
+    inbound.flat_map(Inbound::with_primary)
+}
+
+/// Whether somebody is served there. A pause of the primary leaves its guests.
+pub(super) fn primary(node: &SnapshotNode, https: u16) -> bool {
+    reality_relay(node).is_some()
+        || node.inbound.as_ref().is_some_and(|i| !i.paused) && is_own(node, "primary")
+        || shared(node, https).next().is_some()
 }
 
 pub(super) fn needs_reality(node: &SnapshotNode) -> bool {
@@ -76,7 +85,7 @@ pub(super) fn uses_port(node: &SnapshotNode, port: u16, live: &super::Active) ->
     }
     reality_relay(node).is_some_and(relay)
         || node.inbound.as_ref().is_some_and(|i| {
-            (reality_relay(node).is_none() && !i.paused && i.port == port)
+            (reality_relay(node).is_none() && i.port == port && (!i.paused || shared(node, port).next().is_some()))
                 || i.profiles
                     .iter()
                     .any(|p| p.transport.kind != "hysteria2" && p.port == port)
@@ -146,18 +155,21 @@ pub(super) fn same_websocket(old: &SnapshotNode, new: &SnapshotNode) -> bool {
     same_guest && settings(old) == settings(new) && same_relay(websocket_relay(old), websocket_relay(new))
 }
 
-pub(super) fn same_primary(old: &SnapshotNode, new: &SnapshotNode) -> bool {
+pub(super) fn same_primary(old: &SnapshotNode, new: &SnapshotNode, https: u16) -> bool {
     let same_inbound = match (&old.inbound, &new.inbound) {
         (Some(a), Some(b)) => a.port == b.port && a.transport == b.transport && same_settings(a, b, &b.transport.kind),
         (a, b) => a.is_none() && b.is_none(),
     };
-    primary(new) && same_inbound && same_relay(reality_relay(old), reality_relay(new))
+    primary(new, https) && same_inbound && same_relay(reality_relay(old), reality_relay(new))
 }
 
+/// Whether its own port goes on as it is. Sharing another one starts and ends
+/// without an effect on the connections there.
 pub(super) fn same_profile(old: &SnapshotNode, new: &SnapshotNode, p: &Profile) -> bool {
+    let same = |old: &Profile| (&old.id, old.port, &old.transport) == (&p.id, p.port, &p.transport);
     old.inbound
         .as_ref()
         .zip(new.inbound.as_ref())
-        .is_some_and(|(a, b)| a.profiles.contains(p) && same_settings(a, b, &p.transport.kind))
+        .is_some_and(|(a, b)| a.profiles.iter().any(same) && same_settings(a, b, &p.transport.kind))
         && is_own(new, &p.id)
 }

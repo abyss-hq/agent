@@ -1,7 +1,7 @@
 //! Constraints which cannot be expressed by the individual field schemas.
 use std::collections::HashSet;
 
-use crate::{Error, Inbound, Relay, Snapshot, SnapshotNode, User, WatchPorts};
+use crate::{Error, Inbound, Profile, Relay, Snapshot, SnapshotNode, User, WatchPorts};
 use Error::Invalid;
 
 pub(crate) fn noncanonical(id: &str) -> bool {
@@ -50,6 +50,7 @@ impl Snapshot {
                 return Err(Invalid("direct access policy"));
             }
             inbound.check(users)?;
+            inbound.check_shared_port()?;
             if let Some(relay) = &node.relay {
                 if users.iter().any(|u| u.uuid.eq_ignore_ascii_case(&relay.uuid)) {
                     return Err(Invalid("relay identity"));
@@ -103,6 +104,54 @@ impl Inbound {
             if count > 20_000 || total > 50_000 || lists.len() > 8 {
                 return Err(Invalid("site rule limits"));
             }
+        }
+        Ok(())
+    }
+}
+
+/// A REALITY listener by what tells it from others on one port: the kind of
+/// its transport, and the gRPC service or the path of XHTTP.
+type Told<'a> = (&'a str, &'a str);
+
+/// Whether a connection could be for both. gRPC goes first on a port: its two
+/// methods are whole paths, which no app takes for a session of XHTTP.
+fn overlap(a: Told<'_>, b: Told<'_>) -> bool {
+    let below = |base: &str, path: &str| {
+        let rest = path.strip_prefix(base.trim_end_matches('/'));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    match (a, b) {
+        (("tcp", _), ("tcp", _)) => true,
+        (("grpc", a), ("grpc", b)) => a == b,
+        (("xhttp", a), ("xhttp", b)) => below(a, b) || below(b, a),
+        (("grpc", service), ("xhttp", path)) | (("xhttp", path), ("grpc", service)) => ["Tun", "TunMulti"]
+            .iter()
+            .any(|name| below(&format!("/{service}/{name}"), path)),
+        _ => false,
+    }
+}
+
+impl Inbound {
+    /// The profiles that the port of the primary listener serves as well, if
+    /// that is the HTTPS port. Only REALITY listeners share it.
+    pub fn with_primary(&self) -> impl Iterator<Item = &Profile> {
+        let reality = self.transport.kind != "ws";
+        self.profiles
+            .iter()
+            .filter(move |p| reality && p.with_primary && !matches!(p.transport.kind.as_str(), "ws" | "hysteria2"))
+    }
+
+    /// Checked whatever the port is, and with a paused primary, which can come back.
+    fn check_shared_port(&self) -> Result<(), Error> {
+        let t = &self.transport;
+        let mut taken: Vec<Told> = vec![(&t.kind, if t.kind == "grpc" { &t.service_name } else { &t.path })];
+        for profile in self.with_primary() {
+            let t = &profile.transport;
+            let own: Told = (&t.kind, if t.kind == "grpc" { &t.service_name } else { &t.path });
+            if taken.iter().any(|other| overlap(*other, own)) {
+                return Err(Invalid("profiles on a shared port"));
+            }
+            taken.push(own);
         }
         Ok(())
     }

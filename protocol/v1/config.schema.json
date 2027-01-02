@@ -170,7 +170,7 @@
         "max_time_diff_sec": { "$ref": "#/$defs/MaxTimeDiffSec" },
         "transport": { "$ref": "#/$defs/NodeTransport" },
         "paused": {
-          "description": "Stop the primary VLESS listener. Any relay, edge and other profiles stay enabled.",
+          "description": "Stop the primary VLESS listener. Any relay, edge and other profiles stay enabled, also those on its port.",
           "type": "boolean"
         },
         "profiles": {
@@ -206,7 +206,11 @@
       "properties": {
         "id": { "$ref": "#/$defs/NodeProfileId" },
         "port": { "$ref": "common.schema.json#/$defs/Port" },
-        "transport": { "$ref": "#/$defs/NodeProfileTransport" }
+        "transport": { "$ref": "#/$defs/NodeProfileTransport" },
+        "with_primary": {
+          "description": "Serve this profile on the port of the primary listener as well, if both use REALITY and that is TCP port 443, also while the primary is paused. `port` stays open. Profiles that overlap there are refused, see the README. An older agent ignores this.",
+          "type": "boolean"
+        }
       }
     },
     "NodeProfileTransport": {

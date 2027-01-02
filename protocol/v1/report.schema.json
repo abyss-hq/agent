@@ -118,7 +118,11 @@
       "required": ["id", "ready"],
       "properties": {
         "id": { "$ref": "config.schema.json#/$defs/NodeProfileId" },
-        "ready": { "type": "boolean" }
+        "ready": { "type": "boolean" },
+        "shared": {
+          "description": "TCP port 443 leads to this listener as well, next to its own port. Absent while it does not.",
+          "type": "boolean"
+        }
       }
     },
     "NodeReportUser": {

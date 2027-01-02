@@ -4,6 +4,7 @@ mod access;
 mod client;
 mod dns;
 mod egress;
+mod exits;
 pub use abyss_protocol::Traffic;
 pub use access::{Access, Accounts, Entry, Route, User};
 pub use client::{Carrier, Client};

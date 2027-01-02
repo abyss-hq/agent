@@ -81,6 +81,7 @@ impl Manager {
             profiles.push(ReportProfile {
                 id: "primary".into(),
                 ready: (primary || guest == Some("primary")) && !paused,
+                shared: false,
             });
             for p in &i.profiles {
                 let ready = guest == Some(&p.id)
@@ -94,12 +95,17 @@ impl Manager {
                 profiles.push(ReportProfile {
                     id: p.id.clone(),
                     ready,
+                    shared: primary && config::shared(node, self.opts.edge_port).any(|s| s.id == p.id),
                 });
             }
         }
         for f in config::forwards(node) {
             let ready = self.live.forward.get(&f.id).is_some_and(|server| !server.is_finished());
-            profiles.push(ReportProfile { id: f.id, ready });
+            profiles.push(ReportProfile {
+                id: f.id,
+                ready,
+                shared: false,
+            });
         }
         let edge = node.edge.is_some()
             || self.opts.acme_directory.is_some() && self.live.quic.values().any(|q| !q.name.is_empty());
@@ -107,7 +113,7 @@ impl Manager {
         let listening = active
             && self.live.healthy()
             && self.live.error.is_empty()
-            && config::primary(node) == primary
+            && config::primary(node, self.opts.edge_port) == primary
             && self.live.relay.is_some() == node.relay.is_some()
             && (!edge || self.live.shared.is_some())
             && profiles.iter().all(|p| p.ready || paused && p.id == "primary");
@@ -118,10 +124,11 @@ impl Manager {
         let mut addresses = Vec::new();
         let mut listen = |port, udp| addresses.push(format!("{}{}", self.addr(port), if udp { "/udp" } else { "" }));
         let ready = |id: &str| profiles.iter().any(|p| p.id == id && p.ready);
+        let shared = |id: &str| profiles.iter().any(|p| p.id == id && p.shared);
         match role {
             "exit_node" => {
                 if let Some(i) = &node.inbound {
-                    if ready("primary") {
+                    if ready("primary") || i.profiles.iter().any(|p| shared(&p.id)) {
                         listen(i.port, false);
                     }
                     for p in i.profiles.iter().filter(|p| ready(&p.id)) {
