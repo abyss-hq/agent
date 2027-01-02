@@ -553,6 +553,246 @@ async fn names_reach_other_programs() -> Result<()> {
 /// go through a socket in `dir`, which network namespaces do not separate.
 #[cfg(target_os = "linux")]
 #[tokio::test]
+#[ignore = "started by exposed_programs_reach_a_peer"]
+async fn role_peer() -> Result<()> {
+    let Ok(dir) = std::env::var("ABYSS_SERVE_PEER") else {
+        return Ok(());
+    };
+    let dir = std::path::Path::new(&dir);
+    let socket = tokio::net::UnixDatagram::bind(dir.join("peer"))?;
+    let tun = computer::MeshTun::open("100.65.0.22".parse()?, 1280)?;
+    let (to_mesh, mut sent) = mpsc::channel::<Vec<u8>>(4096);
+    let (received, from_mesh) = mpsc::channel::<Vec<u8>>(4096);
+    socket.connect(dir.join("mesh"))?;
+    let out = async {
+        while let Some(packet) = sent.recv().await {
+            socket.send(&packet).await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let input = async {
+        let mut packet = [0; 2048];
+        loop {
+            let len = socket.recv(&mut packet).await?;
+            received.send(packet[..len].to_vec()).await?;
+        }
+        #[expect(unreachable_code)]
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(tun.run(to_mesh, from_mesh), out, input)?;
+    Ok(())
+}
+
+/// Answers every request with what it has received, or with `size` bytes.
+#[cfg(target_os = "linux")]
+async fn website(listener: TcpListener, name: &'static str) {
+    while let Ok((mut stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await?);
+            }
+            let request = String::from_utf8(request)?.to_ascii_lowercase();
+            let body = match request.strip_prefix("get /large ") {
+                Some(_) => "x".repeat(30 << 20),
+                None => format!("{name}\n{request}"),
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(body.as_bytes()).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs root in a new network namespace, and curl: see docs/mesh.md"]
+async fn exposed_programs_reach_a_peer() -> Result<()> {
+    use abyssd::expose::{ExposeChange, ExposeKind, Exposed, Service};
+    use std::process::Stdio;
+    assert_ne!(
+        std::fs::read_link("/proc/self/ns/net")?,
+        std::fs::read_link("/proc/1/ns/net")?,
+        "use an isolated network namespace"
+    );
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let mut map = pair.map(11, 22)?;
+    map.peers[0].accepts = vec!["tcp:80".into(), "tcp:5432".into()];
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let exposed = Exposed::load(&state)?;
+    let runtime = RuntimeStatus::default();
+    runtime.set_exposed(exposed.clone());
+
+    // Another program has the port on every address of this computer.
+    tokio::spawn(website(TcpListener::bind("0.0.0.0:80").await?, "other program"));
+    let program = TcpListener::bind("127.0.0.1:0").await?;
+    let target = program.local_addr()?.port();
+    tokio::spawn(website(program, "exposed program"));
+
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime.clone(),
+        async {
+            let _ = wait.await;
+        },
+    );
+    let exercise = async {
+        let pending = panel.poll().await?;
+        let peer_map = {
+            let mut map = pair.map(22, 11)?;
+            map.peers[0].accepts.clear();
+            map
+        };
+        let peer = Device::new([22; 32], &peer_map)?;
+        let handle = peer.handle();
+        let (to_peer, rx) = mpsc::channel::<Vec<u8>>(4096);
+        let (tx, mut from_peer) = mpsc::channel::<Vec<u8>>(4096);
+        let socket = UdpSocket::bind("127.0.0.1:0").await?;
+        let mut tasks = JoinSet::new();
+        tasks.spawn(async move {
+            peer.run(socket, rx, tx).await.unwrap();
+        });
+        tasks.spawn(attach(handle.clone(), peer_map.relays[0].clone()));
+
+        let bridge = Arc::new(tokio::net::UnixDatagram::bind(root.path().join("mesh"))?);
+        let other = tokio::process::Command::new("unshare")
+            .arg("-n")
+            .arg(std::env::current_exe()?)
+            .args(["--ignored", "--exact", "role_peer"])
+            .env("ABYSS_SERVE_PEER", root.path())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let pid = other.id().context("no peer")?.to_string();
+        while bridge.connect(root.path().join("peer")).is_err() {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let sent = bridge.clone();
+        tasks.spawn(async move {
+            while let Some(packet) = from_peer.recv().await {
+                let _ = sent.send(&packet).await;
+            }
+        });
+        tasks.spawn(async move {
+            let mut packet = [0; 2048];
+            while let Ok(len) = bridge.recv(&mut packet).await {
+                if to_peer.send(packet[..len].to_vec()).await.is_err() {
+                    return;
+                }
+            }
+        });
+        while pair.relay.online() != 2 || handle.status().await?.relays != 1 {
+            sleep(Duration::from_millis(20)).await;
+        }
+
+        // A program in the network of the peer.
+        let curl = |args: &'static [&'static str]| {
+            let mut command = tokio::process::Command::new("nsenter");
+            command
+                .args(["-t", &pid, "-n", "curl", "-sS", "--noproxy", "*", "-m", "10"])
+                .args(args);
+            async move {
+                let out = command.output().await?;
+                let text = [out.stdout, out.stderr].concat();
+                Ok::<_, anyhow::Error>(String::from_utf8(text)?)
+            }
+        };
+        const SITE: &[&str] = &["http://100.65.0.11/"];
+        let answer = curl(SITE).await?;
+        assert!(answer.starts_with("other program"), "{answer}");
+
+        // To compare: both take the same way through the Mesh.
+        let large = async || {
+            let start = Instant::now();
+            let size = curl(&[
+                "-m",
+                "50",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{size_download}",
+                "http://100.65.0.11/large",
+            ])
+            .await?;
+            assert_eq!(size, (30 << 20).to_string());
+            Ok::<_, anyhow::Error>(start.elapsed().as_secs_f32())
+        };
+        eprintln!("30 MiB from a port of the kernel in {:.1} s", large().await?);
+
+        let website = |target| Service {
+            port: 80,
+            kind: ExposeKind::Http,
+            target,
+        };
+        exposed.change(ExposeChange::Open(website(target)))?;
+        let answer = curl(&["-H", "Abyss-Device: admin", "http://100.65.0.11/a"]).await?;
+        assert!(answer.starts_with("exposed program\nget /a http/1.1"), "{answer}");
+        assert!(answer.contains("\nabyss-device: desktop\r"), "{answer}");
+        assert!(answer.contains("\nx-forwarded-for: 100.65.0.22\r"), "{answer}");
+        let strange = curl(&["-H", "Host: rebind.example", "http://100.65.0.11/"]).await?;
+        assert!(strange.contains("not a name of this device"), "{strange}");
+
+        eprintln!("30 MiB from the exposed program in {:.1} s", large().await?);
+
+        // Another protocol, on a port that nobody else has. This computer can
+        // open it as well.
+        exposed.change(ExposeChange::Open(Service {
+            port: 5432,
+            kind: ExposeKind::Tcp,
+            target,
+        }))?;
+        const OTHER: &[&str] = &["http://100.65.0.11:5432/b"];
+        let answer = curl(OTHER).await?;
+        assert!(answer.starts_with("exposed program\nget /b http/1.1"), "{answer}");
+        assert!(!answer.contains("abyss-device"), "{answer}");
+        let mut own = timeout(Duration::from_secs(2), async {
+            loop {
+                match TcpStream::connect("100.65.0.11:5432").await {
+                    Ok(stream) => return stream,
+                    Err(_) => sleep(Duration::from_millis(20)).await,
+                }
+            }
+        })
+        .await?;
+        own.write_all(b"GET /own HTTP/1.1\r\n\r\n").await?;
+        let mut answer = String::new();
+        own.read_to_string(&mut answer).await?;
+        assert!(answer.contains("exposed program"), "{answer}");
+
+        // The rules of the panel count for an exposed port as for any other.
+        map.peers[0].accepts = vec!["tcp:80".into()];
+        Panel::respond(pending, &panel.signed(serde_json::to_value(&map)?, "fewer")?).await?;
+        let _pending = panel.poll().await?;
+        let refused = curl(&["-m", "2", "http://100.65.0.11:5432/"]).await?;
+        assert!(refused.contains("curl:"), "{refused}");
+
+        // The kernel gets the port back.
+        exposed.change(ExposeChange::Close(None))?;
+        sleep(Duration::from_millis(100)).await;
+        let answer = curl(SITE).await?;
+        assert!(answer.starts_with("other program"), "{answer}");
+        stop.send(()).unwrap();
+        tasks.shutdown().await;
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(60), async { tokio::try_join!(daemon, exercise) }).await??;
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 #[ignore = "requires an isolated Linux network namespace with a TUN"]
 async fn kernel_tun_through_reality_and_relay() -> Result<()> {
     assert_ne!(

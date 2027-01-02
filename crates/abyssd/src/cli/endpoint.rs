@@ -1,7 +1,7 @@
 //! Adapt the agent's live state to the shared local API.
 use super::{Registration, RuntimeStatus};
 use abyss_core::StateDir;
-use abyss_ipc::{ExitAction, server};
+use abyss_ipc::{ExitAction, ExposeChange, server};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
@@ -107,7 +107,7 @@ impl server::Handler for Handler {
                 let sample = other.info.borrow();
                 if let Some(address) = sample.get("address").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     info["mesh_address"] = json!(address);
-                    for (key, from) in [("mesh_name", "name"), ("names", "names")] {
+                    for (key, from) in [("mesh_name", "name"), ("names", "names"), ("exposed", "exposed")] {
                         info[key] = sample[from].clone();
                     }
                     info["mesh_peers"] = json!(sample["peers"].as_array().map_or(0, Vec::len));
@@ -133,5 +133,11 @@ impl server::Handler for Handler {
     async fn exit(&self, action: ExitAction) -> Result<()> {
         let exit = self.status.exit().context("This agent is not a Mesh computer")?;
         exit.act(action).await
+    }
+
+    async fn expose(&self, change: ExposeChange) -> Result<()> {
+        let exposed = self.status.exposed().context("This agent cannot expose programs")?;
+        // The answer comes once the change is on disk. Its effect follows.
+        exposed.change(change)
     }
 }

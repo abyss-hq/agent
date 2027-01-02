@@ -1,6 +1,6 @@
 //! Human-readable commands and the agent side of the local API.
 //! Machine-readable output is independent of terminal styling.
-use crate::{exit::Handle, settings::CONFIG_NAME};
+use crate::{exit::Handle, expose::Exposed, settings::CONFIG_NAME};
 use abyss_core::StateDir;
 use abyss_device::DeviceHandle;
 use abyss_panel::{Credentials, DeviceCredentials};
@@ -28,6 +28,7 @@ const SHORT: Examples = &[(
         ("status", "see what the agent does"),
         ("upgrade", "install the latest stable release"),
         ("exit use Germany", "send the internet traffic through an exit"),
+        ("expose 3000", "open a local website to the Mesh"),
     ],
 )];
 
@@ -105,6 +106,17 @@ fn examples(groups: Examples, notes: &str) -> StyledStr {
     (text + notes).trim_end().to_owned().into()
 }
 
+#[derive(Subcommand)]
+pub enum ExposeAction {
+    /// Show what is open to the Mesh, and to whom
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close one port, or all of them
+    Off { port: Option<u16> },
+}
+
 #[derive(Parser)]
 #[command(
     version,
@@ -177,6 +189,24 @@ pub enum Command {
         /// Print the unit that restores the kill switch before the network starts
         #[arg(long, conflicts_with = "device")]
         guard: bool,
+    },
+    /// Open a program of this computer to the Mesh
+    #[command(display_order = 5, args_conflicts_with_subcommands = true)]
+    Expose {
+        #[command(subcommand)]
+        action: Option<ExposeAction>,
+        /// Port of the program on this computer, or http://localhost:PORT
+        #[arg(value_name = "TARGET")]
+        target: Option<String>,
+        /// Port in the Mesh for websites and other HTTP, 80 unless given
+        #[arg(long, value_name = "PORT", conflicts_with = "tcp", requires = "target", value_parser = clap::value_parser!(u16).range(1..))]
+        http: Option<u16>,
+        /// Port in the Mesh for any other protocol over TCP, the same unless given
+        #[arg(long, value_name = "PORT", requires = "target", num_args = 0..=1, default_missing_value = "0")]
+        tcp: Option<u16>,
+        /// Control another Unix socket or Windows pipe
+        #[arg(short = 's', long, global = true, value_name = "SOCKET")]
+        socket: Option<PathBuf>,
     },
     /// Let the service tell systemd-resolved about the names of the Mesh
     #[cfg(target_os = "linux")]
@@ -406,6 +436,7 @@ pub struct RuntimeStatus {
     node_ready: watch::Sender<u64>,
     users: watch::Sender<Vec<User>>,
     exit: watch::Sender<Option<Handle>>,
+    exposed: watch::Sender<Option<Exposed>>,
     level: String,
 }
 
@@ -468,6 +499,15 @@ impl RuntimeStatus {
         self.exit.borrow().clone()
     }
 
+    /// Programs that this computer opens to the Mesh.
+    pub fn set_exposed(&self, exposed: Exposed) {
+        self.exposed.send_replace(Some(exposed));
+    }
+
+    pub fn exposed(&self) -> Option<Exposed> {
+        self.exposed.borrow().clone()
+    }
+
     pub fn set_info(&self, info: Value) {
         let Value::Object(fields) = info else { return };
         self.info.send_modify(move |current| match current {
@@ -492,7 +532,9 @@ impl RuntimeStatus {
 
     /// An independent service, with only a short summary on the main socket.
     pub fn companion(&self) -> Self {
-        let service = Self::new(self.log_level());
+        let mut service = Self::new(self.log_level());
+        // Either of them can be the one that runs the Mesh.
+        service.exposed = self.exposed.clone();
         self.companion.send_replace(Some(std::sync::Arc::new(service.clone())));
         service
     }
@@ -613,8 +655,10 @@ mod view;
 pub use view::error;
 use view::{DIM, HELP, Mark, Page};
 mod exit;
+mod expose;
 mod prompt;
 pub use exit::exit;
+pub use expose::expose;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktop;
 mod endpoint;

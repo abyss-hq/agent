@@ -1,4 +1,4 @@
-use crate::{DEFAULT_SOCKET, Error, ExitStatus, MAX_REQUEST, MAX_RESPONSE, Status, routes};
+use crate::{DEFAULT_SOCKET, Error, ExitStatus, ExposeChange, MAX_REQUEST, MAX_RESPONSE, Status, routes};
 use reqwest::{StatusCode, redirect, retry};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -77,6 +77,12 @@ impl Client {
 
     pub async fn exit_import(&self, subscription: String) -> Result<(), Error> {
         self.post(routes::IMPORT, subscription).await
+    }
+
+    /// Open a program of this computer to the Mesh, or stop that.
+    pub async fn expose(&self, change: &ExposeChange) -> Result<(), Error> {
+        let body = serde_json::to_string(change).map_err(|_| Error::Refused)?;
+        self.post(routes::EXPOSE, body).await
     }
 
     async fn post(&self, path: &str, body: String) -> Result<(), Error> {

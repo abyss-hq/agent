@@ -52,6 +52,7 @@ fn status_document(mut doc: Value) -> Result<Value> {
                     .all(|role| matches!(role.as_str(), Some("exit_node" | "relay" | "forwarder" | "edge")))
             }),
             "names" => value.is_object(),
+            "exposed" => value.is_array(),
             _ if device => return false,
             "mesh_address" | "mesh_name" => value.is_string(),
             "mesh_peers" | "mesh_relays" => value.is_u64(),
@@ -428,6 +429,17 @@ fn render_device(doc: &Value, now: i64) -> Page {
         if let Some(error) = given(&names["error"]) {
             page.problem(error);
         }
+    }
+    let ports: Vec<_> = list(&doc["exposed"])
+        .iter()
+        .filter_map(|one| one["port"].as_u64())
+        .map(|port| port.to_string())
+        .collect();
+    if !ports.is_empty() {
+        page.row(
+            "Exposed",
+            format_args!("port {}, see abyss expose list", ports.join(", ")),
+        );
     }
     let router = &doc["mesh"]["router"];
     match router["udp"].as_str() {

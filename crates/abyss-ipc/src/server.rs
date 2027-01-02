@@ -1,6 +1,6 @@
 //! HTTP/1 over Unix sockets or named pipes. The desktop and admin routers share only the exit controls and health check.
-use crate::{ExitAction, MAX_REQUEST, Status, routes};
-use anyhow::Result;
+use crate::{ExitAction, ExposeChange, MAX_REQUEST, Status, routes};
+use anyhow::{Result, bail};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -61,6 +61,11 @@ pub trait Handler: Clone + Send + Sync + 'static {
     fn users(&self) -> impl Future<Output = Option<Value>> + Send;
     fn exit(&self, action: ExitAction) -> impl Future<Output = Result<()>> + Send;
 
+    /// Only called for the private listener.
+    fn expose(&self, _change: ExposeChange) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready((|| bail!("This agent cannot expose programs"))())
+    }
+
     /// Only called for the separate desktop listener. The default is closed.
     fn authorize(&self, _peer: &Peer, _permission: Permission) -> impl Future<Output = bool> + Send {
         std::future::ready(false)
@@ -82,6 +87,7 @@ fn routes<H: Handler>(handler: H, desktop: bool) -> Router {
         api.route(routes::STATUS, get(status::<H>))
             .route(routes::USERS, get(users::<H>))
             .route(routes::IMPORT, command(ExitAction::Import))
+            .route(routes::EXPOSE, post(expose::<H>))
     };
     api.layer(DefaultBodyLimit::max(MAX_REQUEST)).with_state(handler)
 }
@@ -121,6 +127,14 @@ async fn status<H: Handler>(State(handler): State<H>) -> Json<Value> {
 
 async fn users<H: Handler>(State(handler): State<H>) -> Result<Json<Value>, StatusCode> {
     handler.users().await.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn expose<H: Handler>(State(handler): State<H>, body: String) -> Result<(), (StatusCode, String)> {
+    let change = serde_json::from_str(&body).map_err(|_| (StatusCode::BAD_REQUEST, "Unknown change".into()))?;
+    handler
+        .expose(change)
+        .await
+        .map_err(|err| (StatusCode::CONFLICT, err.to_string()))
 }
 
 // Extract a bounded UTF-8 body even for commands without arguments.
