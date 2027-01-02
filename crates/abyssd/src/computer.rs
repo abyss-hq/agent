@@ -8,9 +8,13 @@ mod mesh_pf;
 mod poll;
 mod portmap;
 mod report;
+#[cfg(not(target_os = "android"))]
 mod tun;
 mod uplink;
-use crate::VERSION;
+use crate::{
+    VERSION,
+    packets::{Binding, Port},
+};
 use abyss_core::{StateDir, now};
 use abyss_device::{Call, Device, DeviceHandle, MTU};
 use abyss_panel::{Client, DeviceCredentials, Wireguard};
@@ -26,7 +30,6 @@ use std::{
     future::Future,
     net::Ipv4Addr,
     num::{NonZeroU16, NonZeroU32},
-    sync::Arc,
     time::Duration,
 };
 use tokio::{
@@ -37,7 +40,21 @@ use tokio::{
 };
 
 pub use report::peer_status;
+#[cfg(not(target_os = "android"))]
 pub use tun::MeshTun;
+
+/// The caller owns the interface and binds sockets to one physical network.
+/// Its addresses include their IP prefix lengths, as in Android LinkProperties.
+pub struct Embedded {
+    pub port: Port,
+    pub addresses: Vec<String>,
+}
+
+enum Interface {
+    #[cfg(not(target_os = "android"))]
+    Native(std::sync::Arc<MeshTun>),
+    Shared(Binding),
+}
 
 /// Windows gives no program a say over the blocks of another one. The status
 /// tells about them instead.
@@ -100,7 +117,8 @@ struct Runtime {
     vpn: Option<uplink::Tunnel>,
     /// Lets Mesh through the rules of that VPN.
     firewall: Firewall,
-    tun: Option<Arc<MeshTun>>,
+    host: Option<Embedded>,
+    tun: Option<Interface>,
     io: JoinSet<Result<()>>,
     connections: JoinSet<()>,
     paths: HashMap<u8, AbortHandle>,
@@ -117,12 +135,13 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn new(status: crate::cli::RuntimeStatus, outbox: mpsc::Sender<Call>) -> Self {
+    fn new(status: crate::cli::RuntimeStatus, outbox: mpsc::Sender<Call>, host: Option<Embedded>) -> Self {
         Self {
             status,
             interface: String::new(),
             vpn: None,
             firewall: Firewall::default(),
+            host,
             tun: None,
             io: JoinSet::new(),
             connections: JoinSet::new(),
@@ -154,7 +173,9 @@ impl Runtime {
         self.io.shutdown().await;
         self.handle.send_replace(None);
         self.stop_connections().await;
-        self.firewall.clear().await;
+        if self.host.is_none() {
+            self.firewall.clear().await;
+        }
     }
 
     async fn stop(&mut self) {
@@ -174,26 +195,40 @@ impl Runtime {
             None => UdpSocket::bind((Ipv4Addr::UNSPECIFIED, key.listen_port)).await,
         };
         let socket = socket.context("bind Mesh UDP socket")?;
-        let tun = if let Some(vpn) = &self.vpn {
-            eprintln!("Mesh goes through the VPN on {}", vpn.name);
-            device.restrict_to_vpn();
-            MeshTun::inside_vpn(device.ipv4(), MTU as u16)?
-        } else {
-            MeshTun::open(device.ipv4(), MTU as u16)?
-        };
-        let (to_device, from_tun) = mpsc::channel(512);
-        // What a fast connection over a long distance has on the way arrives
-        // in bursts, and the sender takes each loss for a full network.
-        let (to_tun, from_device) = mpsc::channel(4096);
         let handle = device.handle();
-        self.interface = tun.name()?;
-        if let Some(exit) = self.status.exit() {
-            exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
-        }
-        self.tun = Some(tun.clone());
+        let (from_tun, to_tun) = if let Some(host) = &self.host {
+            device.set_local_addresses(&host.addresses);
+            let (binding, input) = host.port.bind(Some(device.ipv4()));
+            self.interface = "VPN".into();
+            self.tun = Some(Interface::Shared(binding));
+            (input, host.port.replies.clone())
+        } else {
+            #[cfg(target_os = "android")]
+            anyhow::bail!("Android requires a VPN service");
+            #[cfg(not(target_os = "android"))]
+            {
+                let tun = if let Some(vpn) = &self.vpn {
+                    eprintln!("Mesh goes through the VPN on {}", vpn.name);
+                    device.restrict_to_vpn();
+                    MeshTun::inside_vpn(device.ipv4(), MTU as u16)?
+                } else {
+                    MeshTun::open(device.ipv4(), MTU as u16)?
+                };
+                let (to_device, from_tun) = mpsc::channel(512);
+                // What a fast connection over a long distance has on the way arrives
+                // in bursts, and the sender takes each loss for a full network.
+                let (to_tun, from_device) = mpsc::channel(4096);
+                self.interface = tun.name()?;
+                if let Some(exit) = self.status.exit() {
+                    exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
+                }
+                self.tun = Some(Interface::Native(tun.clone()));
+                eprintln!("Mesh interface {} is ready", self.interface);
+                self.io.spawn(tun.run(to_device, from_device));
+                (from_tun, to_tun)
+            }
+        };
         self.status.set_mesh(device.ipv4(), handle.clone());
-        eprintln!("Mesh interface {} is ready", self.interface);
-        self.io.spawn(tun.run(to_device, from_device));
         self.io.spawn(device.run(socket, from_tun, to_tun));
         Ok(handle)
     }
@@ -212,14 +247,27 @@ impl Runtime {
         handle.apply(map.clone()).await?;
         if self.map.as_ref().is_none_or(|old| old.this.ipv4 != map.this.ipv4) {
             let address = map.this.ipv4.parse()?;
-            let tun = self.tun.as_ref().context("missing Mesh TUN")?;
-            tun.set_address(address)?;
-            if let Some(exit) = self.status.exit() {
-                exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
+            match self.tun.as_ref().context("missing Mesh TUN")? {
+                Interface::Shared(port) => port.set_address(address),
+                #[cfg(not(target_os = "android"))]
+                Interface::Native(tun) => {
+                    tun.set_address(address)?;
+                    if let Some(exit) = self.status.exit() {
+                        exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
+                    }
+                }
             }
             self.status.set_mesh(address, handle.clone());
         }
         Ok(())
+    }
+
+    fn uplink(&self, map: &DeviceMap) -> Result<Option<uplink::Tunnel>> {
+        if self.host.is_some() {
+            // The host already chose the physical network of the VPN.
+            return Ok(None);
+        }
+        uplink::detect(map)
     }
 
     async fn apply(&mut self, key: &Wireguard, map: Box<DeviceMap>) {
@@ -234,7 +282,7 @@ impl Runtime {
             let relays = map.relays.iter().filter_map(DeviceMapRelay::websocket);
             exit.add_names(entrances.chain(relays.map(|(host, ..)| host)));
         }
-        let Ok(next) = uplink::detect(&map) else {
+        let Ok(next) = self.uplink(&map) else {
             // Keep the private route while paused. Never forward its
             // pending packets after a different network takes over.
             self.suspend().await;
@@ -268,8 +316,11 @@ impl Runtime {
             },
         };
         self.tunnel_error = None;
-        self.firewall.sync(&self.interface, &map, self.vpn.as_ref()).await;
-        if self.vpn.is_none()
+        if self.host.is_none() {
+            self.firewall.sync(&self.interface, &map, self.vpn.as_ref()).await;
+        }
+        if self.host.is_none()
+            && self.vpn.is_none()
             && self.portmap.is_none()
             && let Some(port) = NonZeroU16::new(key.listen_port)
         {
@@ -301,12 +352,14 @@ impl Runtime {
             if !self.ended {
                 self.ended = true;
                 self.stop_connections().await;
-                self.firewall.clear().await;
+                if self.host.is_none() {
+                    self.firewall.clear().await;
+                }
             }
             return;
         }
         if !self.ended && self.retry.is_none() {
-            if uplink::detect(map).is_ok_and(|next| next == self.vpn) {
+            if self.uplink(map).is_ok_and(|next| next == self.vpn) {
                 if self.vpn.is_some() {
                     self.firewall.sync(&self.interface, map, self.vpn.as_ref()).await;
                 }
@@ -372,10 +425,25 @@ pub async fn run(
     status: crate::cli::RuntimeStatus,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
+    run_with_port(state, client, credentials, status, None, stop).await
+}
+
+/// Use the host's shared packet interface instead of opening a private TUN.
+/// The host owns routes, DNS, network changes and any system VPN policy.
+pub async fn run_with_port(
+    state: &StateDir,
+    client: Client,
+    credentials: DeviceCredentials,
+    status: crate::cli::RuntimeStatus,
+    host: Option<Embedded>,
+    stop: impl Future<Output = ()>,
+) -> Result<()> {
     ensure!(client.url() == credentials.url, "device belongs to a different panel");
     let (outbox, calls) = mpsc::channel(64);
-    let mut runtime = Runtime::new(status, outbox);
-    runtime.firewall.clear().await;
+    let mut runtime = Runtime::new(status, outbox, host);
+    if runtime.host.is_none() {
+        runtime.firewall.clear().await;
+    }
     let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), calls, stop).await;
     let farewell = async {
         // Only a stop from outside ends the loop without an error.

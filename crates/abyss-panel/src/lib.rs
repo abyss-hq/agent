@@ -177,6 +177,27 @@ impl Client {
 
     /// A given CA bundle is the entire trust store for this panel.
     pub fn configured(url: &str, ca: Option<&[u8]>, policy: HttpPolicy) -> Result<Self, Error> {
+        Self::with_transport(url, ca, policy, http::Http::new)
+    }
+
+    /// Keep the origin, TLS verification and HTTP policy while the host
+    /// supplies the TCP connection for that origin over a Unix socket.
+    #[cfg(unix)]
+    pub fn via_socket(
+        url: &str,
+        ca: Option<&[u8]>,
+        policy: HttpPolicy,
+        socket: &std::path::Path,
+    ) -> Result<Self, Error> {
+        Self::with_transport(url, ca, policy, |roots| http::Http::via_socket(roots, socket))
+    }
+
+    fn with_transport(
+        url: &str,
+        ca: Option<&[u8]>,
+        policy: HttpPolicy,
+        http: impl FnOnce(Option<Vec<Certificate>>) -> reqwest::Result<http::Http>,
+    ) -> Result<Self, Error> {
         let base = policy.normalize(url)?;
         let roots = match ca {
             Some(pem) => {
@@ -190,7 +211,7 @@ impl Client {
         };
         Ok(Self {
             base,
-            http: http::Http::new(roots).map_err(|_| Error::Tls)?,
+            http: http(roots).map_err(|_| Error::Tls)?,
             ahead_ms: Arc::new(AtomicI64::new(i64::MIN)),
         })
     }

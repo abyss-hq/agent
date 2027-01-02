@@ -58,6 +58,9 @@ impl Link {
         Self::with_ports(relay, addr, 3).await
     }
     async fn with_ports(relay: IpAddr, addr: Ipv4Addr, count: u16) -> Self {
+        Self::on_network(relay, addr, count, None).await
+    }
+    async fn on_network(relay: IpAddr, addr: Ipv4Addr, count: u16, addresses: Option<&[String]>) -> Self {
         let mut map = fixture();
         let mut watches = Vec::new();
         // Systems give out higher ports, on Windows one after the other.
@@ -83,7 +86,7 @@ impl Link {
         }
         assert_eq!(watches.len(), usize::from(count));
         map.relays[0].reality.as_mut().unwrap().address = relay.to_string();
-        Self::open(map, watches, addr).await
+        Self::open(map, watches, addr, addresses).await
     }
     /// The relay is behind a server that passes on nothing but WebSockets.
     #[cfg(target_os = "linux")]
@@ -93,10 +96,13 @@ impl Link {
         relay.reality = None;
         relay.watch = None;
         relay.url = "wss://relay.example.com/063a61c3-7635-4a78-af4a-64804a13d619".into();
-        Self::open(map, Vec::new(), addr).await
+        Self::open(map, Vec::new(), addr, None).await
     }
-    async fn open(map: DeviceMap, watches: Vec<UdpSocket>, addr: Ipv4Addr) -> Self {
-        let device = Device::new([11; 32], &map).unwrap();
+    async fn open(map: DeviceMap, watches: Vec<UdpSocket>, addr: Ipv4Addr, addresses: Option<&[String]>) -> Self {
+        let mut device = Device::new([11; 32], &map).unwrap();
+        if let Some(addresses) = addresses {
+            device.set_local_addresses(addresses);
+        }
         let handle = device.handle();
         let (input, rx) = mpsc::channel(10);
         let (tx, output) = mpsc::channel(10);
@@ -1035,6 +1041,39 @@ async fn random_nat_uses_a_verified_mapping_and_listens_before_sending() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn an_embedded_device_only_announces_its_selected_network() {
+    timeout(Duration::from_secs(5), async {
+        for with_lan in [true, false] {
+            let mut addresses = vec![
+                "100.64.0.1/10".into(),
+                "127.0.0.1/8".into(),
+                "fe80::1/64".into(),
+                "10.0.0.2/0".into(),
+                "malformed".into(),
+            ];
+            if with_lan {
+                addresses.push("192.168.66.7/24".into());
+            }
+            let mut lane = Link::on_network(LOCAL.into(), Ipv4Addr::UNSPECIFIED, 3, Some(&addresses)).await;
+            let offer = lane.sight([41000; 3]).await;
+            let local: Vec<_> = offer
+                .addresses
+                .into_iter()
+                .filter(|(kind, _)| *kind == 4)
+                .map(|(_, addr)| addr.ip())
+                .collect();
+            if with_lan {
+                assert_eq!(local, [IpAddr::from([192, 168, 66, 7])]);
+            } else {
+                assert!(local.is_empty());
+            }
+        }
+    })
+    .await
+    .unwrap()
 }
 
 #[tokio::test]

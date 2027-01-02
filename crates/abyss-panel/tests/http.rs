@@ -730,6 +730,43 @@ async fn private_ca_is_required_before_an_https_request_can_leave() {
     server.await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn device_connector_keeps_both_tls_trust_and_the_panel_name() {
+    use tokio::net::UnixListener;
+
+    // The forwarder always connects to 127.0.0.1. A different name in
+    // the URL must still fail even with the right CA in the client.
+    for wrong_name in [false, true] {
+        let (address, ca, server) = tls_panel().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tls");
+        let socket = UnixListener::bind(&path).unwrap();
+        let endpoint = address.strip_prefix("https://").unwrap().to_owned();
+        let forward = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut local, _) = socket.accept().await.unwrap();
+                let mut remote = TcpStream::connect(&endpoint).await.unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut local, &mut remote).await;
+            }
+        });
+        let policy = HttpPolicy::HttpsOnly;
+        assert!(Client::via_socket("http://127.0.0.1", None, policy, &path).is_err());
+        let bad = if wrong_name {
+            Client::via_socket("https://wrong.example", Some(ca.as_bytes()), policy, &path)
+        } else {
+            Client::via_socket(&address, None, policy, &path)
+        }
+        .unwrap();
+        assert!(matches!(bad.config("test", None).await, Err(Error::Transport)));
+        let good = Client::via_socket(&address, Some(ca.as_bytes()), policy, &path).unwrap();
+        assert_eq!(good.config("test", None).await.unwrap().unwrap().generation, 42);
+        server.await.unwrap();
+        drop(good);
+        forward.await.unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn system_trust_applies_until_a_panel_bundle_replaces_it() {

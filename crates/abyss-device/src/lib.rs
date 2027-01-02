@@ -393,6 +393,7 @@ pub struct Device {
     alone: Option<Instant>,
     relays: watch::Sender<Vec<lane::Slot>>,
     network: network::Local,
+    local_addresses: Option<Vec<ipnet::IpNet>>,
     probe_budget: abyss_wire::probe::ProbeBudget,
     punch_budget: gcra::GcraState,
     started: Instant,
@@ -435,6 +436,7 @@ impl Device {
             alone: Some(now),
             relays,
             network: network::Local::default(),
+            local_addresses: None,
             probe_budget: abyss_wire::probe::ProbeBudget::default(),
             punch_budget: gcra::GcraState::default(),
             started: now,
@@ -457,6 +459,12 @@ impl Device {
     }
     pub fn ipv4(&self) -> Ipv4Addr {
         self.local
+    }
+
+    /// The host binds the transport to one underlying network for the
+    /// lifetime of this device. Even an empty list replaces OS enumeration.
+    pub fn set_local_addresses(&mut self, addresses: &[String]) {
+        self.local_addresses = Some(addresses.iter().filter_map(|s| s.parse().ok()).collect());
     }
 
     /// The caller supplies a VPN-bound IPv4 socket and transports for this
@@ -848,7 +856,7 @@ impl Device {
                 }
             }
             Command::NetworkChanged(done) => {
-                self.refresh_network(sockets.local());
+                self.refresh_network(sockets.local(self.local_addresses.as_deref()));
                 let _ = done.send(());
             }
             Command::Status(tx) => {
@@ -955,7 +963,7 @@ impl Device {
         );
         let mut buf = vec![0; 65535];
         let mut sockets = network::Sockets::new(socket, self.network.vpn_only)?;
-        self.network = sockets.local();
+        self.network = sockets.local(self.local_addresses.as_deref());
         let mut refresh = monotonic() + Duration::from_secs(30);
         let mut clock = tokio::time::interval(Duration::from_millis(50));
         clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -993,7 +1001,7 @@ impl Device {
                 _ = clock.tick() => {
                     if self.expired() { continue }
                     if monotonic() >= refresh {
-                        self.check_network(sockets.local());
+                        self.check_network(sockets.local(self.local_addresses.as_deref()));
                         refresh = monotonic() + Duration::from_secs(30);
                     }
                     self.tick(&tun_tx)

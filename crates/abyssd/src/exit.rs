@@ -16,6 +16,7 @@ pub mod links;
 pub(crate) mod tool;
 mod tunnel;
 
+use crate::packets::Port;
 use abyss_core::StateDir;
 use anyhow::{Context, Result, bail, ensure};
 use dns::{Channel, Listener, Resolver};
@@ -53,7 +54,16 @@ struct Choice {
 
 pub use abyss_ipc::{ExitAction as Action, ExitStatus as Status};
 
-type Request = (Action, oneshot::Sender<Result<()>>);
+enum Request {
+    Action(Action, oneshot::Sender<Result<()>>),
+    Network(bool, oneshot::Sender<Result<()>>),
+    Clear(oneshot::Sender<Result<()>>),
+}
+
+struct Shared {
+    port: Port,
+    online: bool,
+}
 
 /// Name and index of the Mesh interface.
 pub type Interface = (String, u32);
@@ -73,14 +83,29 @@ impl Handle {
         self.status.borrow().clone()
     }
 
-    pub async fn act(&self, action: Action) -> Result<()> {
+    async fn request(&self, build: impl FnOnce(oneshot::Sender<Result<()>>) -> Request) -> Result<()> {
         let (reply, wait) = oneshot::channel();
         self.requests
-            .send((action, reply))
+            .send(build(reply))
             .await
             .ok()
             .context("The agent is stopping")?;
         wait.await.context("The agent is stopping")?
+    }
+
+    pub async fn act(&self, action: Action) -> Result<()> {
+        self.request(|reply| Request::Action(action, reply)).await
+    }
+
+    /// Only for an embedded host. A new physical network invalidates
+    /// existing connections even if it has the same addresses as the last.
+    pub async fn network_changed(&self, online: bool) -> Result<()> {
+        self.request(|reply| Request::Network(online, reply)).await
+    }
+
+    /// Remove the saved subscriptions of a disconnected embedded host.
+    pub async fn clear_exits(&self) -> Result<()> {
+        self.request(Request::Clear).await
     }
 
     pub fn set_mesh(&self, interface: Option<Interface>) {
@@ -115,6 +140,16 @@ pub struct Exit {
 impl Exit {
     /// Restores the protection before the daemon makes any connection.
     pub async fn start(state: &StateDir) -> Self {
+        Self::create(state, None).await
+    }
+
+    /// The host owns routing and protection. Import and selection work
+    /// offline. Do not dial until the host has established its VPN.
+    pub async fn embedded(state: &StateDir, port: Port) -> Self {
+        Self::create(state, Some(Shared { port, online: false })).await
+    }
+
+    async fn create(state: &StateDir, shared: Option<Shared>) -> Self {
         #[cfg(target_os = "macos")]
         guard::identify();
         let (requests, input) = mpsc::channel(8);
@@ -122,6 +157,7 @@ impl Exit {
         let (mesh, interface) = watch::channel(None);
         let names = watch::Sender::new(HashSet::new());
         let mut control = Control {
+            shared,
             state: state.clone(),
             links: vec![],
             choice: None,
@@ -160,6 +196,7 @@ impl Exit {
 }
 
 struct Control {
+    shared: Option<Shared>,
     state: StateDir,
     links: Vec<Link>,
     choice: Option<Choice>,
@@ -225,8 +262,12 @@ impl Control {
         loop {
             tokio::select! {
                 () = stop.cancelled() => break,
-                Some((action, reply)) = requests.recv() => {
-                    let result = self.act(action).await;
+                Some(request) = requests.recv() => {
+                    let (reply, result) = match request {
+                        Request::Action(action, reply) => (reply, self.act(action).await),
+                        Request::Network(online, reply) => (reply, self.network_changed(online).await),
+                        Request::Clear(reply) => (reply, self.clear_exits().await),
+                    };
                     self.publish();
                     let _ = reply.send(result);
                 }
@@ -255,6 +296,25 @@ impl Control {
                 Err(err) => eprintln!("Kill switch: {err:#}"),
             }
         }
+    }
+
+    async fn clear_exits(&mut self) -> Result<()> {
+        ensure!(
+            self.shared.as_ref().is_some_and(|s| !s.online),
+            "Disconnect before removing exits"
+        );
+        self.off().await?;
+        self.state.remove(LINKS)?;
+        self.links.clear();
+        self.problem = None;
+        Ok(())
+    }
+
+    async fn network_changed(&mut self, online: bool) -> Result<()> {
+        let shared = self.shared.as_mut().context("The system owns the network")?;
+        shared.online = online;
+        self.connect().await;
+        Ok(())
     }
 
     fn publish(&self) {
@@ -379,6 +439,9 @@ impl Control {
             return Ok(());
         }
         self.claim()?;
+        if self.shared.is_some() {
+            return Ok(());
+        }
         let dns = Listener::bind(self.resolver()).await?;
         let mut guard = Guard::open(&self.state, user(), dns.port, keep).await?;
         let mesh = self.mesh.borrow_and_update().clone();
@@ -395,13 +458,28 @@ impl Control {
     /// The guard is in place. Start the tunnel to the selected exit.
     async fn connect(&mut self) {
         self.disconnect().await;
-        let Some((guard, _)) = &self.guard else { return };
         let Some(choice) = &self.choice else { return };
         let Some(link) = self.links.iter().find(|link| link.name == choice.name) else {
             self.problem = Some("The selected exit is not in the list. Choose another one".into());
             return;
         };
-        match Tunnel::start(guard.tun(), link.client.clone(), self.resolver()) {
+        let client = link.client.clone();
+        let opened = if let Some(shared) = &self.shared {
+            if !shared.online || self.lock.is_none() {
+                return;
+            }
+            // The VPN service resolves its own endpoints on the underlying
+            // network. Every application DNS packet goes through the exit.
+            let resolver = Resolver {
+                exit: self.channel.subscribe(),
+                names: watch::channel(HashSet::new()).1,
+            };
+            Tunnel::shared(&shared.port, client, resolver)
+        } else {
+            let Some((guard, _)) = &self.guard else { return };
+            Tunnel::start(guard.tun(), client, self.resolver())
+        };
+        match opened {
             Ok(tunnel) => {
                 self.problem = None;
                 self.channel.send_replace(Some(tunnel.channel.clone()));
@@ -493,6 +571,7 @@ impl Control {
         self.disconnect().await;
         let released = match &mut self.guard {
             Some((guard, _)) => guard.close().await,
+            None if self.shared.is_some() => Ok(()),
             None => guard::recover(&self.state, user()).await,
         };
         if let Err(err) = released {

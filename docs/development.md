@@ -9,7 +9,8 @@
 
 ## Build
 
-The agent runs on Linux and macOS, on x86-64 and arm64, and on Windows on x86-64. It needs stable Rust 1.101,
+The standalone agent runs on Linux and macOS on x86-64 and arm64, and on Windows on x86-64.
+The [Android app](android.md) builds the personal agent as a JNI library for arm64 and x86-64. It needs stable Rust 1.101,
 a C and C++ compiler, CMake, Clang with libclang, Perl, pkg-config, Git and a linker.
 On macOS the Xcode command line tools have most of that. Windows needs the build tools of
 Visual Studio and NASM. BoringSSL and AWS-LC are
@@ -61,6 +62,7 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | Crate | Responsibility |
 | --- | --- |
 | `abyssd` | Commands, local access policy, configuration, listener lifecycle, reporting, Mesh mode, TUN, internet exit and kill switch |
+| [`abyss-jni`](../crates/abyss-jni/) | Personal agent for Android, VPN service commands, tunnel handoff and packet routing |
 | [`abyss-ipc`](../crates/abyss-ipc/) | Client for the local Unix socket or Windows pipe, shared status types and optional server for the CLI and Desktop |
 | `abyss-protocol` | Schema-generated Node API types, validation and signed map verification |
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
@@ -91,6 +93,7 @@ and UDP through a stock Xray client, and with `ABYSS_STOCK_SINGBOX` through sing
 The Worker has a [separate local test](../crates/abyss-cloudflare/README.md#local-checks) in workerd.
 Some tests need root in namespaces of their own, or programs that are not here:
 
+- [Android](android.md#verify) uses the app, an emulator and two isolated exit nodes.
 - [exit.md](exit.md#verify): the kill switch, end to end, on Linux and Windows
 - `cargo test -p xtask --test install_windows -- --ignored`: the installer and the service on a Windows computer without an agent
 - [mesh.md](mesh.md#tests): network interfaces, routers and direct paths

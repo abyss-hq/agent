@@ -224,6 +224,7 @@ impl StateDir {
                     | "credentials.json"
                     | "map.json"
                     | "wireguard.json"
+                    | "display.json"
                     | "reality.key"
                     | "link.key"
                     | "snapshot.json"

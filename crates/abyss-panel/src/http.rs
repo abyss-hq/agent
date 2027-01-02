@@ -3,7 +3,7 @@ use crate::POST_TIMEOUT;
 use reqwest::{Certificate, Client, redirect};
 use std::{net::IpAddr, time::Duration};
 
-fn build(roots: Option<&[Certificate]>, from: Option<IpAddr>) -> reqwest::Result<Client> {
+fn builder(roots: Option<&[Certificate]>, from: Option<IpAddr>) -> reqwest::ClientBuilder {
     let mut builder = Client::builder()
         .use_rustls_tls()
         .no_proxy()
@@ -18,7 +18,7 @@ fn build(roots: Option<&[Certificate]>, from: Option<IpAddr>) -> reqwest::Result
             builder = builder.add_root_certificate(cert.clone());
         }
     }
-    builder.build()
+    builder
 }
 
 #[cfg(not(windows))]
@@ -28,7 +28,12 @@ pub struct Http(Client);
 #[cfg(not(windows))]
 impl Http {
     pub fn new(roots: Option<Vec<Certificate>>) -> reqwest::Result<Self> {
-        Ok(Self(build(roots.as_deref(), None)?))
+        Ok(Self(builder(roots.as_deref(), None).build()?))
+    }
+
+    #[cfg(unix)]
+    pub fn via_socket(roots: Option<Vec<Certificate>>, socket: &std::path::Path) -> reqwest::Result<Self> {
+        Ok(Self(builder(roots.as_deref(), None).unix_socket(socket).build()?))
     }
 
     pub fn client(&self) -> Client {
@@ -48,7 +53,7 @@ pub struct Http {
 #[cfg(windows)]
 impl Http {
     pub fn new(roots: Option<Vec<Certificate>>) -> reqwest::Result<Self> {
-        let client = build(roots.as_deref(), None)?;
+        let client = builder(roots.as_deref(), None).build()?;
         Ok(Self {
             roots: roots.into(),
             current: std::sync::Mutex::new((None, client)).into(),
@@ -60,7 +65,7 @@ impl Http {
         let from = (uplink.v4.map(|card| card.address.into())).or(uplink.v6.map(|card| card.address.into()));
         let mut current = self.current.lock().unwrap();
         if current.0 != from
-            && let Ok(client) = build(self.roots.as_deref(), from)
+            && let Ok(client) = builder(self.roots.as_deref(), from).build()
         {
             *current = (from, client);
         }

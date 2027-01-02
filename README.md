@@ -1,6 +1,6 @@
 # Abyss agent
 
-The agent connects Linux, macOS and Windows devices to a private Mesh network.
+The agent connects Linux, macOS, Windows and Android devices to a private Mesh network.
 A Linux device can also serve VPN clients, relay traffic or open subscription links.
 
 ## Overview
@@ -31,14 +31,21 @@ serving traffic. Access rules determine which peers can reach it. A personal
 device can send its internet traffic through an exit node with a
 [kill switch](docs/exit.md).
 
-All of it is one Rust binary. Edge and the Mesh service of Relay can also run as a
+On Android the [Abyss app](https://github.com/abyss-hq/app/tree/main/android) embeds
+the personal agent. [One Android VPN](docs/android.md) carries Mesh and an optional
+internet exit. The app runs without root and updates the agent with the APK.
+
+On servers and desktops the agent is one Rust binary. Edge and the Mesh service of Relay can also run as a
 [Cloudflare Worker](crates/abyss-cloudflare/README.md), without a server.
 The panel lives in a separate repository. The [node API](protocol/v1/README.md)
 describes how the agent and panel communicate.
 
 ## Using
 
-Use the address of your panel. Run the same command on Linux with systemd
+On Android, open **Join a network** in the [app](docs/android.md) and enter
+your panel address. You can also import an exit without joining Mesh.
+
+For the desktop or server installer use the address of your panel. Run the same command on Linux with systemd
 (amd64 or arm64) and on macOS.
 
 ```sh

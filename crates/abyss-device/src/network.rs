@@ -102,6 +102,14 @@ mod card {
 /// on Windows. Each loss slows a TCP connection inside of the tunnel down, the
 /// more the farther away its other end is.
 fn prepare(socket: &UdpSocket) -> io::Result<()> {
+    // Android can have separate socket defaults for the Java and native
+    // runtimes. Bind both the primary port and the optional v6 socket before
+    // either can send a packet to a peer or a discovery server.
+    #[cfg(target_os = "android")]
+    if let Some(protector) = meow_common::socket_protector() {
+        use std::os::fd::AsRawFd;
+        protector.protect(socket.as_raw_fd())?;
+    }
     const SPACE: usize = 4 << 20;
     // The limit of the system does not apply to the installed service.
     #[cfg(target_os = "linux")]
@@ -207,7 +215,7 @@ impl Sockets {
         let _ = source;
         lost
     }
-    pub fn local(&mut self) -> Local {
+    pub fn local(&mut self, addresses: Option<&[IpNet]>) -> Local {
         if self.vpn_only {
             return Local {
                 vpn_only: true,
@@ -222,8 +230,11 @@ impl Sockets {
         }
         let has_v6 = self.bound.is_ipv6() || self.v6.is_some();
         let mut own = if self.bound.ip().is_unspecified() {
-            interfaces()
+            addresses
+                .map(<[_]>::to_vec)
+                .unwrap_or_else(interfaces)
                 .into_iter()
+                .filter(|net| net.prefix_len() > 0 && reachable(SocketAddr::new(net.addr(), 1024)))
                 .filter(|n| {
                     if n.addr().is_ipv6() {
                         has_v6
@@ -329,7 +340,7 @@ fn cards() -> impl Fn(&str) -> bool {
     |name| name.starts_with("en")
 }
 
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos", target_os = "android"))))]
 fn cards() -> impl Fn(&str) -> bool {
     |name| name.starts_with("en") || name.starts_with("pdp_ip")
 }
@@ -342,7 +353,7 @@ fn carries(iface: &netdev::Interface) -> bool {
         || (iface.gateway.is_some() && iface.if_type == netdev::prelude::InterfaceType::Ethernet)
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 fn interfaces() -> Vec<IpNet> {
     #[cfg(unix)]
     let visible = cards();
@@ -379,19 +390,13 @@ fn interfaces() -> Vec<IpNet> {
             .filter_map(|(net, flags)| {
                 (!flags.deprecated && !flags.tentative && !flags.duplicated).then_some(IpNet::V6(net))
             });
-        networks.extend(
-            iface
-                .ipv4
-                .into_iter()
-                .map(IpNet::V4)
-                .chain(ipv6)
-                .filter(|net| net.prefix_len() > 0 && reachable(SocketAddr::new(net.addr(), 1024))),
-        );
+        networks.extend(iface.ipv4.into_iter().map(IpNet::V4).chain(ipv6));
     }
     networks
 }
 
-#[cfg(not(any(unix, windows)))]
+// Android receives LinkProperties for the bound Network from the service.
+#[cfg(any(target_os = "android", not(any(unix, windows))))]
 fn interfaces() -> Vec<IpNet> {
     Vec::new()
 }

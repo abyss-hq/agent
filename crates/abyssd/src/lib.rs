@@ -8,6 +8,7 @@ pub mod functions;
 mod keys;
 mod lists;
 pub mod manager;
+pub mod packets;
 mod services;
 pub mod settings;
 #[cfg(unix)]
@@ -25,7 +26,7 @@ use reqwest::Url;
 use settings::Settings;
 use std::{fs, future::Future, path::Path, time::Duration};
 
-const VERSION: &str = concat!("abyssd/", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("abyssd/", env!("CARGO_PKG_VERSION"));
 
 async fn stop() {
     #[cfg(unix)]

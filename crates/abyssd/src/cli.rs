@@ -528,6 +528,17 @@ impl RuntimeStatus {
         }
     }
 
+    /// The same restricted view as the desktop socket, for an embedded client.
+    pub async fn device_status(&self) -> abyss_ipc::DeviceStatus {
+        self.refresh_mesh().await;
+        let mut status: abyss_ipc::DeviceStatus =
+            serde_json::from_value(self.info.borrow().clone()).unwrap_or_default();
+        if let Some(map) = &mut status.map {
+            map.error = map.error.take().map(|_| "unavailable".into());
+        }
+        status
+    }
+
     pub fn set_node(&self, roles: Vec<String>, online: u64) {
         self.source.send_replace(Source::Node { roles, online });
     }

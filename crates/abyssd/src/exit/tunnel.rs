@@ -5,6 +5,7 @@ use super::{
     MTU,
     dns::{Channel, Resolver},
 };
+use crate::packets::{Binding, Port};
 use abyss_core::egress::destination_allowed;
 use abyss_proxy::{Client, Target};
 use anyhow::{Context, Result};
@@ -35,6 +36,7 @@ pub struct Tunnel {
     pub channel: Arc<Channel>,
     pub health: watch::Receiver<Health>,
     tasks: JoinSet<()>,
+    _binding: Option<Binding>,
 }
 
 struct Exit {
@@ -51,6 +53,16 @@ impl Exit {
     }
 }
 
+enum Input {
+    Native(Arc<super::Device>),
+    Shared(mpsc::Receiver<Vec<u8>>),
+}
+
+enum Output {
+    Native(Arc<super::Device>),
+    Shared(mpsc::Sender<Vec<u8>>),
+}
+
 impl Tunnel {
     pub fn start(tun: Arc<super::Device>, client: Client, resolver: Resolver) -> Result<Self> {
         // Packets queued without a reader are out of date.
@@ -60,12 +72,28 @@ impl Tunnel {
                 break;
             }
         }
+        Self::open(client, resolver, Input::Native(tun.clone()), Output::Native(tun))
+    }
+
+    pub fn shared(port: &Port, client: Client, resolver: Resolver) -> Result<Self> {
+        let (binding, packets) = port.bind(None);
+        let replies = port.replies.clone();
+        let mut tunnel = Self::open(client, resolver, Input::Shared(packets), Output::Shared(replies))?;
+        tunnel._binding = Some(binding);
+        Ok(tunnel)
+    }
+
+    fn open(client: Client, resolver: Resolver, mut input: Input, output: Output) -> Result<Self> {
+        let mtu = match input {
+            Input::Native(_) => MTU as usize,
+            Input::Shared(_) => abyss_device::MTU,
+        };
         let (stack, runner, udp, tcp) = StackBuilder::default()
             .enable_tcp(true)
             .enable_udp(true)
             .tcp_recv_buffer_size(TCP_WINDOW)
             .tcp_send_buffer_size(TCP_WINDOW)
-            .mtu(MTU.into())
+            .mtu(mtu)
             .build()?;
         let (mut to_stack, mut from_stack) = stack.split();
         let channel = Arc::new(Channel::new(client.clone()));
@@ -76,12 +104,17 @@ impl Tunnel {
         });
         let (report, health) = watch::channel(Health::Starting);
         let mut tasks = JoinSet::new();
-        let input = tun.clone();
         let pump = async move {
-            let mut packet = vec![0; MTU.into()];
+            let mut buf = vec![0; mtu];
             loop {
-                let n = input.recv(&mut packet).await?;
-                match to_stack.send(packet[..n].to_vec()).await {
+                let packet = match &mut input {
+                    Input::Native(tun) => {
+                        let n = tun.recv(&mut buf).await?;
+                        buf[..n].to_vec()
+                    }
+                    Input::Shared(packets) => packets.recv().await.ok_or(io::ErrorKind::BrokenPipe)?,
+                };
+                match to_stack.send(packet).await {
                     Err(err) if err.kind() != io::ErrorKind::InvalidInput => return Err(err),
                     _ => {}
                 }
@@ -89,7 +122,13 @@ impl Tunnel {
         };
         let deliver = async move {
             while let Some(packet) = from_stack.next().await {
-                tun.send(&packet?).await?;
+                let packet = packet?;
+                match &output {
+                    Output::Native(tun) => {
+                        tun.send(&packet).await?;
+                    }
+                    Output::Shared(replies) => replies.send(packet).await.map_err(|_| io::ErrorKind::BrokenPipe)?,
+                }
             }
             Ok::<(), io::Error>(())
         };
@@ -108,7 +147,12 @@ impl Tunnel {
                 _ = watch_health(exit.clone(), report) => {}
             }
         });
-        Ok(Self { channel, health, tasks })
+        Ok(Self {
+            channel,
+            health,
+            tasks,
+            _binding: None,
+        })
     }
 
     /// Ends all flows before another tunnel reads the same interface.

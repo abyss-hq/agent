@@ -251,6 +251,7 @@ fn interrupted_writes_are_swept_only_for_the_agents_known_files() -> std::io::Re
     let interrupted = [
         "credentials.json.tmp-abcDEF123456",
         "wireguard.json.tmp-001122334455",
+        "display.json.tmp-001122334455",
         "exit.json.tmp-001122334455",
         &format!("acme-{}.tmp-001122334455", "a".repeat(64)),
     ];
