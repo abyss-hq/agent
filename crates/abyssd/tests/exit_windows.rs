@@ -250,6 +250,12 @@ fn end_to_end() -> Result<()> {
         ask(&socket, "8.8.8.8:53", &query(5, "a.test"))?.ends_with(&[93, 184, 216, 34]),
         "wrong answer"
     );
+    // The agent answers for names of the Mesh, whichever server is asked. The
+    // system asks inside of the Mesh.
+    let known = ask(&socket, "8.8.8.8:53", &query(8, "desktop.abyss.internal"))?;
+    ensure!(known.ends_with(&[100, 83, 4, 17]), "a name of the Mesh went elsewhere");
+    let found = ("desktop.abyss.internal", 0).to_socket_addrs()?.next();
+    ensure!(found.is_some_and(|a| a.ip().to_string() == "100.83.4.17"), "{found:?}");
     for name in ["panel.exit.test", "relay.exit.test", "web.exit.test"] {
         let packet = query(7, name);
         ask(&socket, "8.8.8.8:53", &packet)?;

@@ -5,7 +5,7 @@
 //! interface ends in the agent, which seals it for a signed peer and sends it
 //! through the VPN.
 use super::uplink::{Tunnel, system::Routes};
-use crate::exit::tool::nft;
+use crate::{exit::tool::nft, names::SERVER};
 use abyss_protocol::DeviceMap;
 use anyhow::Result;
 use crabtables::{AsyncSocket, Family};
@@ -24,7 +24,8 @@ pub(super) struct MeshNft {
     checked: Option<Instant>,
 }
 
-/// DNS stays with the rules of the VPN, and so does any other interface.
+/// DNS stays with the rules of the VPN, and so does any other interface. Only
+/// the agent itself answers for the names of the Mesh.
 fn rules(mesh: &str, mark: u32) -> Vec<String> {
     let connection = if mark == MULLVAD.0 { MULLVAD.1 } else { mark };
     let mut rules = Vec::new();
@@ -41,6 +42,14 @@ fn rules(mesh: &str, mark: u32) -> Vec<String> {
                 "add rule inet {TABLE} {chain} {side} {kind} ct mark set {connection} meta mark set {mark}"
             ));
         }
+    }
+    for (chain, side) in [
+        ("output", format!("oifname \"{mesh}\" ip daddr {SERVER} udp dport 53")),
+        ("input", format!("iifname \"{mesh}\" ip saddr {SERVER} udp sport 53")),
+    ] {
+        rules.push(format!(
+            "add rule inet {TABLE} {chain} {side} ct mark set {connection} meta mark set {mark}"
+        ));
     }
     rules
 }

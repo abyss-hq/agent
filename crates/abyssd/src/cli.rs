@@ -178,6 +178,10 @@ pub enum Command {
         #[arg(long, conflicts_with = "device")]
         guard: bool,
     },
+    /// Let the service tell systemd-resolved about the names of the Mesh
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    PermitNames,
     /// Check a Node API snapshot offline
     #[command(display_order = 8)]
     Check { snapshot: PathBuf },
@@ -536,6 +540,9 @@ impl RuntimeStatus {
         if let Some(map) = &mut status.map {
             map.error = map.error.take().map(|_| "unavailable".into());
         }
+        if let Some(names) = &mut status.names {
+            names.error = names.error.take().map(|_| "unavailable".into());
+        }
         status
     }
 
@@ -721,6 +728,36 @@ pub fn functions(state: &StateDir, action: Option<&crate::functions::Change>) ->
     }
     page.note("An administrator assigns allowed functions in the panel.");
     page.print()
+}
+
+/// systemd runs this as root before the service, which has no rights of its
+/// own there. Versions of polkit before 0.106 read the other file.
+#[cfg(target_os = "linux")]
+pub fn permit_names() -> Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    for (dir, name, text) in [
+        (
+            "/etc/polkit-1/rules.d",
+            "50-abyssd.rules",
+            include_str!("../../../deploy/abyssd.rules"),
+        ),
+        (
+            "/etc/polkit-1/localauthority/50-local.d",
+            "50-abyssd.pkla",
+            include_str!("../../../deploy/abyssd.pkla"),
+        ),
+    ] {
+        let path = Path::new(dir).join(name);
+        if !Path::new(dir).is_dir() || fs::read_to_string(&path).is_ok_and(|current| current == text) {
+            continue;
+        }
+        // polkit looks at a file as soon as it appears under its final name.
+        let fresh = Path::new(dir).join(format!(".{name}.new"));
+        fs::write(&fresh, text).context("Cannot write the permission for polkit")?;
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o644))?;
+        fs::rename(fresh, path)?;
+    }
+    Ok(())
 }
 
 pub fn unit(device: bool, guard: bool) -> Result<()> {

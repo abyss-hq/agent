@@ -419,6 +419,138 @@ async fn status(dir: &std::path::Path) -> Result<Value> {
     Ok(serde_json::from_slice(&data)?)
 }
 
+/// What the resolver of the system says to any program that asks it.
+#[cfg(any(target_os = "linux", windows))]
+async fn lookup(name: &str) -> Option<String> {
+    let mut found = tokio::net::lookup_host((name, 0)).await.ok()?;
+    found.next().map(|address| address.ip().to_string())
+}
+
+/// The server of the network around this computer. It knows no name at all,
+/// and remembers what it was asked for.
+#[cfg(target_os = "linux")]
+struct NetworkDns {
+    asked: Arc<std::sync::Mutex<Vec<String>>>,
+    _task: tokio_util::task::AbortOnDropHandle<()>,
+}
+
+#[cfg(target_os = "linux")]
+impl NetworkDns {
+    const ADDRESS: &str = "192.0.2.1";
+
+    async fn new() -> Result<Self> {
+        let asked = Arc::<std::sync::Mutex<Vec<String>>>::default();
+        let (socket, log) = (UdpSocket::bind((Self::ADDRESS, 53)).await?, asked.clone());
+        let task = tokio::spawn(async move {
+            let mut packet = [0; 1500];
+            while let Ok((len, from)) = socket.recv_from(&mut packet).await {
+                let text = packet[12..len]
+                    .iter()
+                    .map(|b| if *b < 32 { '.' } else { char::from(*b) });
+                log.lock().unwrap().push(text.collect());
+                packet[2] |= 0x80;
+                packet[3] = 0x83;
+                let _ = socket.send_to(&packet[..len], from).await;
+            }
+        });
+        Ok(Self {
+            asked,
+            _task: tokio_util::task::AbortOnDropHandle::new(task),
+        })
+    }
+
+    /// For programs that ask the servers of the network themselves.
+    fn is_the_only_one() -> Result<bool> {
+        let text = std::fs::read_to_string("/run/systemd/resolve/resolv.conf")?;
+        let mut servers = text.lines().filter_map(|line| line.strip_prefix("nameserver "));
+        Ok(servers.next() == Some(Self::ADDRESS) && servers.next().is_none())
+    }
+}
+
+/// On Linux see tests/resolved/names.sh. On Windows it takes an administrator
+/// and wintun.dll next to the test.
+#[cfg(any(target_os = "linux", windows))]
+#[tokio::test]
+#[ignore = "changes the DNS of this system, which ABYSS_TEST_RESOLVED=1 allows"]
+async fn names_reach_other_programs() -> Result<()> {
+    assert_eq!(std::env::var("ABYSS_TEST_RESOLVED").as_deref(), Ok("1"));
+    let pair = Pair::new().await?;
+    let root = tempfile::tempdir()?;
+    let state = StateDir::open(root.path().join("computer"))?;
+    let mut map = pair.map(11, 22)?;
+    let panel = Panel::new(&state, &map).await?;
+    state.write("map.json", &panel.signed(serde_json::to_value(&map)?, "first")?)?;
+    let runtime = RuntimeStatus::default();
+    let (stop, wait) = tokio::sync::oneshot::channel();
+    let daemon = computer::run(
+        &state,
+        Client::new(&panel.credentials.url)?,
+        panel.credentials.clone(),
+        runtime.clone(),
+        async {
+            let _ = wait.await;
+        },
+    );
+    #[cfg(target_os = "linux")]
+    let network = NetworkDns::new().await?;
+    let peer = Some("100.65.0.22".to_owned());
+    let exercise = async {
+        let pending = panel.poll().await?;
+        while lookup("desktop.abyss.internal").await != peer {
+            let names = runtime.device_status().await.names;
+            let error = names.and_then(|names| names.error);
+            anyhow::ensure!(error.is_none(), "{}", error.unwrap());
+            sleep(Duration::from_millis(100)).await;
+        }
+        #[cfg(target_os = "linux")]
+        network.asked.lock().unwrap().clear();
+        assert_eq!(lookup("desktop").await, peer);
+        assert_eq!(lookup("laptop.abyss.internal").await.as_deref(), Some("100.65.0.11"));
+        assert_eq!(lookup("printer.abyss.internal").await, None);
+        #[cfg(target_os = "linux")]
+        {
+            let out = tokio::process::Command::new("getent")
+                .args(["hosts", "100.65.0.22"])
+                .output()
+                .await?;
+            assert!(String::from_utf8(out.stdout)?.contains("desktop.abyss.internal"));
+            // Other names go where they went before, and ours never do.
+            assert!(NetworkDns::is_the_only_one()?);
+            assert_eq!(lookup("www.example.org").await, None);
+            let asked = network.asked.lock().unwrap().clone();
+            let about = |part: &str| asked.iter().any(|name| name.contains(part));
+            assert!(
+                about("example") && !about("abyss") && !about("in-addr"),
+                "the network was asked for {asked:?}"
+            );
+        }
+
+        // A new name and a new suffix need no new interface.
+        map.peers[0].name = "tower".into();
+        let mut renamed = serde_json::to_value(&map)?;
+        renamed["dns"] = json!({"suffix":"mesh.example.com"});
+        Panel::respond(pending, &panel.signed(renamed, "renamed")?).await?;
+        let _pending = panel.poll().await?;
+        while lookup("tower.mesh.example.com").await != peer {
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(lookup("tower").await, peer);
+        let names = runtime.device_status().await.names.context("no names")?;
+        assert_eq!(names.suffix, "mesh.example.com");
+        stop.send(()).unwrap();
+        Ok::<_, anyhow::Error>(())
+    };
+    timeout(Duration::from_secs(40), async { tokio::try_join!(daemon, exercise) }).await??;
+    assert_eq!(lookup("tower.mesh.example.com").await, None);
+    #[cfg(target_os = "linux")]
+    assert!(NetworkDns::is_the_only_one()?);
+    pair.relay.shutdown();
+    pair.server.shutdown().await;
+    Ok(())
+}
+
+/// A peer with a kernel of its own: the packets of its Mesh interface come and
+/// go through a socket in `dir`, which network namespaces do not separate.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "requires an isolated Linux network namespace with a TUN"]

@@ -320,6 +320,7 @@ dependencies = [
  "abyss-core",
  "abyss-device",
  "abyss-ipc",
+ "abyss-mesh",
  "abyss-monitor",
  "abyss-node",
  "abyss-panel",
@@ -370,6 +371,7 @@ dependencies = [
  "tun-rs",
  "uuid",
  "wfp",
+ "winreg",
  "zbus",
  "zbus_polkit",
 ]

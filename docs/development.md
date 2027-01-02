@@ -105,9 +105,10 @@ The protocol between computers and relays is in [wire.md](wire.md).
 
 ## Boundaries
 
-- Mesh routes the private IPv4 network 100.64.0.0/10. It leaves system DNS
-  and Internet default routes in place until an [exit](exit.md) is
-  selected. Without one a computer reaches the internet directly and reveals
+- Mesh routes the private IPv4 network 100.64.0.0/10. It adds the
+  [names](mesh.md#names) of its devices to the system DNS and leaves the rest
+  of that and Internet default routes in place until an [exit](exit.md) is
+  selected. Without an exit a computer reaches the internet directly and reveals
   its address. An exit is an ordinary Exit node, never another computer. The
   panel does not offer exits to a computer yet, so their links are imported
   by hand.

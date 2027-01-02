@@ -51,8 +51,9 @@ fn status_document(mut doc: Value) -> Result<Value> {
                     .iter()
                     .all(|role| matches!(role.as_str(), Some("exit_node" | "relay" | "forwarder" | "edge")))
             }),
+            "names" => value.is_object(),
             _ if device => return false,
-            "mesh_address" => value.is_string(),
+            "mesh_address" | "mesh_name" => value.is_string(),
             "mesh_peers" | "mesh_relays" => value.is_u64(),
             "boot_id" | "machine_id" | "node_id" | "role" | "status" | "source" | "applied_at" | "listen"
             | "upstream" | "public_key" | "start_error" | "last_config_ok" | "last_config_error" | "last_report_ok"
@@ -420,6 +421,13 @@ fn render_device(doc: &Value, now: i64) -> Page {
     }
     if name.is_none() || ended {
         return page;
+    }
+    let names = &doc["names"];
+    if let Some(suffix) = given(&names["suffix"]) {
+        page.row("Names", format_args!("*.{suffix}"));
+        if let Some(error) = given(&names["error"]) {
+            page.problem(error);
+        }
     }
     let router = &doc["mesh"]["router"];
     match router["udp"].as_str() {

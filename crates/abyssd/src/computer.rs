@@ -8,11 +8,13 @@ mod mesh_pf;
 mod poll;
 mod portmap;
 mod report;
+mod system_dns;
 #[cfg(not(target_os = "android"))]
 mod tun;
 mod uplink;
 use crate::{
     VERSION,
+    names::Names,
     packets::{Binding, Port},
 };
 use abyss_core::{StateDir, now};
@@ -30,8 +32,10 @@ use std::{
     future::Future,
     net::Ipv4Addr,
     num::{NonZeroU16, NonZeroU32},
+    sync::Arc,
     time::Duration,
 };
+use system_dns::{Link, SystemDns};
 use tokio::{
     net::UdpSocket,
     sync::{mpsc, watch},
@@ -52,7 +56,7 @@ pub struct Embedded {
 
 enum Interface {
     #[cfg(not(target_os = "android"))]
-    Native(std::sync::Arc<MeshTun>),
+    Native(Arc<MeshTun>),
     Shared(Binding),
 }
 
@@ -126,6 +130,8 @@ struct Runtime {
     // The last signed map is independent of the TUN lifetime. A failed
     // bind must never keep an older set of permissions in force.
     map: Option<Box<DeviceMap>>,
+    names: watch::Sender<Arc<Names>>,
+    system_dns: Option<SystemDns>,
     handle: watch::Sender<Option<DeviceHandle>>,
     // CALLs of whichever device is running, on their way to the panel.
     outbox: mpsc::Sender<Call>,
@@ -141,6 +147,8 @@ impl Runtime {
             interface: String::new(),
             vpn: None,
             firewall: Firewall::default(),
+            // Android asks the VPN service, which belongs to the host.
+            system_dns: host.is_none().then(SystemDns::start),
             host,
             tun: None,
             io: JoinSet::new(),
@@ -148,6 +156,7 @@ impl Runtime {
             paths: HashMap::new(),
             portmap: None,
             map: None,
+            names: watch::Sender::default(),
             handle: watch::Sender::new(None),
             outbox,
             ended: false,
@@ -183,8 +192,32 @@ impl Runtime {
         if let Some(exit) = self.status.exit() {
             exit.set_mesh(None);
         }
+        if let Some(system) = &self.system_dns {
+            system.set(None);
+        }
         self.tun.take();
         self.interface.clear();
+    }
+
+    /// Before the system hears about an interface, this one can answer.
+    fn publish_names(&mut self, map: &DeviceMap) {
+        let names = Arc::new(Names::new(map));
+        self.names.send_if_modified(|current| {
+            let changed = *current != names;
+            current.clone_from(&names);
+            changed
+        });
+        if let Some(exit) = self.status.exit() {
+            exit.set_mesh_names(names.clone());
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(Interface::Native(tun)) = &self.tun {
+            tun.set_names(names.clone());
+            if let (Some(system), Ok(index), Ok(address)) = (&self.system_dns, tun.index(), map.this.ipv4.parse()) {
+                let suffix = names.suffix().to_owned();
+                system.set(Some(Link { index, address, suffix }));
+            }
+        }
     }
 
     async fn open(&mut self, key: &Wireguard, map: &DeviceMap) -> Result<DeviceHandle> {
@@ -316,6 +349,7 @@ impl Runtime {
             },
         };
         self.tunnel_error = None;
+        self.publish_names(&map);
         if self.host.is_none() {
             self.firewall.sync(&self.interface, &map, self.vpn.as_ref()).await;
         }
@@ -394,6 +428,9 @@ async fn say_stopping(state: &StateDir, client: &Client, credentials: &DeviceCre
 async fn close(runtime: &mut Runtime, farewell: impl Future<Output = ()>) {
     let teardown = async {
         runtime.stop().await;
+        if let Some(system) = runtime.system_dns.take() {
+            system.stop().await;
+        }
         let Some(exit) = runtime.status.exit() else {
             return false;
         };
@@ -453,7 +490,7 @@ pub async fn run_with_port(
     };
     close(&mut runtime, farewell).await;
     runtime.status.set_info(serde_json::json!({
-        "name":"","address":"","panel":{},"map":{},"peers":[],"relays":[],"notes":[],"mesh":null
+        "name":"","address":"","panel":{},"map":{},"peers":[],"relays":[],"notes":[],"mesh":null,"names":null
     }));
     result
 }

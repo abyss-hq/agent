@@ -107,6 +107,9 @@ impl server::Handler for Handler {
                 let sample = other.info.borrow();
                 if let Some(address) = sample.get("address").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                     info["mesh_address"] = json!(address);
+                    for (key, from) in [("mesh_name", "name"), ("names", "names")] {
+                        info[key] = sample[from].clone();
+                    }
                     info["mesh_peers"] = json!(sample["peers"].as_array().map_or(0, Vec::len));
                     info["mesh_relays"] = json!(sample["relays"].as_array().map_or(0, Vec::len));
                 }

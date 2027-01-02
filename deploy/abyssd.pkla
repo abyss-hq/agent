@@ -1,0 +1,7 @@
+# From the Abyss agent, which writes it again at every start of its service.
+[The names of the Abyss Mesh]
+Identity=unix-user:abyssd
+Action=org.freedesktop.resolve1.set-dns-servers;org.freedesktop.resolve1.set-domains;org.freedesktop.resolve1.set-default-route;org.freedesktop.resolve1.set-llmnr;org.freedesktop.resolve1.set-mdns;org.freedesktop.resolve1.set-dns-over-tls;org.freedesktop.resolve1.set-dnssec
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

@@ -1,10 +1,12 @@
 //! Native L3 Mesh interface. The only network it installs is the v1 Mesh
 //! address range. Normal Internet routes and the system DNS stay unchanged.
+//! Queries for names of the Mesh end here as well.
+use crate::names::{Names, SERVER};
 use anyhow::{Context, Result, ensure};
 use std::{
     net::Ipv4Addr,
     sync::{
-        Arc,
+        Arc, RwLock,
         atomic::{AtomicU32, Ordering},
     },
 };
@@ -20,6 +22,7 @@ pub struct MeshTun {
     device: Device,
     address: AtomicU32,
     mtu: u16,
+    names: RwLock<Arc<Names>>,
 }
 
 impl MeshTun {
@@ -68,6 +71,7 @@ impl MeshTun {
             device,
             address: AtomicU32::new(address.into()),
             mtu,
+            names: RwLock::default(),
         });
         #[cfg(target_os = "macos")]
         tun.ensure_route()?;
@@ -94,6 +98,11 @@ impl MeshTun {
             manager.add(&route).context("cannot install Mesh route")?;
         }
         Ok(())
+    }
+
+    /// The devices that this interface answers for, at `names::SERVER`.
+    pub fn set_names(&self, names: Arc<Names>) {
+        *self.names.write().unwrap() = names;
     }
 
     fn address(&self) -> Ipv4Addr {
@@ -138,6 +147,12 @@ impl MeshTun {
                 if cfg!(target_os = "macos") && bytes[12..16] == own && bytes[16..20] == own {
                     // macOS delivers packets to our own utun address here.
                     self.device.send(bytes).await?;
+                } else if bytes[16..20] == SERVER.octets() {
+                    // No device has this address, so nothing goes further.
+                    let reply = self.names.read().unwrap().reply(bytes);
+                    if let Some(reply) = reply {
+                        self.device.send(&reply).await.context("write Mesh TUN")?;
+                    }
                 } else if tx.send(bytes.to_vec()).await.is_err() {
                     return Ok(());
                 }

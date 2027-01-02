@@ -4,7 +4,9 @@
 //! name the sites a user visits, is never asked for.
 //!
 //! The only exception are the names that the agent itself needs before the
-//! exit works: the panel, the relays and the exits.
+//! exit works: the panel, the relays and the exits. Names of the Mesh are
+//! answered here and go nowhere.
+use crate::names::{Names, Question};
 use abyss_proxy::{Client, ProxyPacketConn, Target};
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
@@ -31,56 +33,6 @@ pub(super) const PUBLIC: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::n
 const PUBLIC_V6: Ipv6Addr = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
 const ANSWER: Duration = Duration::from_secs(4);
 const AAAA: u16 = 28;
-
-/// The first question of a query, in the wire format of RFC 1035.
-struct Question {
-    name: String,
-    kind: u16,
-    end: usize,
-}
-
-impl Question {
-    fn read(packet: &[u8]) -> Option<Self> {
-        if packet.get(4..6)? != [0, 1] || packet[2] & 0x80 != 0 {
-            return None;
-        }
-        let mut at = 12;
-        let mut name = String::new();
-        loop {
-            let len = usize::from(*packet.get(at)?);
-            at += 1;
-            if len == 0 {
-                break;
-            }
-            // A question has no earlier name to point to.
-            if len > 63 || name.len() > 255 {
-                return None;
-            }
-            let label = packet.get(at..at + len)?;
-            if !name.is_empty() {
-                name.push('.');
-            }
-            name.extend(label.iter().map(|b| char::from(b.to_ascii_lowercase())));
-            at += len;
-        }
-        let kind = packet.get(at..at + 2)?;
-        Some(Self {
-            name,
-            kind: u16::from_be_bytes([kind[0], kind[1]]),
-            end: at + 4,
-        })
-    }
-
-    /// Answer without records: 0 for a name that has none of this kind, 2
-    /// for a failure that the application should not wait for.
-    fn empty(&self, packet: &[u8], code: u8) -> Option<Vec<u8>> {
-        let mut out = packet.get(..self.end)?.to_vec();
-        out[2] = 0x80 | (packet[2] & 0x79);
-        out[3] = 0x80 | code;
-        out[6..12].fill(0);
-        Some(out)
-    }
-}
 
 /// `. NS`, which every resolver can answer.
 fn probe() -> Vec<u8> {
@@ -300,10 +252,15 @@ async fn directly(packet: &[u8]) -> Option<Vec<u8>> {
 pub struct Resolver {
     pub exit: watch::Receiver<Option<Arc<Channel>>>,
     pub names: watch::Receiver<HashSet<String>>,
+    pub mesh: watch::Receiver<Arc<Names>>,
 }
 
 impl Resolver {
     pub async fn answer(&self, packet: &[u8], tcp: bool) -> Option<Vec<u8>> {
+        let mesh = self.mesh.borrow().answer(packet);
+        if mesh.is_some() {
+            return mesh;
+        }
         let question = Question::read(packet)?;
         let own = self.names.borrow().contains(&question.name);
         let exit = self.exit.borrow().clone();

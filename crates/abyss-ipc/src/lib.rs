@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod types;
-pub use types::{DeviceStatus, ExitAction, ExitStatus, MapStatus, Peer, Relay, Status};
+pub use types::{DeviceStatus, ExitAction, ExitStatus, MapStatus, NamesStatus, Peer, Relay, Status};
 
 #[cfg(any(unix, windows))]
 mod client;

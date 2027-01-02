@@ -8,6 +8,7 @@ pub mod functions;
 mod keys;
 mod lists;
 pub mod manager;
+pub mod names;
 pub mod packets;
 mod services;
 pub mod settings;
@@ -72,6 +73,8 @@ pub async fn run(opts: Options) -> Result<()> {
         }
         Some(Command::Completions { shell }) => return cli::completions(*shell),
         Some(Command::Unit { device, guard }) if *device || *guard => return cli::unit(*device, *guard),
+        #[cfg(target_os = "linux")]
+        Some(Command::PermitNames) => return cli::permit_names(),
         // An explicit socket also works for users without access to the
         // daemon's config or credentials.
         Some(Command::Status {
