@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.0](https://github.com/abyss-hq/agent/compare/v0.6.1...v0.7.0) (2027-01-02)
+
+
+### Features
+
+* **android:** embed the personal agent in abyss-jni ([16c3da2](https://github.com/abyss-hq/agent/commit/16c3da22fbef332a28b9e2408f055403332d40af))
+* **mesh:** go through another VPN on Linux and Windows ([50b93ce](https://github.com/abyss-hq/agent/commit/50b93ce751aaafc2e95e9841426944e0269f5b56))
+* **proxy:** serve XHTTP and gRPC on port 443 beside Vision ([f2d1183](https://github.com/abyss-hq/agent/commit/f2d1183eb0aae92c7386f2e89e7f8c6d9d261ffc))
+
 ## [0.6.1](https://github.com/abyss-hq/agent/compare/v0.6.0...v0.6.1) (2027-01-01)
 
 

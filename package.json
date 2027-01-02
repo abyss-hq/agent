@@ -1,6 +1,6 @@
 {
   "name": "@abyss-network/agent",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "The node API of the Abyss agent for TypeScript projects: JSON Schema, OpenAPI and test vectors",
   "license": "MPL-2.0",
