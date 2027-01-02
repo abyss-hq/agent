@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/abyss-hq/agent/compare/v0.8.0...v0.9.0) (2027-01-02)
+
+
+### Features
+
+* **cli:** name the functions Lighthouse, Transit node and domains ([5fe1b31](https://github.com/abyss-hq/agent/commit/5fe1b31ab4b6acbe04af14dbd2afe8fbb4e75135))
+
 ## [0.8.0](https://github.com/abyss-hq/agent/compare/v0.7.0...v0.8.0) (2027-01-02)
 
 
