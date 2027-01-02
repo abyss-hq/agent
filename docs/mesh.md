@@ -143,6 +143,20 @@ what it waits for:
 
 A certificate that is still good stays in use when a renewal fails.
 
+## What the panel gets to know
+
+When a device connects, it tells the panel what it is: a phone, a tablet, a laptop, a desktop, a server, a
+virtual machine or a TV, with its model, system and architecture. The agent reads this from SMBIOS or the
+device tree on Linux, from the system properties on Android, from `system_profiler` on macOS and from the
+system on Windows. It leaves out serial numbers and accounts.
+
+While there is traffic, a report follows at most once a minute, and the last one when the agent stops. It has
+the number of bytes that went to each other device and came from it, and how many of them went through a
+Lighthouse. It has no addresses, ports, programs or contents. `monitor = false` in the
+[settings](install.md#settings-and-state) leaves the numbers out. The other device still counts its side.
+
+A panel that is older answers 404 and is asked again after ten minutes.
+
 ## With another VPN
 
 Mesh works while another VPN carries the traffic of the computer, on Linux,

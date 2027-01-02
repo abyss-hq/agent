@@ -441,6 +441,8 @@ pub struct RuntimeStatus {
     exit: watch::Sender<Option<Handle>>,
     exposed: watch::Sender<Option<Exposed>>,
     level: String,
+    /// The panel does not get to know the traffic of the Mesh.
+    pub discreet: bool,
 }
 
 pub(crate) struct NodeRequests {
@@ -538,6 +540,7 @@ impl RuntimeStatus {
         let mut service = Self::new(self.log_level());
         // Either of them can be the one that runs the Mesh.
         service.exposed = self.exposed.clone();
+        service.discreet = self.discreet;
         self.companion.send_replace(Some(std::sync::Arc::new(service.clone())));
         service
     }

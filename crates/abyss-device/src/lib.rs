@@ -166,6 +166,8 @@ pub struct DirectInfo {
 
 #[derive(Clone, Debug)]
 pub struct PeerInfo {
+    /// Of the device in the network, as in the map.
+    pub id: String,
     pub switches: u64,
     pub direct: DirectInfo,
     pub name: String,
@@ -770,6 +772,7 @@ impl Device {
                     None => ("", None),
                 };
                 Some(PeerInfo {
+                    id: p.id.clone(),
                     switches: peer.paths.switches(),
                     direct: remote.discovery.status(now, peer),
                     name: p.name.clone(),

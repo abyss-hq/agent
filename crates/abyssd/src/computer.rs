@@ -1,6 +1,7 @@
 //! Device mode. Only signed, identity-bound manifests can change the live
 //! mesh. A stale response never advances the revision we poll with.
 mod calls;
+pub mod hardware;
 #[cfg(target_os = "linux")]
 mod mesh_nft;
 #[cfg(target_os = "macos")]
@@ -12,6 +13,7 @@ mod system_dns;
 #[cfg(not(target_os = "android"))]
 mod tun;
 mod uplink;
+pub mod usage;
 use crate::{
     VERSION,
     expose::{Front, Issuer},
@@ -43,6 +45,7 @@ use tokio::{
     task::{AbortHandle, JoinSet},
     time::Instant,
 };
+use usage::Usage;
 
 pub use report::peer_status;
 #[cfg(not(target_os = "android"))]
@@ -421,14 +424,19 @@ impl Runtime {
 }
 
 /// Tell the panel once that this computer goes, so nobody waits for it to
-/// fall silent. A removed computer has nothing to say.
-async fn say_stopping(state: &StateDir, client: &Client, credentials: &DeviceCredentials) {
+/// fall silent, and what it has not heard of yet. A removed computer has
+/// nothing to say.
+async fn say_stopping(state: &StateDir, client: &Client, credentials: &DeviceCredentials, usage: &mut Usage) {
     // A join may have changed the bearer while the daemon was running.
     if let Ok(current) = DeviceCredentials::load(state)
         && current.same_identity(credentials)
         && !current.removed(state)
     {
-        let _ = client.device_stopping(&current.bearer).await;
+        // A closed kill switch lets no answer in, so neither waits for the other.
+        let _ = tokio::join!(
+            client.device_stopping(&current.bearer),
+            usage.last(client, &current.bearer)
+        );
     }
 }
 
@@ -499,11 +507,26 @@ pub async fn run_with_port(
     if runtime.host.is_none() {
         runtime.firewall.clear().await;
     }
-    let result = poll::run(&mut runtime, state, client.clone(), credentials.clone(), calls, stop).await;
+    let mut usage = Usage::new(runtime.status.discreet);
+    let result = poll::run(
+        &mut runtime,
+        state,
+        client.clone(),
+        credentials.clone(),
+        calls,
+        &mut usage,
+        stop,
+    )
+    .await;
+    if let Some(device) = runtime.handle()
+        && let Ok(details) = device.details().await
+    {
+        usage.sample(&details.peers);
+    }
     let farewell = async {
         // Only a stop from outside ends the loop without an error.
         if result.is_ok() {
-            say_stopping(state, &client, &credentials).await;
+            say_stopping(state, &client, &credentials, &mut usage).await;
         }
     };
     close(&mut runtime, farewell).await;

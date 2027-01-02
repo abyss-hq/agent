@@ -265,6 +265,8 @@ With a `state_dir` of its own an agent has its status socket there, as `status.s
 
 With every report the panel gets to know how busy the machine is: the use of its processors, memory and the disk of `/` or of Windows, and the bytes on its network interfaces. It learns no names of programs, files or connections. `monitor = false` turns this off. A personal computer does not say it until its owner sets `monitor = true`. Restart the service after a change.
 
+Every device of a Mesh also tells the panel [what it is and how much it exchanged](mesh.md#what-the-panel-gets-to-know) with the others. With `monitor = false` it keeps the traffic to itself.
+
 The state directory is private: 0700, and on Windows only the system, administrators and the account that runs the agent may own or open it. Keep `install_id`, `credentials.json`, keys, maps and snapshots together when switching binaries. Stop any other agent using this directory first. The identity selects server or computer mode when `abyssd` runs without a command.
 
 If the computer lost its key file, repeat `join --device --url` with the

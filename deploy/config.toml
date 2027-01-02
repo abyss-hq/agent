@@ -24,6 +24,7 @@ allow_private_destinations = false
 
 # Tell the panel how busy this machine is: processors, memory, disk and network.
 # A server of the network does by default, a personal computer does not.
+# With false no device of the Mesh tells how much it exchanged with the others either.
 #monitor = true
 
 [panel]

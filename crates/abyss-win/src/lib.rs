@@ -23,6 +23,11 @@ use windows_sys::{
         System::{
             Com::CoTaskMemFree,
             Console::{STD_ERROR_HANDLE, SetStdHandle},
+            Power::{
+                POWER_PLATFORM_ROLE_V2, PlatformRoleDesktop, PlatformRoleEnterpriseServer, PlatformRoleMobile,
+                PlatformRolePerformanceServer, PlatformRoleSOHOServer, PlatformRoleSlate, PlatformRoleWorkstation,
+                PowerDeterminePlatformRoleEx,
+            },
         },
         UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
     },
@@ -71,6 +76,20 @@ pub fn system_disk() -> io::Result<(u64, u64)> {
         return Err(io::Error::last_os_error());
     }
     Ok((total, free))
+}
+
+/// What the maker of the computer says that it is. Empty when it says nothing.
+pub fn form() -> &'static str {
+    // SAFETY: the call takes a number and returns one.
+    let role = unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) };
+    #[allow(non_upper_case_globals)]
+    match role {
+        PlatformRoleDesktop | PlatformRoleWorkstation => "desktop",
+        PlatformRoleMobile => "laptop",
+        PlatformRoleSlate => "tablet",
+        PlatformRoleEnterpriseServer | PlatformRoleSOHOServer | PlatformRolePerformanceServer => "server",
+        _ => "",
+    }
 }
 
 /// `C:\Program Files` on most computers.

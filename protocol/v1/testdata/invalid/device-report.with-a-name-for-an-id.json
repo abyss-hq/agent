@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "boot_id": "5f0c1c1e-8a53-4c1b-9d0e-3b6a4b1f7a10",
+  "seq": 3,
+  "from": 1798870000,
+  "to": 1798870060,
+  "host": {
+    "kind": "phone",
+    "os": "Android",
+    "os_version": "16",
+    "model": "Pixel 9",
+    "arch": "arm64"
+  },
+  "peers": [
+    {
+      "id": "laptop",
+      "sent": 18204,
+      "received": 9731522,
+      "relayed": 4096
+    },
+    {
+      "id": "0d6a2f4e-5f0a-4b6e-8f0b-6a1f5f1f2c33",
+      "sent": 148,
+      "received": 92
+    }
+  ]
+}

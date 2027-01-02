@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Abyss node API v1: the join of a device",
-  "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON. Joined devices exchange calls at `/api/node/v1/devices/calls`.",
+  "description": "Computers join a mesh with RFC 8628 form requests at `POST /api/node/v1/devices/code` and `POST /api/node/v1/devices/token`. Responses are JSON. Joined devices exchange calls at `/api/node/v1/devices/calls` and say at `/api/node/v1/devices/report` what they are and how much they exchanged.",
   "$defs": {
     "DeviceMeshRequest": {
       "description": "The WireGuard public key for the network device that authenticated the request. The device identifier comes from the credential.",
@@ -128,6 +128,68 @@
       "properties": {
         "from": { "$ref": "config.schema.json#/$defs/DeviceId" },
         "call": { "$ref": "#/$defs/DeviceCallString" }
+      }
+    },
+    "DeviceReport": {
+      "description": "What a device is, and how much it exchanged with the others since its previous accepted report. The body is at most 256 KiB. `boot_id` is drawn whenever the agent connects to the mesh; `seq` starts at 1 for it and grows by one with each report the agent is done with. The backend applies a report only when `seq` is greater than the last one it applied for `(device, boot_id)`, so a report whose answer was lost is sent again as it was. An agent sends one when it has connected, then no more than one a minute while there is traffic, and the last one when it stops.",
+      "type": "object",
+      "required": ["v", "boot_id", "seq", "from", "to", "host", "peers"],
+      "properties": {
+        "v": { "const": 1, "x-go-type": "int" },
+        "boot_id": { "$ref": "common.schema.json#/$defs/Uuid" },
+        "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "from": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "to": { "$ref": "common.schema.json#/$defs/UnixSeconds" },
+        "host": { "$ref": "#/$defs/DeviceReportHost" },
+        "peers": {
+          "description": "One item for each device with which there was traffic, and none for the others. Empty in a report that only says what the device is.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/DeviceReportPeer" },
+          "maxItems": 999
+        }
+      }
+    },
+    "DeviceReportHost": {
+      "description": "What the device is, as its system says. It has no serial number, no account and no address. What is absent could not be read.",
+      "type": "object",
+      "required": ["os", "arch"],
+      "properties": {
+        "kind": {
+          "description": "`phone`, `tablet`, `laptop`, `desktop`, `server`, `virtual` (a virtual machine) or `tv`. The list is open: the backend ignores a kind that it does not know.",
+          "type": "string",
+          "maxLength": 32
+        },
+        "os": {
+          "description": "The system without its version: `Android`, `macOS`, `Windows`, or the name of the distribution.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "os_version": { "type": "string", "maxLength": 64 },
+        "model": {
+          "description": "What its maker calls it: `Pixel 9`, `MacBook Pro`. Of a virtual machine, who runs it.",
+          "type": "string",
+          "maxLength": 64
+        },
+        "arch": {
+          "description": "The processor architecture as Go names it: amd64, arm64.",
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "DeviceReportPeer": {
+      "description": "Bytes that went to one other device and came from it, as WireGuard counts them, with its own overhead. Nothing says what was in them or which port they were for. The backend ignores the id of a device that is not in the network.",
+      "type": "object",
+      "required": ["id", "sent", "received"],
+      "properties": {
+        "id": { "$ref": "config.schema.json#/$defs/DeviceId" },
+        "sent": { "$ref": "report.schema.json#/$defs/ByteCount" },
+        "received": { "$ref": "report.schema.json#/$defs/ByteCount" },
+        "relayed": {
+          "description": "How much of `sent` and `received` together went over a relay and not directly. Absent for nothing.",
+          "$ref": "report.schema.json#/$defs/ByteCount"
+        }
       }
     },
     "DeviceCallString": {

@@ -1,7 +1,7 @@
 //! Polling, cache recovery and retry timing for one registered computer.
 use super::{
     Call, Client, DeviceCredentials, DeviceMapAnswer, REFRESH_AFTER, Runtime, StateDir, VERSION, VerifiedMap,
-    Wireguard, calls, now, report::Report,
+    Wireguard, calls, now, report::Report, usage::Usage,
 };
 use abyss_panel::Error as PanelError;
 use abyss_protocol::{Error as MapError, MapIdentity};
@@ -135,6 +135,7 @@ pub(super) async fn run(
     client: Client,
     credentials: DeviceCredentials,
     outbox: mpsc::Receiver<Call>,
+    usage: &mut Usage,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let key = Wireguard::load(state)?;
@@ -149,7 +150,8 @@ pub(super) async fn run(
     let devices = runtime.handle.subscribe();
     tokio::select! {
         result = maps(runtime, &session, stop) => result,
-        never = calls::run(&session, outbox, devices) => match never {},
+        never = calls::run(&session, outbox, devices.clone()) => match never {},
+        never = usage.run(&session, devices) => match never {},
     }
 }
 
