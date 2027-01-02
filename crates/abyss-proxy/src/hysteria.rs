@@ -1,5 +1,6 @@
 //! Native Hysteria 2 ingress. A single HTTP/3 authentication authorizes one
 //! QUIC carrier. Its TCP streams and UDP sessions share a revocable lease.
+mod congestion;
 mod port;
 
 use std::{
@@ -96,9 +97,15 @@ impl Hysteria {
         let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
         let mut transport = quinn::TransportConfig::default();
         transport
+            .congestion_controller_factory(Arc::new(congestion::Factory))
+            .send_window(congestion::SEND_WINDOW)
             .max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS as u32))
             .max_concurrent_uni_streams(16u8.into())
             .max_idle_timeout(Some(Duration::from_secs(30).try_into()?))
+            // Match Hysteria's receive credit for uploads. Bound the total
+            // across all streams, including those waiting for authentication.
+            .stream_receive_window((8u32 << 20).into())
+            .receive_window((20u32 << 20).into())
             .datagram_receive_buffer_size(Some(1 << 20))
             .datagram_send_buffer_size(1 << 20);
         // Port isolates entrances before handing datagrams to Quinn.

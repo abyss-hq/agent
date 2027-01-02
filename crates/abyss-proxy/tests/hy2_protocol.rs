@@ -185,6 +185,14 @@ async fn interop(forwarded: bool) -> Result<()> {
     recv.read_exact(&mut buf).await?;
     assert_eq!(&buf, b"world");
 
+    // A single write can only use the stream credit already advertised.
+    // A 200 Mbit/s upload at 100 ms RTT needs 2.5 MB in flight.
+    let upload = vec![0x73; 3 << 20];
+    assert_eq!(send.write(&upload).await?, upload.len());
+    let mut received = vec![0; upload.len()];
+    tcp.read_exact(&mut received).await?;
+    assert!(received == upload);
+
     // A VLESS rotation cannot invalidate an independent HY2 password.
     access.users[0].uuid = Uuid::new_v4();
     access.users[0].expires_at = Some(std::time::UNIX_EPOCH.elapsed()?.as_secs() + 300);
@@ -194,7 +202,13 @@ async fn interop(forwarded: bool) -> Result<()> {
     let usage = table.take_usage();
     let (route, bytes) = usage.first_key_value().unwrap();
     assert_eq!(route.via, if forwarded { "front" } else { "" });
-    assert_eq!(*bytes, Traffic { up: 1513, down: 1505 });
+    assert_eq!(
+        *bytes,
+        Traffic {
+            up: 1513 + upload.len() as u64,
+            down: 1505
+        }
+    );
 
     // A site update affects subsequent streams of the same authenticated
     // connection. An earlier stream keeps passing data until access changes.

@@ -26,6 +26,24 @@ The optional `ABYSS_STOCK_OLD` list exercises Vision on previous client
 versions. Filenames containing `sing-box` use the sing-box configuration.
 The remaining files use the Xray configuration.
 
+## Hysteria 2 downloads with packet loss
+
+Run this regression check on an idle Linux host with network namespace
+permissions, Python 3.12 or newer, util-linux, ethtool and iproute2 with
+support for a netem seed. Use a release build and the stock Xray above.
+
+```sh
+export ABYSS_NATIVE_AGENT="$PWD/dist/agent/abyssd-linux-amd64"
+export ABYSS_STOCK_XRAY=/path/to/xray
+unshare -n --fork --kill-child python3 xtask/tests/hysteria.py
+```
+
+The test starts a local origin, agent and client with disposable credentials.
+It limits the agent's outgoing UDP to 120 Mbit/s with 60 ms delay and 0.5%
+random loss. It checks the received bytes on one TCP stream for six seconds.
+The transfer must reach 50 Mbit/s and the queue must report some drops below
+10%. The observed drop ratio can vary because the kernel batches packets.
+
 ## Chromium, HTTP/3 and DNS
 
 Use a disposable Linux environment with permission to create network and
