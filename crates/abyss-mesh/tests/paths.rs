@@ -8,6 +8,51 @@ fn answer(paths: &mut Paths, path: Path, t: Instant, ms: u64) {
 }
 
 #[test]
+fn map_checks_use_one_idle_lane_and_require_a_timely_matching_reply() {
+    let a = Path::Relay(2);
+    let b = Path::Relay(3);
+    let mut paths = Paths::default();
+    let start = Instant::now();
+    let at = |s| start + Duration::from_secs(s);
+    paths.enable(a);
+    paths.enable(b);
+    paths.select(start);
+    assert_eq!(paths.map_probe(start), None, "active peers already probe");
+    paths.sleep(start);
+    assert_eq!(paths.map_probe(start), Some(a));
+    paths.probe(a, 1, start);
+    assert_eq!(paths.map_probe(at(4)), None);
+    assert!(!paths.ack_echo(a, 1, start, 1, 0, at(1)));
+    assert!(!paths.ack_echo(b, 1, start, 0, 0, at(1)));
+    assert!(!paths.ack_echo(a, 1, start, 0, 0, at(4)));
+    assert_eq!(paths.describe(at(4))[0].last_pong, None);
+    assert_eq!(paths.map_probe(at(5)), Some(b));
+    paths.probe(b, 1, at(5));
+    assert!(paths.ack_echo(b, 1, start, 5_000_000_000, 0, at(6)));
+    assert_eq!(paths.select(at(6)), Some(b));
+    assert!(paths.sleeping());
+    assert!(paths.due(at(10)).is_empty());
+    assert_eq!(paths.map_probe(at(10)), Some(b));
+    paths.probe(b, 2, at(10));
+    paths.offline(b);
+    assert!(
+        !paths.ack(b, 2, 0, at(11)),
+        "a pre-disconnect PONG must not revive the peer"
+    );
+    assert_eq!(paths.map_probe(at(11)), None);
+    paths.lane_down(2, at(12));
+    assert_eq!(paths.map_probe(at(15)), Some(b));
+    paths.probe(b, 3, at(15));
+    assert!(paths.ack(b, 3, 0, at(16)));
+    assert!(!paths.gone(3));
+    paths.lane_down(3, at(17));
+    assert_eq!(paths.map_probe(at(25)), None);
+    paths.wake(at(26));
+    paths.enable(b);
+    assert_eq!(paths.map_probe(at(26)), None);
+}
+
+#[test]
 fn failover_and_return_requires_confirmed_pong() {
     let now = Instant::now();
     let direct = Path::Direct("127.0.0.1:4500".parse().unwrap());

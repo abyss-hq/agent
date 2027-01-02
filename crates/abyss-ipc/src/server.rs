@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Request, State},
-    http::{Method, StatusCode},
+    http::{Method, StatusCode, Uri},
     middleware::{self, Next},
     response::Response,
     routing::{MethodRouter, get, post},
@@ -58,6 +58,9 @@ impl Peer {
 /// passes commands to the running agent. Return `None` for unsupported users.
 pub trait Handler: Clone + Send + Sync + 'static {
     fn status(&self) -> impl Future<Output = Value> + Send;
+
+    /// A visible map may ask for one rate-limited round of peer checks.
+    fn probe_map(&self) {}
     fn users(&self) -> impl Future<Output = Option<Value>> + Send;
     fn exit(&self, action: ExitAction) -> impl Future<Output = Result<()>> + Send;
 
@@ -114,14 +117,17 @@ async fn authorize<H: Handler>(
     Ok(response)
 }
 
-async fn desktop_status<H: Handler>(State(handler): State<H>) -> Result<Json<Status>, StatusCode> {
-    match serde_json::from_value(handler.status().await) {
+async fn desktop_status<H: Handler>(state: State<H>, method: Method, uri: Uri) -> Result<Json<Status>, StatusCode> {
+    match serde_json::from_value(status(state, method, uri).await.0) {
         Ok(status @ Status::Device(_)) => Ok(Json(status.for_desktop())),
         _ => Err(StatusCode::FORBIDDEN),
     }
 }
 
-async fn status<H: Handler>(State(handler): State<H>) -> Json<Value> {
+async fn status<H: Handler>(State(handler): State<H>, method: Method, uri: Uri) -> Json<Value> {
+    if method == Method::GET && uri.path_and_query().is_some_and(|p| p.as_str() == routes::MAP_STATUS) {
+        handler.probe_map();
+    }
     Json(handler.status().await)
 }
 

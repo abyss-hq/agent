@@ -56,6 +56,10 @@ fn direct_reason(peer: &PeerInfo) -> Option<String> {
     Some(message)
 }
 
+// Map readers normally poll every three seconds. Allow a missed round
+// without keeping a silent peer online indefinitely.
+const REPLY_LIFETIME: Duration = Duration::from_secs(15);
+
 /// The short status advertises a path only while it can carry traffic.
 /// Details, including a temporary block, remain available for diagnostics.
 pub fn peer_status(peer: &PeerInfo, relays: &[RelayInfo]) -> Value {
@@ -71,14 +75,12 @@ pub fn peer_status(peer: &PeerInfo, relays: &[RelayInfo]) -> Value {
     let active = peer.paths.iter().find(|m| Some(m.id) == id);
     let usable = !peer.degraded
         && active.is_some_and(|path| {
-            if path.id == 1 {
-                path.last_pong.is_some()
-            } else {
-                // A local WELCOME says nothing about the registration of
-                // this peer on the same Relay.
-                !matches!(path.down_reason, Some("peer-gone" | "probe-timeout"))
-                    && relay.is_some_and(|r| r.entrance.is_some())
-            }
+            // The first outbound packet can use a provisional route. A
+            // local WELCOME does not prove that the peer is on that route.
+            path.last_pong.is_some_and(|age| age < REPLY_LIFETIME)
+                && path.down_reason.is_none()
+                && path.blocked.is_none()
+                && (path.id == 1 || relay.is_some_and(|r| r.entrance.is_some()))
         });
     let mut out = json!({
         "name":peer.name, "address":peer.address,

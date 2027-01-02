@@ -36,6 +36,9 @@ async fn again<T>(bind: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
 struct Agent(Arc<Mutex<Vec<String>>>);
 
 impl Handler for Agent {
+    fn probe_map(&self) {
+        self.0.lock().unwrap().push("map".into());
+    }
     async fn status(&self) -> Value {
         json!({"kind":"device","name":"laptop","extra":"diagnostics"})
     }
@@ -78,6 +81,9 @@ async fn private_socket_serves_all_commands_and_recovers_after_restart() -> anyh
     client.health().await?;
     assert_eq!(client.status_document().await?["extra"], "diagnostics");
     assert!(matches!(client.status().await?, Status::Device(_)));
+    assert!(agent.0.lock().unwrap().is_empty());
+    assert!(matches!(client.map_status().await?, Status::Device(_)));
+    assert_eq!(agent.0.lock().unwrap().pop().as_deref(), Some("map"));
     assert_eq!(client.users().await, Err(Error::Unsupported));
     assert_eq!(client.exit_use("missing").await, Err(Error::UnknownExit));
     client.exit_use("Helsinki / №1").await?;
@@ -118,6 +124,7 @@ async fn desktop_is_closed_by_default_even_to_a_peer_that_can_connect() -> anyho
     let _server = Server::bind_desktop(&socket, agent.clone())?;
     let client = Client::at(socket)?;
     assert_eq!(client.status().await, Err(Error::Denied));
+    assert_eq!(client.map_status().await, Err(Error::Denied));
     assert_eq!(client.exit_auto().await, Err(Error::Denied));
     assert!(agent.0.lock().unwrap().is_empty());
     Ok(())
@@ -131,6 +138,9 @@ async fn desktop_projects_status_checks_the_peer_and_never_exposes_admin_routes(
     #[derive(Clone)]
     struct Device(Agent, bool);
     impl Handler for Device {
+        fn probe_map(&self) {
+            self.0.probe_map();
+        }
         async fn status(&self) -> Value {
             self.0.status().await
         }
@@ -161,6 +171,9 @@ async fn desktop_projects_status_checks_the_peer_and_never_exposes_admin_routes(
         let status = client.status_document().await?;
         assert_eq!(status["name"], "laptop");
         assert!(status.get("extra").is_none());
+        assert!(agent.0.lock().unwrap().is_empty());
+        assert!(matches!(client.map_status().await?, Status::Device(_)));
+        assert_eq!(agent.0.lock().unwrap().pop().as_deref(), Some("map"));
         assert_eq!(client.users().await, Err(Error::Denied));
         assert_eq!(client.exit_import("test import".into()).await, Err(Error::Denied));
         if allow {

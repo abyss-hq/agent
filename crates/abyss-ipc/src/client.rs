@@ -44,6 +44,12 @@ impl Client {
         self.get(routes::STATUS).await
     }
 
+    /// Only while displaying the Mesh map. Replies arrive asynchronously
+    /// and are reflected in subsequent snapshots. Older agents ignore the hint.
+    pub async fn map_status(&self) -> Result<Status, Error> {
+        self.get(routes::MAP_STATUS).await
+    }
+
     pub async fn internet(&self) -> Result<ExitStatus, Error> {
         match self.status().await? {
             Status::Device(device) => device.internet.ok_or(Error::Unsupported),

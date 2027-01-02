@@ -331,6 +331,9 @@ async fn approval_mesh_roundtrip_network_change_and_signed_removal() -> Result<(
     transfer(&dir, &[tun.as_fd()])?;
     let config = serde_json::from_value(signed["desired"].clone())?;
     service.command(Command::Attach { config }).await;
+    let ready = wait(&mut service, |s| s["device"]["relays"][0]["connected"] == true).await?;
+    assert_eq!(ready["device"]["peers"][0]["path"], "");
+    service.command(Command::MapStatus {}).await;
     let active = wait(&mut service, |s| s["device"]["peers"][0]["path"] == "relay").await?;
     assert_eq!(active["mesh_ready"], true);
     assert_eq!(active["device"]["relays"][0]["connected"], true);

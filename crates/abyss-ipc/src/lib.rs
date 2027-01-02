@@ -65,6 +65,7 @@ pub const MAX_RESPONSE: usize = 16 << 20;
 mod routes {
     pub const HEALTH: &str = "/v1/healthz";
     pub const STATUS: &str = "/v1/status";
+    pub const MAP_STATUS: &str = "/v1/status?mesh=1";
     pub const USERS: &str = "/v1/users";
     pub const USE: &str = "/v1/exit/use";
     pub const AUTO: &str = "/v1/exit/auto";

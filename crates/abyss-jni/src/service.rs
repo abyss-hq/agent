@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status {},
+    MapStatus {},
     Join { url: String, name: String },
     Cancel {},
     Forget {},
@@ -264,7 +265,7 @@ impl Service {
 
     async fn act(&mut self, command: Command) -> Result<()> {
         let action = match command {
-            Command::Status {} | Command::Dismiss {} => return Ok(()),
+            Command::Status {} | Command::MapStatus {} | Command::Dismiss {} => return Ok(()),
             Command::Join { url, name } => {
                 if self.enrollment.is_some() || self.importing.is_some() || self.registered() {
                     return Err("busy");
@@ -363,10 +364,11 @@ impl Service {
     pub async fn command(&mut self, command: Command) -> Value {
         if !matches!(
             command,
-            Command::Status {} | Command::Attach { .. } | Command::Network { .. }
+            Command::Status {} | Command::MapStatus {} | Command::Attach { .. } | Command::Network { .. }
         ) {
             self.problem = None;
         }
+        let map_visible = matches!(command, Command::MapStatus {});
         let changed = matches!(command, Command::Network { .. });
         if let Err(code) = self.act(command).await {
             self.problem = Some(code);
@@ -389,6 +391,12 @@ impl Service {
             && desired.is_some_and(|cfg| cfg.address.is_some())
             && attached == desired
             && device.map.as_ref().is_some_and(|map| !map.ended && map.error.is_none());
+        if map_visible
+            && mesh_ready
+            && let Some(mesh) = &self.mesh
+        {
+            mesh.status.probe_map();
+        }
         if !mesh_ready {
             device.peers.iter_mut().for_each(|p| {
                 p.path.clear();

@@ -87,6 +87,7 @@ enum Command {
         id: u64,
         key: Key,
     },
+    ProbeMap,
     Status(oneshot::Sender<Status>),
     Details(oneshot::Sender<Details>),
     Mapped(Option<SocketAddr>),
@@ -228,6 +229,12 @@ impl DeviceHandle {
         self.send(command(tx)).await?;
         rx.await.context("device stopped")
     }
+    /// One rate-limited check of idle peers. No subscription survives the request.
+    pub fn probe_map(&self) {
+        // The next view refresh can retry if the packet loop is busy.
+        let _ = self.tx.try_send(Command::ProbeMap);
+    }
+
     pub async fn details(&self) -> Result<Details> {
         self.ask(Command::Details).await
     }
@@ -859,6 +866,7 @@ impl Device {
                 self.refresh_network(sockets.local(self.local_addresses.as_deref()));
                 let _ = done.send(());
             }
+            Command::ProbeMap => self.probe_map(monotonic()),
             Command::Status(tx) => {
                 let _ = tx.send(self.status());
             }
@@ -895,8 +903,8 @@ impl Device {
                             p.discovery.observed();
                         }
                         p.peer.paths.enable(Path::Relay(relay.path));
-                        // Idle peers skip probing. They still need an initial
-                        // route for the first packet and the status report.
+                        // A provisional route for the first packet. Only a
+                        // peer reply can confirm it for the status report.
                         p.peer.paths.select(now);
                         p.retry_init(key, &self.lanes, now, &mut self.bind);
                     }

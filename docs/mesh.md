@@ -356,6 +356,20 @@ for five seconds and the current one must have been in use for ten seconds.
 A move from a Lighthouse to direct needs any improvement. Other moves need a
 gain of more than both 20 ms and 15 percent of the current score.
 
+The short status only reports a route with a reply less than 15 seconds
+old. A local Lighthouse registration alone cannot confirm another device.
+A failed or blocked route loses its highlight immediately. The detailed
+status keeps the provisional route for diagnostics and for the first packet.
+
+While the network map is visible, clients request `GET /v1/status?mesh=1`
+or `map_status` on Android. Each poll can send one authenticated PING to
+an idle peer, at most once per five seconds across all viewers. The check
+uses a connected Lighthouse and tries another lane on a later poll if the
+peer does not answer. A matching PONG must return within three seconds.
+The next snapshot reflects the result. These checks do not start direct
+discovery or a WireGuard handshake. Ordinary status reads are passive.
+Closing the map leaves no ongoing timer. Active paths use their regular probes.
+
 The active route gets a probe roughly once a second and healthy backups
 every three seconds, with 10 percent jitter. The first missed active probe
 accelerates checks to 250 ms. Three consecutive losses, three unanswered

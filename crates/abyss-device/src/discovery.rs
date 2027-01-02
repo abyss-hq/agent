@@ -268,6 +268,32 @@ impl Device {
         self.peers.values().filter(|p| p.discovery.active()).count()
     }
 
+    pub(super) fn probe_map(&mut self, now: Instant) {
+        let s4 = self.config.s4();
+        let stamp = now.saturating_duration_since(self.started).as_nanos() as i64;
+        let mut packets = Vec::new();
+        for (&key, remote) in &mut self.peers {
+            let paths = &mut remote.peer.paths;
+            let Some(path @ Path::Relay(id)) = paths.map_probe(now) else {
+                continue;
+            };
+            if self.lanes.get(&id).is_none_or(|l| l.tx.is_closed()) {
+                continue;
+            }
+            let seq = paths.next_sequence(path);
+            // Leave silence_ms unset. A map check must not ask the remote
+            // peer to re-establish an old WireGuard session.
+            let ping = Message::ping(id, seq, stamp);
+            if let Ok(payload) = remote.peer.probes.seal(s4, &ping) {
+                paths.probe(path, seq, now);
+                packets.push((key, path, payload));
+            }
+        }
+        for (key, path, payload) in packets {
+            self.send(key, path, 0, payload);
+        }
+    }
+
     pub(super) fn discover(&mut self, now: Instant) {
         let s4 = self.config.s4();
         for (&relay, lane) in &mut self.lanes {

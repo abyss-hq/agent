@@ -149,6 +149,36 @@ async fn two_computers_over_reality_only() -> Result<()> {
     })
     .await
     .context("native REALITY relay registration")?;
+
+    // Exercise the live status socket before any TUN traffic. Ordinary
+    // status reads leave provisional routes unconfirmed.
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("computer");
+    let state = StateDir::open(&dir)?;
+    let runtime = RuntimeStatus::default();
+    let _endpoint = abyssd::cli::Server::start(&state, &dir, runtime.clone())?;
+    runtime.set_info(json!({"kind":"device"}));
+    runtime.set_mesh("100.65.0.11".parse()?, hosts[0].0.clone());
+    let ipc = abyss_ipc::Client::at(dir.join("status.sock"))?;
+    ipc.status().await?;
+    let before = hosts[0].0.details().await?;
+    assert_eq!(before.peers[0].paths[0].probes_sent, 0);
+    assert_eq!(computer::peer_status(&before.peers[0], &before.relays)["path"], "");
+    ipc.map_status().await?;
+    let confirmed = timeout(Duration::from_secs(3), async {
+        loop {
+            let details = hosts[0].0.details().await.unwrap();
+            if computer::peer_status(&details.peers[0], &details.relays)["path"] == "relay" {
+                break details;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .context("no peer confirmation after opening the map")?;
+    assert_eq!(confirmed.peers[0].paths[0].probes_sent, 1);
+    assert_eq!(confirmed.peers[0].direct.state, "asleep");
+    assert!(confirmed.peers[0].traffic.last_handshake.is_none());
     let packet = vec![
         0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0, 100, 65, 0, 11, 100, 65, 0, 22, 0xc3, 0x50, 1, 0xbb, 0, 12, 0, 0,
         b't', b'e', b's', b't',
@@ -213,6 +243,12 @@ async fn status_reports_only_usable_paths_and_explains_a_missing_direct_route() 
         "no direct path and no relay in this network yet"
     );
     p.direct = asleep;
+    // We are registered at the relay. The other device has never connected.
+    assert_eq!(summary(&p, &relays)["path"], "");
+    p.paths[0].down_reason = None;
+    p.paths[0].last_pong = Some(Duration::from_secs(15));
+    assert_eq!(summary(&p, &relays)["path"], "");
+    p.paths[0].last_pong = Some(Duration::ZERO);
     assert_eq!(summary(&p, &relays)["reason"], "asleep");
     p.name = "desktop".into();
     p.delay = Duration::from_millis(64);
@@ -265,6 +301,8 @@ async fn status_reports_only_usable_paths_and_explains_a_missing_direct_route() 
     p.relay = None;
     p.paths[0].id = 1;
     p.paths[0].last_pong = None;
+    assert_eq!(summary(&p, &relays)["path"], "");
+    p.paths[0].last_pong = Some(Duration::from_secs(15));
     assert_eq!(summary(&p, &relays)["path"], "");
     p.paths[0].last_pong = Some(Duration::ZERO);
     let direct = summary(&p, &relays);

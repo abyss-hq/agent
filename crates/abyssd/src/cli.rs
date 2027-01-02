@@ -577,6 +577,12 @@ impl RuntimeStatus {
         }
     }
 
+    pub fn probe_map(&self) {
+        if let Source::Mesh { handle, .. } = &*self.source.borrow() {
+            handle.probe_map();
+        }
+    }
+
     /// The same restricted view as the desktop socket, for an embedded client.
     pub async fn device_status(&self) -> abyss_ipc::DeviceStatus {
         self.refresh_mesh().await;

@@ -79,6 +79,10 @@ impl server::Handler for Handler {
         permission == server::Permission::View || peer.administrator
     }
 
+    fn probe_map(&self) {
+        self.status.probe_map();
+    }
+
     async fn status(&self) -> Value {
         let status = &self.status;
         status.refresh_mesh().await;

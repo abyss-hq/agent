@@ -393,6 +393,79 @@ async fn register(host: &Host, relay: &Relay, path: u8) {
     .expect("Relay did not confirm registration");
 }
 
+#[tokio::test(start_paused = true)]
+async fn map_checks_find_a_shared_relay_lose_and_recover_an_idle_peer_then_stop() {
+    let a = relay(33);
+    let b = relay(55);
+    let alice = Host::start(
+        UdpSocket::bind((LOCAL, 0)).await.unwrap(),
+        11,
+        &two_relays(11, 22),
+        None,
+    )
+    .await;
+    let bob = Host::start(
+        UdpSocket::bind((LOCAL, 0)).await.unwrap(),
+        22,
+        &two_relays(22, 11),
+        None,
+    )
+    .await;
+    register(&alice, &a, 2).await;
+    register(&alice, &b, 3).await;
+    register(&bob, &b, 3).await;
+    let snapshot = || async { alice.handle.details().await.unwrap().peers.remove(0) };
+    assert!(
+        snapshot()
+            .await
+            .paths
+            .iter()
+            .all(|p| p.last_pong.is_none() && p.probes_sent == 0)
+    );
+    // A is local only. Multiple viewers share one check.
+    for _ in 0..10 {
+        alice.handle.probe_map();
+    }
+    sleep(Duration::from_millis(100)).await;
+    let missing = snapshot().await;
+    assert_eq!(missing.paths[0].down_reason, Some("peer-gone"));
+    assert_eq!((missing.paths[0].probes_sent, missing.paths[1].probes_sent), (1, 0));
+    sleep(Duration::from_secs(5)).await;
+    alice.handle.probe_map();
+    sleep(Duration::from_millis(100)).await;
+    let online = snapshot().await;
+    assert_eq!(online.relay.as_deref(), Some("B"));
+    assert!(online.paths[1].last_pong.is_some());
+    assert_eq!(online.paths[1].down_reason, None);
+    assert_eq!(online.direct.state, "asleep");
+    assert_eq!(online.traffic.last_handshake, None);
+    assert_eq!(bob.handle.details().await.unwrap().peers[0].direct.state, "asleep");
+    b.set_devices([public_key([11; 32])]);
+    sleep(Duration::from_secs(5)).await;
+    alice.handle.probe_map();
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(snapshot().await.paths[1].down_reason, Some("peer-gone"));
+    // The peer rejoins on A. No application packet is necessary.
+    register(&bob, &a, 2).await;
+    sleep(Duration::from_secs(5)).await;
+    alice.handle.probe_map();
+    sleep(Duration::from_millis(100)).await;
+    let back = snapshot().await;
+    assert_eq!(back.relay.as_deref(), Some("A"));
+    assert_eq!(back.paths[0].down_reason, None);
+    assert!(back.paths[0].last_pong.is_some());
+    for _ in 0..6 {
+        sleep(Duration::from_secs(3)).await;
+        let idle = snapshot().await;
+        assert_eq!((idle.paths[0].probes_sent, idle.paths[1].probes_sent), (2, 2));
+        assert_eq!(idle.traffic.last_handshake, None);
+        assert_eq!(idle.direct.state, "asleep");
+    }
+    assert!(snapshot().await.paths[0].last_pong.unwrap() >= Duration::from_secs(18));
+    alice.stop().await;
+    bob.stop().await;
+}
+
 #[tokio::test]
 async fn the_first_packet_finds_the_shared_relay_before_rekey() {
     let a = relay(33);
