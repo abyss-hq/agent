@@ -1,7 +1,10 @@
 //! Native L3 Mesh interface. The only network it installs is the v1 Mesh
 //! address range. Normal Internet routes and the system DNS stay unchanged.
 //! Queries for names of the Mesh end here as well.
-use crate::names::{Names, SERVER};
+use crate::{
+    expose::Intercept,
+    names::{Names, SERVER},
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     net::Ipv4Addr,
@@ -23,6 +26,7 @@ pub struct MeshTun {
     address: AtomicU32,
     mtu: u16,
     names: RwLock<Arc<Names>>,
+    exposed: RwLock<Option<Intercept>>,
 }
 
 impl MeshTun {
@@ -72,6 +76,7 @@ impl MeshTun {
             address: AtomicU32::new(address.into()),
             mtu,
             names: RwLock::default(),
+            exposed: RwLock::default(),
         });
         #[cfg(target_os = "macos")]
         tun.ensure_route()?;
@@ -103,6 +108,11 @@ impl MeshTun {
     /// The devices that this interface answers for, at `names::SERVER`.
     pub fn set_names(&self, names: Arc<Names>) {
         *self.names.write().unwrap() = names;
+    }
+
+    /// Connections that the kernel never sees.
+    pub(crate) fn set_exposed(&self, ports: Option<Intercept>) {
+        *self.exposed.write().unwrap() = ports;
     }
 
     fn address(&self) -> Ipv4Addr {
@@ -165,6 +175,10 @@ impl MeshTun {
                     || bytes[0] >> 4 != 4
                     || bytes[16..20] != self.address().octets()
                 {
+                    continue;
+                }
+                let exposed = self.exposed.read().unwrap().clone();
+                if exposed.is_some_and(|ports| ports.take(&bytes)) {
                     continue;
                 }
                 let n = self.device.send(&bytes).await.context("write Mesh TUN")?;

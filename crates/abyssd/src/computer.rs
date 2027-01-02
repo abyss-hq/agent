@@ -14,6 +14,7 @@ mod tun;
 mod uplink;
 use crate::{
     VERSION,
+    expose::Front,
     names::Names,
     packets::{Binding, Port},
 };
@@ -131,6 +132,8 @@ struct Runtime {
     // bind must never keep an older set of permissions in force.
     map: Option<Box<DeviceMap>>,
     names: watch::Sender<Arc<Names>>,
+    /// The exposed programs. They go before the interface.
+    front: Option<Front>,
     system_dns: Option<SystemDns>,
     handle: watch::Sender<Option<DeviceHandle>>,
     // CALLs of whichever device is running, on their way to the panel.
@@ -157,6 +160,7 @@ impl Runtime {
             portmap: None,
             map: None,
             names: watch::Sender::default(),
+            front: None,
             handle: watch::Sender::new(None),
             outbox,
             ended: false,
@@ -195,6 +199,7 @@ impl Runtime {
         if let Some(system) = &self.system_dns {
             system.set(None);
         }
+        self.front.take();
         self.tun.take();
         self.interface.clear();
     }
@@ -256,6 +261,11 @@ impl Runtime {
                     exit.set_mesh(Some((self.interface.clone(), tun.index()?)));
                 }
                 self.tun = Some(Interface::Native(tun.clone()));
+                if let Some(exposed) = self.status.exposed() {
+                    let (interface, names) = (tun.clone(), self.names.subscribe());
+                    let open = move |ports| interface.set_exposed(ports);
+                    self.front = Some(Front::start(&exposed, names, to_device.clone(), open)?);
+                }
                 eprintln!("Mesh interface {} is ready", self.interface);
                 self.io.spawn(tun.run(to_device, from_device));
                 (from_tun, to_tun)

@@ -6,7 +6,10 @@
 #![forbid(unsafe_code)]
 
 mod types;
-pub use types::{DeviceStatus, ExitAction, ExitStatus, MapStatus, NamesStatus, Peer, Relay, Status};
+pub use types::{
+    DeviceStatus, ExitAction, ExitStatus, ExposeChange, ExposeKind, ExposedService, MapStatus, NamesStatus, Peer,
+    Relay, Status,
+};
 
 #[cfg(any(unix, windows))]
 mod client;
@@ -67,6 +70,7 @@ mod routes {
     pub const AUTO: &str = "/v1/exit/auto";
     pub const OFF: &str = "/v1/exit/off";
     pub const IMPORT: &str = "/v1/exit/import";
+    pub const EXPOSE: &str = "/v1/expose";
 }
 
 /// Do not include socket paths, request bodies, or arbitrary text returned

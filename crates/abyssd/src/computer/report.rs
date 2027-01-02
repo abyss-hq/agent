@@ -372,6 +372,22 @@ impl Report {
                 });
             }
         }
+        // Who may open a port is up to the rules, and the signed map has them.
+        let exposed = runtime
+            .status
+            .exposed()
+            .map_or_else(Vec::new, |exposed| exposed.services());
+        let exposed: Vec<_> = exposed
+            .iter()
+            .map(|service| {
+                let peers = runtime.map.iter().flat_map(|map| &map.peers);
+                let devices: Vec<_> = peers
+                    .filter(|peer| crate::expose::allowed(&peer.accepts, service.port))
+                    .map(|peer| &peer.name)
+                    .collect();
+                json!({"port":service.port,"kind":service.kind,"target":service.target,"devices":devices})
+            })
+            .collect();
         let names = runtime
             .system_dns
             .as_ref()
@@ -380,7 +396,7 @@ impl Report {
         runtime.status.set_info(json!({
             "name":name, "address":address, "panel":panel, "map":map,
             "notes":notes, "peers":peers,"relays":relays,"mesh":mesh,
-            "names":names,
+            "names":names, "exposed":exposed,
         }));
     }
 }

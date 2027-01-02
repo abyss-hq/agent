@@ -102,6 +102,36 @@ pub struct ExitStatus {
     pub exits: Vec<String>,
 }
 
+/// How connections to an exposed port reach the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExposeKind {
+    /// Requests, with the name of the device that asks.
+    Http,
+    /// Bytes.
+    Tcp,
+}
+
+/// A program of this computer that the Mesh may reach.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExposedService {
+    /// Of the Mesh address.
+    pub port: u16,
+    pub kind: ExposeKind,
+    /// Where the program listens, on this computer alone.
+    pub target: u16,
+}
+
+/// Only for the private socket: a desktop client cannot open a computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExposeChange {
+    /// In place of what the port had before.
+    Open(ExposedService),
+    /// One port, or all of them.
+    Close(Option<u16>),
+}
+
 /// Only operations available through the socket. In particular, recovery
 /// and installation are never IPC requests. An import contains credentials,
 /// so this type deliberately does not implement Debug or Serialize.

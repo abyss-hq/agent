@@ -4,6 +4,7 @@ pub mod cli;
 pub mod computer;
 pub mod control;
 pub mod exit;
+pub mod expose;
 pub mod functions;
 mod keys;
 mod lists;
@@ -101,6 +102,9 @@ pub async fn run(opts: Options) -> Result<()> {
     if let Some(Command::Exit { action, socket }) = &opts.command {
         return cli::exit(&opts, action, socket.as_deref().map(Path::new)).await;
     }
+    if let Some(Command::Expose { .. }) = &opts.command {
+        return cli::expose(&opts).await;
+    }
     let settings = Settings::load(&opts)?;
     match &opts.command {
         Some(Command::Check { snapshot: path }) => {
@@ -180,6 +184,10 @@ async fn serve(
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let status = RuntimeStatus::new(settings.log_level.clone());
+    status.set_exposed(expose::Exposed::load(&state).unwrap_or_else(|err| {
+        eprintln!("No program is exposed: {err:#}");
+        expose::Exposed::empty(&state)
+    }));
     let endpoint = || {
         let path = settings.status_socket.as_deref();
         path.map(|p| cli::Server::bind(&state, p, status.clone())).transpose()

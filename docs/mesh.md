@@ -66,6 +66,51 @@ neither have programs that bring a resolver of their own, as a browser with
 On Android names work with an exit only. Inside of another VPN with a kill
 switch they work on Linux, if the VPN has a mark as described below.
 
+## Expose a program
+
+A program that listens on `localhost` alone, such as a development server or a
+database, can be opened to the Mesh without a change to it.
+
+```sh
+sudo abyss expose 3000                 # http://laptop.abyss.internal
+sudo abyss expose 4000 --http 8080     # http://laptop.abyss.internal:8080
+sudo abyss expose 5432 --tcp           # laptop.abyss.internal:5432, for any protocol over TCP
+sudo abyss expose list
+sudo abyss expose off 8080             # one port, or all of them without a number
+```
+
+On Windows run them in a terminal of an administrator, without `sudo`. The list
+survives a restart. It is a file in the private state of this computer: only its
+administrator can change it, neither the panel nor the desktop application can,
+and the panel does not learn of it.
+
+Two things decide who gets in. This computer exposes the port, and the access
+rules of the panel allow it, for example `tcp:80`. `abyss expose list` names the
+devices that the rules let in. A change of the rules counts for exposed ports
+at once, as for any other.
+
+Programs behind `--http`, which is the default, can tell the devices apart:
+
+| Header | |
+| --- | --- |
+| `Abyss-Device` | The name of the device. Absent for requests of this computer |
+| `X-Forwarded-For` | Its Mesh address |
+| `X-Forwarded-Host`, `X-Forwarded-Proto` | As in any reverse proxy |
+
+The agent removes headers with these names from what a device sends, also when
+they are written with `_`. Whoever reaches the program around the agent can
+still write anything into them, so let the program listen on `localhost` only.
+Requests for other names than those of this device and its Mesh address get the
+status 421. Otherwise a website could give its own name this address, and reach
+the program through the browser of a device. WebSockets work.
+
+The Mesh encrypts all of this, but a browser does not know that, and shows
+`http://` as not secure. The agent takes the connections from the Mesh before the
+system sees them, so a port can be exposed that another program has on all
+addresses, such as 443 of an Exit node. On the computer itself that program goes
+on answering. Only ports of this computer can be exposed, no files and no
+programs elsewhere. Android has no such command.
+
 ## With another VPN
 
 Mesh works while another VPN carries the traffic of the computer, on Linux,
@@ -510,6 +555,18 @@ On Windows run the same test as an administrator, with `wintun.dll` next to it.
 ```powershell
 $env:ABYSS_TEST_RESOLVED = 1
 computer-<hash>.exe --ignored --exact names_reach_other_programs --nocapture
+```
+
+### An exposed program
+
+A second network namespace plays the peer. Its requests take the kernel, the
+Mesh interface, AmneziaWG and a Relay before they reach the program. Another
+program has the same port on all addresses, and gets it back in the end.
+
+```sh
+cargo test --locked -p abyssd --test computer --no-run
+sudo unshare -n sh -c 'ip link set lo up
+  target/debug/deps/computer-<hash> --ignored --exact exposed_programs_reach_a_peer --nocapture'
 ```
 
 ### Simulated routers on Linux

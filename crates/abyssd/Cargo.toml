@@ -10,6 +10,9 @@ netstack-smoltcp = "0.2.5"
 percent-encoding = "2"
 rand.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 abyss-mesh = { path = "../abyss-mesh" }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 tun-rs = { version = "2", features = ["async"] }

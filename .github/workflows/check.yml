@@ -69,11 +69,12 @@ jobs:
           sudo unshare -n "$(sed -n 's/^mesh_vpn=//p' ../../tests)" --ignored --nocapture
           sudo unshare -n "$(sed -n 's/^computer=//p' ../../tests)" --ignored --exact another_vpn_carries_the_mesh_and_lets_it_pass --nocapture
 
-      # A system with systemd-resolved in a container.
-      - name: Names
+      # A peer with a network of its own, and a system with systemd-resolved in a container.
+      - name: Names and exposed programs
         run: |
           set -euo pipefail
           test=$(sed -n 's/^computer=//p' tests)
+          sudo unshare -n sh -c 'ip link set lo up; exec "$0" --ignored --exact exposed_programs_reach_a_peer --nocapture' "$test"
           cargo build --locked -p abyssd
           sudo crates/abyssd/tests/resolved/names.sh "$test" target/debug/abyssd
 
