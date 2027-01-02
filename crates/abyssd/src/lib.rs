@@ -184,10 +184,12 @@ async fn serve(
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
     let status = RuntimeStatus::new(settings.log_level.clone());
-    status.set_exposed(expose::Exposed::load(&state).unwrap_or_else(|err| {
+    let exposed = expose::Exposed::load(&state).unwrap_or_else(|err| {
         eprintln!("No program is exposed: {err:#}");
         expose::Exposed::empty(&state)
-    }));
+    });
+    let directory = settings.run.acme_directory.as_deref().unwrap_or_default();
+    status.set_exposed(exposed.with_directory(directory));
     let endpoint = || {
         let path = settings.status_socket.as_deref();
         path.map(|p| cli::Server::bind(&state, p, status.clone())).transpose()

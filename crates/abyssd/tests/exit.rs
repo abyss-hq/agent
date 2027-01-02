@@ -81,6 +81,54 @@ fn errors_do_not_quote_a_link() {
     assert!(links::read("\n").is_err());
 }
 
+/// The kill switch lets the agent itself out, so it must not use that for
+/// strangers such as a CA.
+#[tokio::test]
+async fn strangers_are_reached_through_the_exit_alone() -> Result<()> {
+    use abyssd::exit::{Action, Exit};
+    use tokio::{net::TcpListener, sync::mpsc, time::timeout};
+    let dir = tempfile::tempdir()?;
+    let state = abyss_core::StateDir::open(dir.path().join("state"))?;
+    let (stranger, server) = (
+        TcpListener::bind("127.0.0.1:0").await?,
+        TcpListener::bind("127.0.0.1:0").await?,
+    );
+    let (to, through) = (stranger.local_addr()?, server.local_addr()?);
+    let (replies, _packets) = mpsc::channel(16);
+    let (port, _route) = abyssd::packets::Port::new(replies);
+    let exit = Exit::embedded(&state, port).await;
+    let dial = exit.handle.dialer();
+
+    let (own, seen) = tokio::join!(dial("localhost".into(), to.port()), stranger.accept());
+    own.and(seen)?;
+
+    // Chosen, and not connected yet.
+    let link = link("Only", "").replace("[2001:db8::1]:8443", &through.to_string());
+    exit.handle.act(Action::Import(link)).await?;
+    exit.handle.act(Action::Use("Only".into())).await?;
+    assert!(dial("localhost".into(), to.port()).await.is_err());
+
+    // The server hangs up, so nothing arrives. What counts is who was asked.
+    exit.handle.network_changed(true).await?;
+    let asked = tokio::spawn(async move {
+        let mut asked = 0;
+        while let Ok(Ok(_)) = timeout(Duration::from_millis(500), server.accept()).await {
+            asked += 1;
+        }
+        asked
+    });
+    assert!(dial("localhost".into(), to.port()).await.is_err());
+    assert!(asked.await? > 0);
+    let none = timeout(Duration::from_millis(100), stranger.accept()).await;
+    assert!(none.is_err(), "went past the exit");
+
+    exit.handle.act(Action::Off).await?;
+    let (own, seen) = tokio::join!(dial("localhost".into(), to.port()), stranger.accept());
+    own.and(seen)?;
+    exit.stop().await;
+    Ok(())
+}
+
 /// The part of the test that runs in the other network namespace.
 #[tokio::test]
 #[ignore = "started by the end-to-end test"]
@@ -239,7 +287,13 @@ async fn internet(dir: &Path) -> Result<()> {
                 password: None,
                 expires_at: None,
             }],
-            egress: Egress::default(),
+            // Not the resolver of the home network, which counts as a leak.
+            egress: Egress {
+                dns: vec!["1.1.1.1".into()],
+                // Without a default route it cannot tell what it has.
+                ip_version: "ipv4".into(),
+                ..Default::default()
+            },
             ..Default::default()
         })?;
         let reality = Reality {
@@ -584,6 +638,33 @@ async fn role_new_address() -> Result<()> {
     Ok(())
 }
 
+/// Another process of the agent, for its connections to strangers.
+#[tokio::test]
+#[ignore = "started by the end-to-end test"]
+async fn role_stranger() -> Result<()> {
+    let Ok(dir) = std::env::var("ABYSS_EXIT_STRANGER") else {
+        return Ok(());
+    };
+    let exit = abyssd::exit::Exit::start(&abyss_core::StateDir::open(Path::new(&dir))?).await;
+    let dial = exit.handle.dialer();
+    let ask = || async {
+        let mut seen = String::new();
+        let stream = dial("origin.test".into(), 80).await?;
+        BufReader::new(stream).read_line(&mut seen).await?;
+        anyhow::Ok(seen.trim_end().to_owned())
+    };
+    let end = tokio::time::Instant::now() + PATIENCE;
+    let seen = loop {
+        match ask().await {
+            Ok(seen) => break seen,
+            Err(_) if tokio::time::Instant::now() < end => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(err) => return Err(err),
+        }
+    };
+    exit.stop().await;
+    foreign(seen)
+}
+
 #[test]
 #[ignore = "needs root in new network and mount namespaces, see the top of this file"]
 fn end_to_end() -> Result<()> {
@@ -746,6 +827,13 @@ fn end_to_end() -> Result<()> {
         .env("ABYSS_EXIT_ADDRESS", &state)
         .status()?;
     ensure!(moved.success(), "Mesh lost its route after a new address");
+    let stranger = unprivileged()
+        .arg(net.dir.path().join("test"))
+        .args(["--ignored", "--exact", "role_stranger"])
+        .env("ABYSS_EXIT_STRANGER", &state)
+        .status()?;
+    ensure!(stranger.success(), "the agent went past the exit by itself");
+    ensure!(net.leaks()? == before, "leaked with a connection of the agent");
     let agent = Agent::start(&state)?;
     until("the exit works again", 10, || net.running())?;
     // Without a network a connection ends at once. It must not wait for nothing.

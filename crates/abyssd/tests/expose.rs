@@ -13,6 +13,13 @@ use tokio::{
     task::JoinHandle,
     time::{Duration, timeout},
 };
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{
+        self, ClientConfig, RootCertStore, ServerConfig,
+        pki_types::{PrivatePkcs8KeyDer, ServerName},
+    },
+};
 
 const OWN: Ipv4Addr = Ipv4Addr::new(100, 71, 18, 40);
 const PEER: Ipv4Addr = Ipv4Addr::new(100, 83, 4, 17);
@@ -23,6 +30,7 @@ fn visit(peer: Ipv4Addr) -> Visit {
         peer,
         own: OWN,
         names: Arc::new(Names::new(&map)),
+        tls: None,
     }
 }
 
@@ -381,5 +389,129 @@ async fn the_command_changes_the_running_agent() -> Result<()> {
         );
     }
     assert!(exposed.services().is_empty());
+    Ok(())
+}
+
+/// As the agent gets it from a CA, for the name of this device.
+fn identity() -> Result<(Arc<ServerConfig>, TlsConnector)> {
+    let identity = rcgen::generate_simple_self_signed(vec![CERTIFIED.to_owned()])?;
+    let mut roots = RootCertStore::empty();
+    roots.add(identity.cert.der().clone())?;
+    let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let server = ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![identity.cert.der().clone()], key.into())?;
+    let client = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok((Arc::new(server), TlsConnector::from(Arc::new(client))))
+}
+
+const CERTIFIED: &str = "laptop.k7qmz2.devices.example";
+
+#[tokio::test]
+async fn a_program_behind_https_hears_of_it_and_of_the_device() -> Result<()> {
+    let map: DeviceMap = serde_json::from_str(include_str!("../../../protocol/v1/testdata/map.certificates.json"))?;
+    let names = Arc::new(Names::new(&map));
+    let own = names.own().context("no address")?;
+    let peer: Ipv4Addr = map.peers[0].ipv4.parse()?;
+    let certified = format!("{}.k7qmz2.devices.example", map.this.name);
+    assert_eq!(names.certified(), Some(certified.as_str()));
+    // A network without them has no name to certify.
+    assert_eq!(visit(PEER).names.certified(), None);
+
+    let (port, seen) = program("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok").await?;
+    let (server, client) = identity()?;
+    let service = Service {
+        port: 443,
+        kind: ExposeKind::Https,
+        target: port,
+    };
+    let connect = |tls: Option<Arc<ServerConfig>>| {
+        let (near, far) = tokio::io::duplex(64 << 10);
+        let (service, names) = (service.clone(), names.clone());
+        tokio::spawn(async move { connection(far, &service, Visit { peer, own, names, tls }).await });
+        near
+    };
+    let name = ServerName::try_from(CERTIFIED)?;
+    let mut stream = client.connect(name.clone(), connect(Some(server))).await?;
+    let request =
+        format!("GET /a HTTP/1.1\r\nHost: {certified}\r\nX-Forwarded-Proto: http\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    timeout(Duration::from_secs(5), stream.read_to_string(&mut answer)).await??;
+    assert!(answer.ends_with("\r\n\r\nok"), "{answer}");
+    let seen = seen.await??.to_lowercase();
+    assert!(seen.contains("x-forwarded-proto: https\r\n"), "{seen}");
+    assert!(
+        seen.contains(&format!("abyss-device: {}\r\n", map.peers[0].name)),
+        "{seen}"
+    );
+
+    // Without a certificate nobody gets anything in the clear.
+    let mut plain = connect(None);
+    plain.write_all(request.as_bytes()).await?;
+    let mut answer = Vec::new();
+    timeout(Duration::from_secs(5), plain.read_to_end(&mut answer)).await??;
+    assert!(answer.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_says_what_https_waits_for() -> Result<()> {
+    use abyssd::cli::{RuntimeStatus, Server};
+    use serde_json::{Value, json};
+    let dir = tempfile::tempdir()?;
+    let state = StateDir::open(dir.path().join("state"))?;
+    let status = RuntimeStatus::default();
+    let exposed = Exposed::load(&state)?;
+    status.set_exposed(exposed.clone());
+    let _server = Server::start(&state, dir.path(), status.clone())?;
+    let socket = dir.path().join("status.sock");
+    let show = |certificates: bool, certificate: Value| {
+        status.set_info(json!({
+            "kind":"device", "name":"laptop", "address":"100.71.18.40",
+            "names":{"suffix":"k7qmz2.devices.example", "certificates":certificates, "error":null},
+            "exposed":[{"port":443,"kind":"https","target":3000,"devices":["desktop"],"certificate":certificate}],
+        }));
+    };
+    show(false, json!({"until":null,"problem":null}));
+    let (done, text) = cli(&socket, &["3000", "--https"])?;
+    assert!(!done && text.contains("This network has no certificates"), "{text}");
+    assert!(exposed.services().is_empty());
+
+    show(true, json!({"until":null,"problem":null}));
+    let (done, text) = cli(&socket, &["3000", "--https"])?;
+    assert!(
+        done && text.contains("https://laptop.k7qmz2.devices.example  to port 3000"),
+        "{text}"
+    );
+    assert!(text.contains("the certificate is on its way"), "{text}");
+    let [service] = &exposed.services()[..] else { panic!() };
+    assert_eq!((service.port, service.kind), (443, ExposeKind::Https));
+    for (problem, says) in [
+        ("disabled", "an administrator turns them on"),
+        ("panel", "could not change the DNS"),
+        ("limited", "too many for now"),
+        ("something-new", "cannot be reached"),
+    ] {
+        show(true, json!({"until":null,"problem":problem}));
+        let (_, text) = cli(&socket, &["list"])?;
+        assert!(text.contains(says), "no {says} in {text}");
+    }
+    // A failed renewal is no news while the certificate is good.
+    show(true, json!({"until":abyss_core::now() + 86400,"problem":"limited"}));
+    let (_, text) = cli(&socket, &["list"])?;
+    assert!(!text.contains("certificate") && text.contains("for desktop"), "{text}");
+    for wrong in [
+        &["3000", "--https", "--http", "80"][..],
+        &["3000", "--https", "--tcp"],
+        &["3000", "--https", "0"],
+    ] {
+        assert!(!cli(&socket, wrong)?.0);
+    }
     Ok(())
 }

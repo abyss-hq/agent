@@ -1,11 +1,14 @@
 //! One independent renewal schedule per configured name. Client traffic never
 //! starts an order. The account and keys stay in the private agent state.
+//! A name that the CA cannot reach is proven through the DNS instead.
 use super::cert::{self, Hosts, Identity};
+use super::dial::{Dial, Dialer};
 use abyss_core::StateDir;
 use abyss_core::now;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use hyper::{Request, StatusCode};
+use hyper_rustls::{HttpsConnectorBuilder, builderstates::WantsSchemes};
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,7 +26,8 @@ use tokio::{
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::PrivateKeyDer};
 use weirdnet_tls::{
     Acme, AcmeConfig, CertStore, Directory, MemoryStore, Resolver,
-    acme::LETS_ENCRYPT,
+    acme::{ChallengeKind, LETS_ENCRYPT},
+    challenge::DnsChallenge,
     instant_acme::{Account, AccountCredentials, BodyWrapper, BytesResponse, Error, HttpClient, Key},
     store,
 };
@@ -44,7 +48,41 @@ impl Drop for Worker {
     }
 }
 
+/// How the CA learns that a name is ours.
+#[derive(Clone)]
+pub(super) enum Proof {
+    /// It connects to the name on port 443.
+    Tls,
+    /// It looks into the DNS. Names of devices, apart from those of an Edge
+    /// that the same computer may be. The wait is for its name servers.
+    Dns(Arc<dyn DnsChallenge>, Duration),
+}
+
+impl Proof {
+    fn prefix(&self) -> &'static str {
+        match self {
+            Self::Tls => "acme-",
+            Self::Dns(..) => DEVICE_PREFIX,
+        }
+    }
+}
+
+const DEVICE_PREFIX: &str = "expose-";
+
+/// The certificates of a device for names that it had before.
+pub(super) fn forget_other_devices(state: &StateDir, directory: &str, name: &str) -> io::Result<()> {
+    let directory = if directory.is_empty() { LETS_ENCRYPT } else { directory };
+    let keep = format!("{DEVICE_PREFIX}{}", digest(directory, name));
+    for file in state.files()? {
+        if file != keep && abyss_core::is_device_certificate(&file) {
+            state.remove(&file)?;
+        }
+    }
+    Ok(())
+}
+
 struct Authority {
+    proof: Proof,
     directory: String,
     account: AsyncMutex<Option<Registration>>,
     state: StateDir,
@@ -57,8 +95,54 @@ pub(super) fn start(
     names: Vec<String>,
     extra: Vec<String>,
     state: StateDir,
-    mut directory: String,
+    directory: String,
     roots: Option<RootCertStore>,
+    changes: watch::Sender<()>,
+) -> io::Result<(Registry, Worker)> {
+    let http = http_client(roots)?;
+    start_with(names, extra, state, directory, Proof::Tls, http, changes)
+}
+
+fn http_client(roots: Option<RootCertStore>) -> io::Result<Arc<dyn HttpClient>> {
+    let https = encrypted(roots)?.https_only().enable_http1().enable_http2().build();
+    Ok(Arc::new(Client::builder(TokioExecutor::new()).build(https)))
+}
+
+/// Every request asks for its own connection, as the way can change between
+/// two of them.
+pub(super) fn http_client_over(dial: Dial) -> io::Result<Arc<dyn HttpClient>> {
+    let https = encrypted(None)?
+        .https_only()
+        .enable_http1()
+        .wrap_connector(Dialer(dial));
+    let client = Client::builder(TokioExecutor::new())
+        .pool_max_idle_per_host(0)
+        .build(https);
+    Ok(Arc::new(client))
+}
+
+fn encrypted(roots: Option<RootCertStore>) -> io::Result<HttpsConnectorBuilder<WantsSchemes>> {
+    let provider = weirdnet_tls::crypto_provider();
+    let connector = HttpsConnectorBuilder::new();
+    Ok(match roots {
+        None => connector.with_provider_and_platform_verifier(provider)?,
+        Some(roots) => connector.with_tls_config(
+            ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(io::Error::other)?
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        ),
+    })
+}
+
+pub(super) fn start_with(
+    names: Vec<String>,
+    extra: Vec<String>,
+    state: StateDir,
+    mut directory: String,
+    proof: Proof,
+    http: Arc<dyn HttpClient>,
     changes: watch::Sender<()>,
 ) -> io::Result<(Registry, Worker)> {
     if directory.is_empty() {
@@ -69,30 +153,15 @@ pub(super) fn start(
     }) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid ACME settings"));
     }
-    let provider = weirdnet_tls::crypto_provider();
-    let connector = hyper_rustls::HttpsConnectorBuilder::new();
-    let https = match roots {
-        None => connector.with_provider_and_platform_verifier(provider)?,
-        Some(roots) => connector.with_tls_config(
-            ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(io::Error::other)?
-                .with_root_certificates(roots)
-                .with_no_client_auth(),
-        ),
-    }
-    .https_only()
-    .enable_http1()
-    .enable_http2()
-    .build();
     let registry = Registry::default();
     let authority = Arc::new(Authority {
+        proof,
         directory,
         state,
         account: AsyncMutex::new(None),
         registry: registry.clone(),
         changes,
-        http: Arc::new(Client::builder(TokioExecutor::new()).build(https)),
+        http,
     });
     let mut worker = Worker {
         authority,
@@ -114,7 +183,7 @@ impl Worker {
             if !abyss_protocol::valid_dns_name(host) {
                 return Err(cert::invalid_cert());
             }
-            let file = filename(&self.authority.directory, host);
+            let file = self.authority.file(host);
             let cached = self.authority.state.read(&file)?;
             loaded.push((host.clone(), cached.and_then(|bytes| cached_identity(host, bytes))));
         }
@@ -188,8 +257,11 @@ fn cached_identity(host: &str, data: Vec<u8>) -> Option<Identity> {
 
 // One account for each CA, and one certificate for each CA and name.
 fn filename(directory: &str, host: &str) -> String {
-    let hash = Sha256::digest(format!("{directory}\n{host}"));
-    format!("acme-{hash:x}")
+    format!("acme-{}", digest(directory, host))
+}
+
+fn digest(directory: &str, host: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("{directory}\n{host}")))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -255,6 +327,11 @@ fn classify(status: StatusCode, body: &[u8], host: &str) -> Result<Option<Proble
 }
 
 impl Authority {
+    /// Where the certificate of a name is kept.
+    fn file(&self, name: &str) -> String {
+        format!("{}{}", self.proof.prefix(), digest(&self.directory, name))
+    }
+
     async fn keep(self: Arc<Self>, name: String) {
         let mut due = self
             .registry
@@ -352,7 +429,14 @@ impl Authority {
         cfg.ari = false;
         let store = Arc::new(MemoryStore::new());
         let requests = client.clone();
-        let acme = Acme::new(cfg, store.clone(), resolver)?.with_http_client(move || Box::new(requests.clone()));
+        if let Proof::Dns(_, wait) = self.proof {
+            cfg.challenge = ChallengeKind::Dns01;
+            cfg.dns_wait = wait;
+        }
+        let mut acme = Acme::new(cfg, store.clone(), resolver)?.with_http_client(move || Box::new(requests.clone()));
+        if let Proof::Dns(dns, _) = &self.proof {
+            acme = acme.with_dns(dns.clone());
+        }
         let key = store::account_key(&self.directory);
         let credentials = self.registration(&client, None).await?;
         store.put(&key, &credentials)?;
@@ -374,7 +458,7 @@ impl Authority {
         }
         bytes.extend_from_slice(&identity.key);
         let _guard = self.state.lock()?;
-        self.state.write(&filename(&self.directory, name), &bytes)?;
+        self.state.write(&self.file(name), &bytes)?;
         Ok(identity)
     }
 }

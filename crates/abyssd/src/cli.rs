@@ -201,6 +201,9 @@ pub enum Command {
         /// Port in the Mesh for websites and other HTTP, 80 unless given
         #[arg(long, value_name = "PORT", conflicts_with = "tcp", requires = "target", value_parser = clap::value_parser!(u16).range(1..))]
         http: Option<u16>,
+        /// The same with a certificate that browsers know, 443 unless given
+        #[arg(long, value_name = "PORT", conflicts_with_all = ["http", "tcp"], requires = "target", num_args = 0..=1, default_missing_value = "443", value_parser = clap::value_parser!(u16).range(1..))]
+        https: Option<u16>,
         /// Port in the Mesh for any other protocol over TCP, the same unless given
         #[arg(long, value_name = "PORT", requires = "target", num_args = 0..=1, default_missing_value = "0")]
         tcp: Option<u16>,

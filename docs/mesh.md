@@ -74,6 +74,7 @@ database, can be opened to the Mesh without a change to it.
 ```sh
 sudo abyss expose 3000                 # http://laptop.abyss.internal
 sudo abyss expose 4000 --http 8080     # http://laptop.abyss.internal:8080
+sudo abyss expose 3000 --https         # https://laptop.<network>.<domain>, see below
 sudo abyss expose 5432 --tcp           # laptop.abyss.internal:5432, for any protocol over TCP
 sudo abyss expose list
 sudo abyss expose off 8080             # one port, or all of them without a number
@@ -89,7 +90,8 @@ rules of the panel allow it, for example `tcp:80`. `abyss expose list` names the
 devices that the rules let in. A change of the rules counts for exposed ports
 at once, as for any other.
 
-Programs behind `--http`, which is the default, can tell the devices apart:
+Programs behind `--http`, which is the default, and `--https` can tell the
+devices apart:
 
 | Header | |
 | --- | --- |
@@ -104,12 +106,42 @@ Requests for other names than those of this device and its Mesh address get the
 status 421. Otherwise a website could give its own name this address, and reach
 the program through the browser of a device. WebSockets work.
 
-The Mesh encrypts all of this, but a browser does not know that, and shows
-`http://` as not secure. The agent takes the connections from the Mesh before the
+The agent takes the connections from the Mesh before the
 system sees them, so a port can be exposed that another program has on all
 addresses, such as 443 of an Exit node. On the computer itself that program goes
 on answering. Only ports of this computer can be exposed, no files and no
 programs elsewhere. Android has no such command.
+
+### HTTPS
+
+The Mesh encrypts everything, but a browser does not know that. It shows
+`http://` as not secure, and keeps features such as the camera or the clipboard
+from the page. With `--https` the page has a certificate that every browser
+knows. This needs a panel with a domain for the devices, and an administrator
+who turns certificates on for the network. Its suffix is then below that domain
+in place of `abyss.internal`, and the map says so in `dns.certificates`.
+
+The agent orders the certificate from Let's Encrypt when the first such port is
+exposed, which takes about a minute, and renews it while there is one. The key
+never leaves this computer. The CA cannot reach a name of the Mesh, so the panel
+puts its proof into the DNS, and only for the name of the device that asks. With
+an [exit](exit.md) the agent talks to the CA through it.
+
+Every CA publishes the names that it certifies. Anybody can then read the name
+of this device and of its network, though not its address, and nobody gets in by
+it. Choose another name for the device first if it tells too much.
+
+Until there is a certificate the port answers nobody. `abyss expose list` says
+what it waits for:
+
+| | |
+| --- | --- |
+| This network has no certificates | An administrator has not turned them on, or turned them off |
+| The panel could not change the DNS | See the log of the panel |
+| The CA has given out too many | It limits the certificates per domain and week. The agent tries again every hour |
+| The CA refused the name, or cannot be reached | The agent tries again after a minute, later every hour |
+
+A certificate that is still good stays in use when a renewal fails.
 
 ## With another VPN
 

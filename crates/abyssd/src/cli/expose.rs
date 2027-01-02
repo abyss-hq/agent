@@ -16,6 +16,7 @@ use std::{
 use tokio::time::sleep;
 
 const HTTP: u16 = 80;
+const HTTPS: u16 = 443;
 
 /// What people write for a program on this computer: `3000`, `localhost:3000`
 /// or its address in a browser. A program elsewhere is none of ours.
@@ -38,6 +39,32 @@ struct Exposed {
     service: Service,
     #[serde(default)]
     devices: Vec<String>,
+    #[serde(default)]
+    certificate: Option<Certificate>,
+}
+
+#[derive(Deserialize)]
+struct Certificate {
+    until: Option<u64>,
+    problem: Option<String>,
+}
+
+impl Certificate {
+    /// Nobody can open the port without one.
+    fn missing(&self) -> Option<&'static str> {
+        if self.until.is_some() {
+            return None;
+        }
+        Some(match self.problem.as_deref() {
+            None => "the certificate is on its way, which takes about a minute",
+            Some("disabled") => "this network has no certificates: an administrator turns them on in the panel",
+            Some("panel") => "no certificate yet: the panel could not change the DNS. The agent keeps trying",
+            Some("limited") => "no certificate yet: the CA has given out too many for now. The agent keeps trying",
+            Some("refused") => "no certificate yet: the CA refused the name. The agent keeps trying",
+            Some("state") => "no certificate: the agent cannot use its state directory, see its log",
+            Some(_) => "no certificate yet: the CA cannot be reached. The agent keeps trying",
+        })
+    }
 }
 
 pub async fn expose(options: &Options) -> Result<()> {
@@ -45,6 +72,7 @@ pub async fn expose(options: &Options) -> Result<()> {
         action,
         target,
         http,
+        https,
         tcp,
         socket,
     }) = &options.command
@@ -62,16 +90,16 @@ pub async fn expose(options: &Options) -> Result<()> {
     let change = match (action, target) {
         (Some(ExposeAction::Off { port }), _) => Some(ExposeChange::Close(*port)),
         (None, Some(target)) => Some(ExposeChange::Open(Service {
-            port: match (http, tcp) {
-                (Some(port), _) => *port,
+            port: match (http.or(*https), tcp) {
+                (Some(port), _) => port,
                 (None, Some(0)) => target,
                 (None, Some(port)) => *port,
                 (None, None) => HTTP,
             },
-            kind: if tcp.is_some() {
-                ExposeKind::Tcp
-            } else {
-                ExposeKind::Http
+            kind: match (https, tcp) {
+                (Some(_), _) => ExposeKind::Https,
+                (None, Some(_)) => ExposeKind::Tcp,
+                (None, None) => ExposeKind::Http,
             },
             target,
         })),
@@ -83,6 +111,17 @@ pub async fn expose(options: &Options) -> Result<()> {
             ensure!(
                 exposed.iter().any(|one| one.service.port == *port),
                 "Port {port} is not exposed"
+            );
+        }
+        if let ExposeChange::Open(Service {
+            kind: ExposeKind::Https,
+            ..
+        }) = change
+        {
+            let names = client.status_document().await?["names"].take();
+            ensure!(
+                names["certificates"] == true,
+                "This network has no certificates. An administrator turns them on in the panel, in the settings of the network"
             );
         }
         client.expose(change).await?;
@@ -127,6 +166,8 @@ impl Exposed {
         match (self.service.kind, self.service.port) {
             (ExposeKind::Http, HTTP) => format!("http://{host}"),
             (ExposeKind::Http, port) => format!("http://{host}:{port}"),
+            (ExposeKind::Https, HTTPS) => format!("https://{host}"),
+            (ExposeKind::Https, port) => format!("https://{host}:{port}"),
             (ExposeKind::Tcp, port) => format!("{host}:{port}"),
         }
     }
@@ -163,10 +204,14 @@ fn render(doc: &Value) -> Result<Page> {
     page.gap();
     for one in &exposed {
         let open = !one.devices.is_empty();
+        let missing = one.certificate.as_ref().and_then(Certificate::missing);
         page.item(
-            Mark::good(open),
+            Mark::good(open && missing.is_none()),
             format_args!("{}  to port {} here", one.address(&host), one.service.target),
         );
+        if let Some(missing) = missing {
+            page.about(missing);
+        }
         if open {
             page.about(format_args!("for {}", clean(&one.devices.join(", "))));
         } else {

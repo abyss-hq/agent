@@ -34,10 +34,15 @@ const HOP: [HeaderName; 7] = [
 
 type Body = Either<Incoming, Full<Bytes>>;
 
-pub(super) async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static, target: u16, visit: Visit) {
+pub(super) async fn serve(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    target: u16,
+    visit: Visit,
+    scheme: &'static str,
+) {
     let service = service_fn(|request| {
         let visit = visit.clone();
-        async move { Ok::<_, Infallible>(forward(request, target, &visit).await) }
+        async move { Ok::<_, Infallible>(forward(request, target, &visit, scheme).await) }
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
@@ -103,7 +108,7 @@ fn keep_upgrade(headers: &mut HeaderMap, protocol: HeaderValue) {
     headers.insert(header::UPGRADE, protocol);
 }
 
-async fn forward(mut request: Request<Incoming>, target: u16, visit: &Visit) -> Response<Body> {
+async fn forward(mut request: Request<Incoming>, target: u16, visit: &Visit, scheme: &'static str) -> Response<Body> {
     let host = request.headers().get(header::HOST).cloned();
     let Some(host) = host.filter(|host| host.to_str().is_ok_and(|host| addressed(host, visit))) else {
         return refuse(
@@ -135,7 +140,7 @@ async fn forward(mut request: Request<Incoming>, target: u16, visit: &Visit) -> 
         let value = match what {
             "for" => HeaderValue::from_str(&visit.peer.to_string()).ok(),
             "host" => Some(host.clone()),
-            _ => Some(HeaderValue::from_static("http")),
+            _ => Some(HeaderValue::from_static(scheme)),
         };
         if let Some(value) = value {
             head.headers.insert(name, value);

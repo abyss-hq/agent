@@ -241,6 +241,12 @@ Devices have names for each other: the `name` of a device, a dot and the suffix 
 device an address in 100.100.100.0/24. A name below the suffix is never looked up elsewhere. Choose a zone that holds
 nothing else.
 
+With `dns.certificates` the suffix is below a domain that the backend has in the public DNS, and a device can get a
+certificate for its own name from a public CA. It orders the certificate itself and keeps the key. The CA asks for a TXT
+record (DNS-01), which the device sends to `PUT /devices/challenge`: the backend takes the name of the record from the
+bearer, never from the request, so no device can prove the name of another one. No address of a device goes into the public
+DNS. The names do become public, as every CA publishes what it certifies, so let an administrator decide.
+
 The optional `entrances` of a relay are TCP forwarders, up to 64 pairs of `address` (IP or DNS name) and `port`.
 Try `reality.address` and `reality.port` first, then the entrances in order. A connection is ready only after the
 relay accepts the device. After a loss, try the next address. Use the last working address to start subsequent retry

@@ -18,17 +18,19 @@ mod tunnel;
 
 use crate::{names::Names, packets::Port};
 use abyss_core::StateDir;
+use abyss_node::edge::{Dial, Stream};
 use anyhow::{Context, Result, bail, ensure};
 use dns::{Channel, Listener, Resolver};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use guard::Guard;
 use links::Link;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs::File, future::pending, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashSet, fs::File, future::pending, io, path::Path, sync::Arc, time::Duration};
 use tokio::{
+    net::lookup_host,
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
-    time::{Instant, MissedTickBehavior, interval, sleep_until},
+    time::{Instant, MissedTickBehavior, interval, sleep_until, timeout},
 };
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 #[cfg(not(windows))]
@@ -44,6 +46,7 @@ const MTU: u16 = 1500;
 const CHOICE: &str = "exit.json";
 const LINKS: &str = "exits";
 const LOCK: &str = "exit.lock";
+const DIAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +79,7 @@ pub struct Handle {
     mesh: watch::Sender<Option<Interface>>,
     names: watch::Sender<HashSet<String>>,
     mesh_names: watch::Sender<Arc<Names>>,
+    channel: watch::Receiver<Option<Arc<Channel>>>,
     stop: CancellationToken,
 }
 
@@ -116,6 +120,32 @@ impl Handle {
     /// The devices of the Mesh, which an exit knows nothing about.
     pub fn set_mesh_names(&self, names: Arc<Names>) {
         self.mesh_names.send_replace(names);
+    }
+
+    /// For connections of the agent to strangers, which are no part of this
+    /// network. The kill switch lets the agent itself pass, so it has to take
+    /// the way of the applications on its own.
+    pub fn dialer(&self) -> Dial {
+        let handle = self.clone();
+        Arc::new(move |host, port| {
+            let handle = handle.clone();
+            Box::pin(async move { handle.dial(host, port).await })
+        })
+    }
+
+    async fn dial(&self, host: String, port: u16) -> io::Result<Box<dyn Stream>> {
+        let connect = async {
+            let channel = self.channel.borrow().clone();
+            match channel {
+                Some(channel) => channel.connect(host, port).await.map_err(io::Error::other),
+                None if self.status.borrow().selected.is_some() => Err(io::ErrorKind::NetworkUnreachable.into()),
+                None => {
+                    let addresses: Vec<_> = lookup_host((host, port)).await?.collect();
+                    Ok(Box::new(abyss_core::egress::connect(&addresses).await?) as Box<dyn Stream>)
+                }
+            }
+        };
+        timeout(DIAL, connect).await.map_err(io::Error::from)?
     }
 
     /// What `Exit::stop` does, for the Mesh client. It returns once the
@@ -163,6 +193,7 @@ impl Exit {
         let (mesh, interface) = watch::channel(None);
         let names = watch::Sender::new(HashSet::new());
         let mesh_names = watch::Sender::default();
+        let channel = watch::Sender::new(None);
         let mut control = Control {
             shared,
             state: state.clone(),
@@ -178,7 +209,7 @@ impl Exit {
             mesh: interface,
             names: names.clone(),
             mesh_names: mesh_names.clone(),
-            channel: watch::Sender::new(None),
+            channel: channel.clone(),
         };
         control.restore().await;
         control.publish();
@@ -191,6 +222,7 @@ impl Exit {
                 mesh,
                 names,
                 mesh_names,
+                channel: channel.subscribe(),
                 stop,
             },
             task,

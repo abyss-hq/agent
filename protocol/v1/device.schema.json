@@ -101,6 +101,18 @@
         "call": { "$ref": "#/$defs/DeviceCallString" }
       }
     },
+    "DeviceChallengeRequest": {
+      "description": "What a CA asks the device to put into the DNS, to prove that its name is its own. The name of the record is not for the device to choose: the backend knows what the bearer is called.",
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {
+          "description": "The TXT value of DNS-01 (RFC 8555, 8.4): base64url of a SHA-256, without padding.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        }
+      }
+    },
     "DeviceCalls": {
       "description": "The calls that came for the device since it last asked, oldest first. The same call may come twice: the receiver knows it by its counter.",
       "type": "object",

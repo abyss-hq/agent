@@ -7,6 +7,7 @@
 //! exit works: the panel, the relays and the exits. Names of the Mesh are
 //! answered here and go nowhere.
 use crate::names::{Names, Question};
+use abyss_node::edge::Stream;
 use abyss_proxy::{Client, ProxyPacketConn, Target};
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
@@ -64,6 +65,10 @@ impl Channel {
             v6: AtomicBool::new(false),
             _worker: worker,
         }
+    }
+
+    pub async fn connect(&self, host: String, port: u16) -> Result<Box<dyn Stream>> {
+        Ok(Box::new(self.client.connect(Target { host, port }).await?))
     }
 
     /// Whether the exit itself has a working IPv6 connection.
