@@ -145,7 +145,7 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
     }));
     let text = read_status(&path, false).await?;
     for line in [
-        "◆ Exit node  ·  Relay",
+        "◆ Exit node  ·  Lighthouse  ·  Transit node",
         "  Inbound      not listening on 0.0.0.0:443",
         "             ◆ start error: port[2J is taken",
         "  Users        2, 1 online, 1 connection",
@@ -155,8 +155,7 @@ async fn a_page_names_the_trouble_without_its_control_characters() -> Result<()>
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n{text}");
     }
-    assert_eq!(text.matches("Relay").count(), 1);
-    assert!(text.contains("Mesh") && text.contains("Traffic forwarding"));
+    assert!(!text.contains("Relay"));
     assert!(!text.contains("last error"));
     Ok(())
 }
@@ -382,7 +381,7 @@ async fn endpoint_is_live_private_and_secret_free() -> Result<()> {
     let value = serde_json::from_str::<Value>(&read_status(&path, true).await?)?;
     assert_eq!(value["runtime"]["online"], 3);
     assert_eq!(value["machine_id"], id);
-    assert!(text.contains("Exit node") && text.matches("Relay").count() == 1);
+    assert!(text.contains("Exit node  ·  Lighthouse  ·  Transit node"));
     for secret in ["private", "bearer", "token_sha256", "xxxxxx"] {
         assert!(!value.to_string().contains(secret));
         assert!(!text.contains(secret));

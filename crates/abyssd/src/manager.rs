@@ -319,7 +319,7 @@ impl Manager {
             let _guard = self.state.lock()?;
             self.check_identity()?;
             if self.state.remove_edge_data().is_err() {
-                eprintln!("cannot remove retired Edge certificates");
+                eprintln!("cannot remove the certificates of retired domains");
             }
         }
         let disabled = node.status == "disabled";

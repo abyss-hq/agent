@@ -14,14 +14,18 @@ const FILE: &str = "functions.json";
 pub enum Function {
     #[value(alias = "exit_node", alias = "exit")]
     ExitNode,
-    /// Both Relay services
+    /// Devices of Mesh find each other through it, and it carries their traffic without a direct path
+    #[value(alias = "relay-mesh")]
+    Lighthouse,
+    /// Accepts connections and passes them to another server
+    #[value(alias = "transit-node", alias = "forwarding", alias = "forwarder")]
+    Transit,
+    /// Opens the links of members on the domains of the network
+    #[value(alias = "edge")]
+    Domains,
+    /// What `lighthouse` and `transit` were called together
+    #[value(hide = true)]
     Relay,
-    /// Mesh discovery and encrypted traffic only
-    RelayMesh,
-    /// Relay entrances only
-    #[value(alias = "forwarder")]
-    Forwarding,
-    Edge,
     All,
 }
 
@@ -79,9 +83,9 @@ impl Permissions {
                     self.relay = on;
                     self.forwarder = on;
                 }
-                Function::RelayMesh => self.relay = on,
-                Function::Forwarding => self.forwarder = on,
-                Function::Edge => self.edge = on,
+                Function::Lighthouse => self.relay = on,
+                Function::Transit => self.forwarder = on,
+                Function::Domains => self.edge = on,
                 Function::All => *self = if on { Self::ALL } else { Self::default() },
             }
         }

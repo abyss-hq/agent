@@ -195,25 +195,15 @@ fn traffic(doc: &Value) -> String {
 fn service(name: &str) -> String {
     match name {
         "exit_node" => "Exit node".into(),
-        "relay" => "Mesh".into(),
-        "forwarder" => "Traffic forwarding".into(),
-        "edge" => "Edge".into(),
+        "relay" => "Lighthouse".into(),
+        "forwarder" => "Transit node".into(),
+        "edge" => "Domains".into(),
         other => clean(other),
     }
 }
 
 pub(super) fn functions<'a>(roles: impl Iterator<Item = &'a str>) -> String {
-    let mut names = Vec::new();
-    for role in roles {
-        let name = match role {
-            "relay" | "forwarder" => "Relay".into(),
-            other => service(other),
-        };
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    names.join("  ·  ")
+    roles.map(service).collect::<Vec<_>>().join("  ·  ")
 }
 
 fn render_users(users: Vec<User>, now: i64) -> Page {
@@ -268,7 +258,7 @@ fn render_node(doc: &Value, now: i64) -> Page {
         page.row(
             "Mesh",
             format_args!(
-                "{address}, {} peers, {} relays",
+                "{address}, {} peers, {} lighthouses",
                 number(&doc["mesh_peers"]),
                 number(&doc["mesh_relays"])
             ),
@@ -332,11 +322,6 @@ fn render_roles(doc: &Value) -> Page {
         Mark::good(active && listening && given(&doc["start_error"]).is_none()),
         if title.is_empty() { "No functions" } else { &title },
     );
-    if roles.len() <= 1
-        && let Some(role @ ("relay" | "forwarder")) = configured.first().copied().or(single)
-    {
-        page.row("Service", service(role));
-    }
     if !active {
         page.row("Status", field(&doc["status"]));
     }
@@ -373,7 +358,7 @@ fn render_roles(doc: &Value) -> Page {
             .and_then(|n| OffsetDateTime::from_unix_timestamp(n).ok())
             .map(|d| format!("certificate until {}", d.date()))
             .unwrap_or_else(|| "no certificate".into());
-        page.row("Edge", format_args!("{}, {until}", field(&host["host"])));
+        page.row("Domain", format_args!("{}, {until}", field(&host["host"])));
         if let Some(problem) = given(&host["problem"]) {
             page.problem(format_args!("last request: {problem}"));
         }
@@ -452,7 +437,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         Some("closed") => page.row("UDP", "closed here"),
         _ => {}
     }
-    page.section("Relays");
+    page.section("Lighthouses");
     let relays = list(&doc["relays"]);
     let width = relays.iter().map(|r| field(&r["name"]).chars().count()).max();
     for relay in relays {
@@ -475,7 +460,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         );
     }
     if relays.is_empty() {
-        page.item(Mark::Off, "no Mesh Relay in this network yet");
+        page.item(Mark::Off, "no Lighthouse in this network yet");
     }
     page.section("Computers");
     let peers = list(&doc["peers"]);
@@ -486,7 +471,7 @@ fn render_device(doc: &Value, now: i64) -> Page {
         .iter()
         .map(|p| {
             let path = match (given(&p["path"]), given(&p["relay"])) {
-                (Some(path), Some(relay)) if path == "relay" => format!("Relay {relay}"),
+                (Some(path), Some(relay)) if path == "relay" => format!("Lighthouse {relay}"),
                 (Some(path), Some(relay)) => format!("{path} {relay}"),
                 (Some(path), None) => path,
                 (None, _) => "not reached".into(),

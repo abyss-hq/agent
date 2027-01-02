@@ -211,7 +211,10 @@ impl Settings {
             settings.ca.as_ref().is_none_or(|p| !p.as_os_str().is_empty()),
             "The CA bundle path cannot be empty"
         );
-        ensure!(settings.run.edge_port != 0, "The Edge port must be in 1..=65535");
+        ensure!(
+            settings.run.edge_port != 0,
+            "The HTTPS port for domains must be in 1..=65535"
+        );
         ensure!(
             matches!(settings.log_level.as_str(), "error" | "warn" | "info" | "debug"),
             "config: invalid log_level"

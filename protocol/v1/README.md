@@ -16,20 +16,22 @@ A TypeScript project takes the files as a package: `bun add -d github:abyss-hq/a
 The machine has the bearer. Its node is assigned, changed and removed through the configuration. A machine without a
 node is idle: it keeps polling and reporting.
 
-### Relay services
+### Names of the functions
 
-The **Relay** function in the console groups two independent v1 services.
+The console names the functions in its own words, and v1 keeps its identifiers.
 The table gives the values of `role` and the keys in `by_role`.
 
-| Service | v1 role | Configuration |
+| Function | v1 role | Configuration |
 | --- | --- | --- |
-| Connect Mesh computers | `relay` | `relay` |
-| Traffic forwarding | `forwarder` | `forward` and optional `forwards` |
+| Exit node | `exit_node` | `inbound` |
+| Lighthouse | `relay` | `relay` |
+| Transit node | `forwarder` | `forward` and optional `forwards` |
+| Domains | `edge` | `edge` |
 
-A node can run either service, both, or neither. Use the existing `roles`
-array for a combination. Forwarding alone does not create a Mesh registration.
-Keep service counters separate. The same connection can pass through a
-forwarding listener and a destination.
+A node can have one function, several or none. Use the existing `roles`
+array for a combination. A Transit node alone does not create a Mesh registration.
+Keep the counters of the functions separate. The same connection can pass
+through a Transit node and a destination.
 
 ### Joining with a code
 
@@ -227,7 +229,7 @@ Otherwise it keeps the one it has. A relay or a peer is left out alone when
 - it does not fit the schema;
 - its key is no usable point, or has the top bit of its last byte set: X25519 ignores that bit, so one key would be two;
 - its key is that of the device itself, or of a relay or a peer before it;
-- it is a relay with the id, the name or the path of one before it. Relays may share an address;
+- it is a relay with the id, the name or the path of one before it. Two may share an address;
 - it is a peer with the id, the name or the address of one before it, or of the device itself. It may have the name of a
   relay.
 

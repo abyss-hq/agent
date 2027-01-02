@@ -10,8 +10,8 @@
 - [Opening a direct path](#opening-a-direct-path)
 - [Examples in bytes](#examples-in-bytes)
 
-In this document a relay is the Mesh service of a Relay node. The traffic
-forwarding service passes a connection to the configured destination without
+In this document a relay is a Lighthouse, by its name in the protocol. A
+Transit node passes a connection to the configured destination without
 joining this exchange. An entrance to a relay shares the destination's identity.
 
 What a device has to know, its relays, the keys of the others and the settings of AmneziaWG, is in the map it gets from

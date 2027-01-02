@@ -24,7 +24,7 @@ datagrams. User-level traffic accounting for Exit nodes excludes relay bytes.
 If a signed map moves this computer to another Mesh address, the daemon
 updates the running TUN and discards the old address's flow permissions.
 When a peer moves, only that peer's flows expire. An address change alone
-preserves established AmneziaWG sessions, Direct paths and Relay connections.
+preserves established AmneziaWG sessions, Direct paths and Lighthouse connections.
 Applications bound to the previous IP need to bind again. If the OS rejects
 the update the daemon reopens the tunnel with the new map.
 
@@ -49,11 +49,11 @@ PPP does not count, because an ordinary connection to a provider can use it.
 Neither does IPsec without an interface. Mesh then follows the routes, as it
 does before Linux 5.7, where the service may not bind a socket to an interface.
 
-The agent binds the IPv4 UDP socket and each Relay TCP connection to that
+The agent binds the IPv4 UDP socket and each Lighthouse TCP connection to that
 interface. It stops router port mapping and omits LAN, physical IPv6
 and mapped addresses from peer discovery. A peer may learn the public IPv4
-endpoint a Relay observed. Direct can still work through the VPN. If UDP
-cannot get through, a common Relay can carry the packets. System DNS and
+endpoint a Lighthouse observed. Direct can still work through the VPN. If UDP
+cannot get through, a common Lighthouse can carry the packets. System DNS and
 the panel client continue to use the routes of the system and the external
 VPN's firewall.
 
@@ -131,24 +131,24 @@ received the probe. The kernel supplies them in `IP_PKTINFO` or
 `IPV6_PKTINFO`. A Direct path saves that choice for subsequent traffic
 only after the peer answers both challenges.
 
-An idle peer rests on a Relay, or on nothing if there is none. Data that passes the filter keeps discovery
+An idle peer rests on a Lighthouse, or on nothing if there is none. Data that passes the filter keeps discovery
 and probes awake for 60 seconds. An eligible incoming CALL can wake a peer
 for ten seconds before the first data packet. A peer may learn the device's
 addresses if its access rules allow inbound traffic or a local program has
 sent it traffic in the last minute.
 
-The device uses the preferred Relay of each peer for WATCH. It probes three
+The device uses the preferred Lighthouse of each peer for WATCH. It probes three
 UDP ports immediately and retries unanswered ports at 100, 300 and 700 ms.
-The Relay returns each observation over the registered stream. The device
+The Lighthouse returns each observation over the registered stream. The device
 matches SEEN to the request, port and sequence. A measurement ends after
 1.5 seconds or when all three ports have answered. Another measurement
 within three seconds can use the same WATCH registration.
 
-A Relay behind a WebSocket has no UDP ports. The device prefers another one
+A Lighthouse behind a WebSocket has no UDP ports. The device prefers another one
 for WATCH if the peer shares it. Otherwise it offers what it knows without
 an observation: the addresses on its network cards, native global IPv6 and
 a UDP mapping of its router with a public IPv4 address. Two computers behind
-routers without such a mapping then stay on the Relay.
+routers without such a mapping then stay on the Lighthouse.
 
 Observations are fresh for 20 seconds from the first ping. Each port rests
 for 65 seconds after its last ping, including through reconnects. At startup
@@ -163,21 +163,21 @@ sending packets through a new translation.
 
 A fresh encrypted CALL can advertise an observed address, a temporary UDP mapping,
 the device's own port and addresses on its network cards. A lease is shared
-only when its IP matches the address the Relay saw. A device can offer native
+only when its IP matches the address the Lighthouse saw. A device can offer native
 global IPv6 addresses even if none of the watch ports responds. The device
 checks local candidates against the attached networks and rejects privileged
 ports, Mesh destinations, multicast and IPv4-embedded transition addresses.
 
-Each peer uses its best available Relay for a CALL. An answer can return
-through a different authenticated Relay. If both peers call simultaneously,
+Each peer uses its best available Lighthouse for a CALL. An answer can return
+through a different authenticated Lighthouse. If both peers call simultaneously,
 the one with the lower public key waits up to 300 ms for an answer. The
 device limits discovery to eight simultaneous attempts and reserves a packet
 budget before starting each burst. The first unanswered call or failed
 attempt with sequential allocation gets a retry after five seconds. Other
 failures normally back off for 65 seconds, three minutes and ten minutes.
 
-When an authenticated Relay probe shows that a peer with a working Direct
-path has restarted, replies move to the Relay immediately. New inbound
+When an authenticated Lighthouse probe shows that a peer with a working Direct
+path has restarted, replies move to the Lighthouse immediately. New inbound
 CALLs still have to be five seconds apart. If that limit blocks the peer
 after a second quick restart, the device can initiate discovery itself.
 During the first five seconds after startup it sends an unanswered CALL
@@ -191,25 +191,25 @@ chosen socket to answer a second, independent challenge. After three missed
 confirmation requests it tries another candidate. Replaying a reply or
 echoing the wrong send time cannot establish a direct path.
 
-### Without a common Relay
+### Without a common Lighthouse
 
 Two devices can also exchange their CALLs through the panel. It passes them
 on and keeps none. The device holds one more long-poll open for them, and a
 panel that is older answers 404 and is asked again after ten minutes.
 
-A Relay comes first. The panel gets a CALL only if no Relay is connected or
+A Lighthouse comes first. The panel gets a CALL only if no Lighthouse is connected or
 the best one has answered PEER_GONE for that peer. An answer goes back the
-way its CALL came. A device that has Relays in its map waits three seconds
-for one before it starts an attempt of its own without any, and a Relay that
+way its CALL came. A device that has Lighthouses in its map waits three seconds
+for one before it starts an attempt of its own without any, and a Lighthouse that
 connects later gets a fresh attempt at once.
 
-The panel cannot see where UDP comes from. Without a Relay a device offers
+The panel cannot see where UDP comes from. Without a Lighthouse a device offers
 its own addresses, native global IPv6 and a UDP mapping of its router with a
-public IPv4 address, as it does with a Relay behind a WebSocket. So one side
+public IPv4 address, as it does with a Lighthouse behind a WebSocket. So one side
 has to accept UDP from outside, or both are in the same network. A server
 does only with the public address on its own card and the UDP port of the
 agent open in the firewall. Clouds often have neither. Two routers
-that forward nothing, or a network that blocks UDP, still need a Relay. The
+that forward nothing, or a network that blocks UDP, still need a Lighthouse. The
 panel never carries packets.
 
 While a direct path can still open, the device keeps up to 16 encrypted
@@ -233,12 +233,12 @@ have failed.
 The RTT estimator gives a new sample one eighth of the weight. The routing
 estimate caps an isolated spike at twice the previous estimate and accepts
 a second consecutive spike in full. The score adds twice the RTT variation,
-500 ms times the loss fraction over the last 20 probes and 20 ms for a Relay.
+500 ms times the loss fraction over the last 20 probes and 20 ms for a Lighthouse.
 Routing starts on a provisional path. The first normal comparison runs
 after 1.5 seconds or as soon as a direct path is confirmed. The first ten
 seconds allow immediate improvements. Later a better route must stay ahead
 for five seconds and the current one must have been in use for ten seconds.
-A move from a Relay to direct needs any improvement. Other moves need a
+A move from a Lighthouse to direct needs any improvement. Other moves need a
 gain of more than both 20 ms and 15 percent of the current score.
 
 The active route gets a probe roughly once a second and healthy backups
@@ -248,7 +248,7 @@ probes with four seconds of silence, or a PEER_GONE mark the route down.
 A backup with an old reply gets up to one second to confirm. Down paths
 get probes every two seconds, or every second when all paths have failed.
 On a network change the device drops learned endpoints and mappings and
-repeats WATCH for active peers without closing healthy Relay lanes or
+repeats WATCH for active peers without closing healthy Lighthouse lanes or
 restarting the TUN.
 
 Authenticated probes also carry the age of the last AWG receive. A path
@@ -265,37 +265,36 @@ The penalty halves after five minutes without another failure. Learned
 direct paths are given two initial exceptions for changes of network.
 An immediate failover can still use a recovering backup.
 
-## Relay connections
+## Lighthouse connections
 
-The **Relay** function offers two independent services. In the v1 agent
-configuration `relay` connects Mesh computers and `forwarder` runs traffic
-forwarding. A computer registers only with the Mesh services in its signed
+A Lighthouse is `relay` in the v1 agent configuration, a Transit node is
+`forwarder`. A computer registers only with the Lighthouses in its signed
 map. Each has a stable path number, its own identity and up to 64 extra
-TCP entrances. A forwarding listener can lead to another server's Mesh
-service, an Exit node or their shared port. Registering two different Mesh
-services does not establish a route between them.
+TCP entrances. An entrance of a Transit node can lead to a Lighthouse on
+another server, an Exit node or their shared port. Registering with two
+different Lighthouses does not establish a route between them.
 
 For example, a laptop reaches A and B while a desktop reaches B alone.
 The laptop may try A first. A PEER_GONE from that registration lets it
 retry its most recent encrypted handshake initiation on B without waiting
 for WireGuard's next retry. The same applies if the queue closes or cannot
 accept the initiation. An alternate lane can become ready later. Each
-eligible Relay path gets at most one attempt for that initiation. The
+eligible Lighthouse path gets at most one attempt for that initiation. The
 device discards it after five seconds, when the handshake is answered
 or when the relevant keys, paths or addresses change. Application data
 stays in the WireGuard queue. A blocked path remains blocked.
 
-Each signed Relay path has one queue limited to 1,024 frames and 1 MiB of
+Each signed Lighthouse path has one queue limited to 1,024 frames and 1 MiB of
 encoded data. The writer batches complete frames into writes of up to 16 KiB
 without waiting for another packet. A full queue drops the arriving frame.
 A peer that still uses an old session can trigger a new handshake after 100 ms.
-Before a route has been chosen, the device uses the Relay that carried the hint.
+Before a route has been chosen, the device uses the Lighthouse that carried the hint.
 
-The device first tries the Relay's primary address and then its extra
+The device first tries the Lighthouse's primary address and then its extra
 entrances in map order. After writing to a silent
 path it sends two PINGs. It waits at least one second for each answer, or
 twice the slowest recent RTT. If both fail, it opens another stream to the
-same Relay using the next entrance. While registering that stream it holds
+same Lighthouse using the next entrance. While registering that stream it holds
 outbound traffic in the bounded queue and continues reading the old stream.
 Only an authenticated WELCOME moves the queue. A CLOSE from the old stream
 during the new handshake does not cancel the registration. The old stream
@@ -316,13 +315,13 @@ remain and the acknowledged byte count advances, the device defers a switch.
 When no live path remains, active peers can interrupt the retry delay once
 every ten seconds. Idle peers leave the normal backoff in place.
 
-Changing one Relay leaves the others connected. A renamed Relay or new WATCH
+Changing one Lighthouse leaves the others connected. A renamed Lighthouse or new WATCH
 ports keep the existing connection. Changing its credentials or entrances
-restarts that lane. Removing the Relay cancels any pending dial.
+restarts that lane. Removing the Lighthouse cancels any pending dial.
 
 The local Unix socket serves GET `/v1/status`. The device report includes
 map source and validity, panel status, overlay addresses, selected routes,
-RTT, router observations, tunnel byte counters and Relay entrance indices.
+RTT, router observations, tunnel byte counters and Lighthouse entrance indices.
 Index zero denotes the primary address. Positive indices identify additional
 entrances in signed map order. Only a connected lane has a confirmed entrance.
 A registration by itself does not establish reachability of any peer.
@@ -339,7 +338,7 @@ and the number of tracked flows.
 
 ## Router mappings
 
-After the first authenticated Relay registration, or once the panel carries its
+After the first authenticated Lighthouse registration, or once the panel carries its
 CALLs, the computer asks its private,
 directly connected IPv4 gateway to forward only the Mesh socket's UDP port.
 Later registrations trigger a lease check in case the router has restarted.
@@ -385,7 +384,7 @@ network change. These tests do not require a router or a live VPN account.
 
 The Linux discovery checks below also simulate a mapped random-port router,
 check reply addresses on a host with multiple IPv4 and IPv6 addresses and
-verify that the agent can use IPv6 when the IPv4 Relay does not see UDP.
+verify that the agent can use IPv6 when the IPv4 Lighthouse does not see UDP.
 The isolated namespace has no physical uplink.
 
 ```sh
@@ -404,7 +403,7 @@ unshare -n sh -ec 'ip link set lo up
   cargo test --locked --offline -p abyss-device --test discovery -- --include-ignored'
 ```
 
-Two devices without any Relay need two addresses that a router could have.
+Two devices without any Lighthouse need two addresses that a router could have.
 The test takes their CALLs from one to the other, as the panel does.
 
 ```sh
@@ -418,12 +417,12 @@ unshare -n sh -ec 'ip link set lo up
 On a Linux host with the TUN driver and permission to create a network
 namespace, run the kernel TUN tests. One verifies UDP round trips and interface
 removal. The other sends traffic through TUN, the native REALITY client and
-a Relay. A signed update makes the direct entrance unreachable. The same
-application socket must still reach the peer through the native Relay forwarding service.
+a Lighthouse. A signed update makes the direct entrance unreachable. The same
+application socket must still reach the peer through the native Transit node.
 Another signed update moves the local Mesh IP. The test checks that the
-kernel interface index and Relay connection stay unchanged and the first
+kernel interface index and Lighthouse connection stay unchanged and the first
 packet from the new address reaches the peer.
-The test finally removes the peer while the Relay stays connected.
+The test finally removes the peer while the Lighthouse stays connected.
 
 ```sh
 cargo test --locked -p abyss-core -p abyssd --no-run

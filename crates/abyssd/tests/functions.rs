@@ -59,6 +59,34 @@ fn the_owner_determines_defaults_and_a_bad_permissions_file_fails_closed() -> Re
     Ok(())
 }
 
+/// The panel and the scripts of administrators still give out the older words.
+#[test]
+fn a_function_goes_by_its_name_and_by_the_older_words() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("agent");
+    let state = StateDir::open(&path)?;
+    personal(&state)?;
+    for (words, roles) in [
+        (&["lighthouse", "relay-mesh"][..], &["relay"][..]),
+        (&["transit", "transit-node", "forwarding", "forwarder"], &["forwarder"]),
+        (&["domains", "edge"], &["edge"]),
+        (&["relay"], &["relay", "forwarder"]),
+    ] {
+        for word in words {
+            for (action, left) in [("allow", roles), ("deny", &[])] {
+                let output = Command::new(env!("CARGO_BIN_EXE_abyssd"))
+                    .arg("--state-dir")
+                    .arg(&path)
+                    .args(["functions", action, word])
+                    .output()?;
+                assert!(output.status.success(), "{action} {word}");
+                assert_eq!(Local::change(&state, None)?.0.roles(), left, "{action} {word}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn every_combination_keeps_only_the_permitted_data_and_a_valid_wire_shape() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -71,9 +99,9 @@ fn every_combination_keeps_only_the_permitted_data_and_a_valid_wire_shape() -> R
     doc["mesh_device"] = doc["node"]["id"].clone();
     let functions = [
         Function::ExitNode,
-        Function::RelayMesh,
-        Function::Forwarding,
-        Function::Edge,
+        Function::Lighthouse,
+        Function::Transit,
+        Function::Domains,
     ];
     for mask in 0..16 {
         Local::change(

@@ -61,7 +61,7 @@ const LONG: Examples = &[
     (
         "Set up",
         &[
-            ("functions allow relay-mesh", "allow Mesh Relay locally"),
+            ("functions allow lighthouse", "allow Lighthouse locally"),
             ("functions deny exit-node", "block Exit node locally"),
             ("upgrade", "update the installed agent and restart its service"),
             ("unit --device", "the service of a personal device"),
@@ -206,7 +206,7 @@ pub enum Command {
         /// Listener IP address, defaults to 127.0.0.1
         #[arg(long)]
         listen: Option<IpAddr>,
-        /// HTTPS port for Edge, defaults to 443
+        /// HTTPS port for the domains of the network, defaults to 443
         #[arg(long, value_parser=clap::value_parser!(u16).range(1..))]
         edge_port: Option<u16>,
         /// Permit private destinations on a loopback-only test listener
@@ -706,9 +706,9 @@ pub fn functions(state: &StateDir, action: Option<&crate::functions::Change>) ->
     let mut page = Page::new(Mark::Good, if personal { "Personal device" } else { "Network device" });
     for (role, label) in [
         ("exit_node", "Exit node"),
-        ("relay", "Relay Mesh"),
-        ("forwarder", "Forwarding"),
-        ("edge", "Edge"),
+        ("relay", "Lighthouse"),
+        ("forwarder", "Transit node"),
+        ("edge", "Domains"),
     ] {
         page.row(
             label,

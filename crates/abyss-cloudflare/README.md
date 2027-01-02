@@ -1,31 +1,32 @@
-# Abyss Edge and Relay on Cloudflare Workers
+# Abyss domains and Lighthouse on Cloudflare Workers
 
-`abyss-cloudflare` serves two roles of the agent without a server. An **edge**
-answers HTTPS subscription links on Cloudflare custom domains. A **relay** passes
-on what the computers of a private network say to each other. The Worker is a
+`abyss-cloudflare` serves two functions of the agent without a server. With the
+function **Domains** (role `edge`) it answers HTTPS subscription links on
+Cloudflare custom domains. As a **Lighthouse** (role `relay`) it passes on what
+the computers of a private network say to each other. The Worker is a
 machine of its own with a [Node API v1](../../protocol/v1/README.md) bearer, and
 can have either role or both. Cloudflare handles TLS.
 
-## Edge
+## Domains
 
 For each valid `GET` or `HEAD` under `/s/`, the Worker reads `GET /config` from the
-panel. Only an Edge assignment in state `active` or `draining` may serve a
+panel. Only an assignment of the role `edge` in state `active` or `draining` may serve a
 host in `edge.hosts`. For an allowed host it sends an authenticated `POST /links`
 to the panel. The path travels in the JSON body without the query string.
 The Worker uses `CF-Connecting-IP` for the client address, drops credentials
 and proxy headers, and marks the response `private, no-store`.
 
 A valid link takes two panel requests. Changes to the assignment take effect
-on the next request. The Edge keeps no copy of the snapshot or subscription.
+on the next request. The Worker keeps no copy of the snapshot or subscription.
 Panel errors and redirects fail closed with HTTP 503. On a panel HTTP 429,
 the current Worker isolate honors `Retry-After` for up to five minutes.
 Each subrequest has a 10-second deadline. The limits are 1 MiB for the
 snapshot, 17 MiB for the link answer JSON and 8 MiB for the UTF-8 subscription.
 
-## Relay
+## Lighthouse
 
-The Worker supports the Mesh service of Relay over WebSocket. Traffic
-forwarding to another node requires a server running the native agent.
+The Worker is a Lighthouse over WebSocket. A Transit node needs a server
+running the native agent.
 
 Devices open a WebSocket at `wss://<host>/<uuid>`, as [wire.md](../../docs/wire.md#frames)
 describes. Everything else at this path is a 404. The relay needs the transport
@@ -109,7 +110,7 @@ Cloudflare account, live subscription or real machine credential.
    ```
 
 4. Once the first scheduled report advertises `edge` and `relay`, assign a role
-   in the panel. An Edge gets the same hostnames as the routes, a Relay the
+   in the panel. The role `edge` gets the same hostnames as the routes, a Lighthouse the
    transport `ws` at one of them. Verify a link with a subscription client
    and the relay with `abyss status` on a computer. Adding a domain requires both
    the Cloudflare route and the panel assignment. Run `npx wrangler deploy` to

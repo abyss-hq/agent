@@ -68,9 +68,9 @@ without a restart. [Settings](install.md#settings-and-state) has the file of the
 | `abyss-panel` | Registration, authenticated HTTP requests, session state and subscription forwarding |
 | `abyss-core` | Private state files, destination address policy, the network card of the agent's own connections on Windows and Linux TCP diagnostics |
 | `abyss-proxy` | Native VLESS, REALITY, Vision, XUDP, XHTTP over HTTP/2, gRPC, WebSocket, Hysteria 2, egress and per-device usage |
-| `abyss-node` | Relay traffic forwarding over TCP/UDP, Edge and ACME |
-| `abyss-relay` | Relay and WATCH. Built for WebAssembly too, there without UDP |
-| [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Edge and Relay on Cloudflare Workers |
+| `abyss-node` | Transit node over TCP/UDP, domains and ACME |
+| `abyss-relay` | Lighthouse and WATCH. Built for WebAssembly too, there without UDP |
+| [`abyss-cloudflare`](../crates/abyss-cloudflare/README.md) | Domains and Lighthouse on Cloudflare Workers |
 | `abyss-wire` | Mesh messages, Noise registration, framed streams and the VLESS request without a flow |
 | `abyss-mesh`, `abyss-device` | ACLs, peer paths, AmneziaWG and device runtime |
 | `abyss-monitor` | How busy the machine is, for the reports: processors, memory, disk and network |
@@ -115,7 +115,7 @@ The protocol between computers and relays is in [wire.md](wire.md).
   an active computer's Mesh address without replacing its interface.
   Direct paths support IPv6 endpoints, prediction for regular NAT port
   increments and [IPv4 port mappings](mesh.md#router-mappings).
-  Each Relay has one active lane.
+  Each Lighthouse has one active lane.
 - Exit nodes enforce site rules using requested names, HTTP Host and TLS or
   QUIC SNI. Names discovered for IP destinations only affect admission.
   HTTP names come from complete HTTP/1 request heads of up to 8 KiB.
@@ -126,7 +126,7 @@ The protocol between computers and relays is in [wire.md](wire.md).
 - Each listener is reconciled independently. Unchanged profiles keep their
   sessions during a neighboring port change. A failed bind is retried and
   readiness is reported per entrance. The shared TCP port also supports
-  Edge alongside Relay traffic forwarding. On that port the primary REALITY
+  domains alongside a Transit node. On that port the primary REALITY
   listener can serve more profiles: the first byte tells Vision from HTTP/2,
   and an HTTP/2 connection belongs to the profile of its first request that
   has one. Strangers reach the REALITY target before either is looked at.
@@ -135,9 +135,9 @@ The protocol between computers and relays is in [wire.md](wire.md).
   An agent that is told to stop has two seconds to send them. Its last report
   has `stopping`, also without traffic or while a listener is retried.
 - Hysteria 2 accepts NAT port changes on the same entrance. Direct clients
-  can move between unlisted addresses. Each Relay forwarding address has
+  can move between unlisted addresses. Each address of a Transit node has
   a separate QUIC endpoint, so switching entrances requires a fresh login.
-- Relay selection uses PING, measured RTT, WireGuard activity and timeouts.
+- The choice of a Lighthouse uses PING, measured RTT, WireGuard activity and timeouts.
   On Linux the agent also checks `TCP_INFO` for outbound progress on a busy
-  Relay connection. It uses the ordinary probe timers on other systems and
+  Lighthouse connection. It uses the ordinary probe timers on other systems and
   when the kernel counters are unavailable.

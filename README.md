@@ -6,26 +6,25 @@ A Linux device can also serve VPN clients, relay traffic or open subscription li
 ## Overview
 
 This repository contains the agent of [Abyss](https://github.com/abyss-hq), the program `abyss`.
-On a Linux server, an administrator can enable any combination of three functions.
+On a Linux server, an administrator can enable any combination of four functions.
 
 * **Exit node** accepts VLESS + REALITY and Hysteria 2 connections from ordinary
   clients such as Xray and sing-box. It sends their traffic to the internet.
   Behind an HTTPS server it can take VLESS over WebSocket.
-* **Relay** has two independent services. **Connect Mesh computers** helps computers
-  find a direct UDP path and carries their encrypted packets when they need it.
-  Without one the panel can introduce two computers if one of them accepts UDP
-  from outside.
-  **Traffic forwarding** accepts connections for a selected Exit node or another
-  Relay's Mesh service in the same network. Enable either service or both.
-* **Edge** serves subscription links over HTTPS on the network owner's domains.
+* **Lighthouse** helps Mesh computers find a direct UDP path and carries their
+  encrypted packets when there is none. Without one the panel can introduce two
+  computers if one of them accepts UDP from outside.
+* **Transit node** accepts connections and passes them to an Exit node or a
+  Lighthouse on another server of the same network.
+* **Domains** serves subscription links over HTTPS on the network owner's domains.
 
-Exit node and the Mesh service can share one REALITY listener. For example, a
-Relay can serve Mesh on TCP 443 and forward TCP 8443 to a second server's
-REALITY listener. A UDP forwarding path can lead to a Hysteria 2 inbound.
-[Node API v1](protocol/v1/README.md) keeps the service identifiers `relay` and
-`forwarder` for compatibility.
+Exit node and Lighthouse can share one REALITY listener. For example, a server
+can be a Lighthouse on TCP 443 and a Transit node on TCP 8443 that leads to a
+second server's REALITY listener. A UDP path can lead to a Hysteria 2 inbound.
+[Node API v1](protocol/v1/README.md) keeps the identifiers `relay`, `forwarder`
+and `edge` for compatibility.
 
-A device can have a Mesh address with all three functions off. In a network
+A device can have a Mesh address with all of these functions off. In a network
 with Mesh enabled a Linux device can also use its own Mesh address while
 serving traffic. Access rules determine which peers can reach it. A personal
 device can send its internet traffic through an exit node with a
@@ -35,7 +34,7 @@ On Android the [Abyss app](https://github.com/abyss-hq/app/tree/main/android) em
 the personal agent. [One Android VPN](docs/android.md) carries Mesh and an optional
 internet exit. The app runs without root and updates the agent with the APK.
 
-On servers and desktops the agent is one Rust binary. Edge and the Mesh service of Relay can also run as a
+On servers and desktops the agent is one Rust binary. Domains and Lighthouse can also run as a
 [Cloudflare Worker](crates/abyss-cloudflare/README.md), without a server.
 The panel lives in a separate repository. The [node API](protocol/v1/README.md)
 describes how the agent and panel communicate.
@@ -76,13 +75,13 @@ abyss upgrade
 ```
 
 An administrator selects functions in the panel. Local permissions take
-precedence. On Linux, to let an administrator assign just the Mesh service
-of Relay to a new personal device, then withdraw that permission, use
+precedence. On Linux, to let an administrator make a new personal device a
+Lighthouse, then withdraw that permission, use
 
 ```sh
-sudo abyss functions allow relay-mesh
+sudo abyss functions allow lighthouse
 sudo abyss functions
-sudo abyss functions deny relay-mesh
+sudo abyss functions deny lighthouse
 ```
 
 See [installation and local permissions](docs/install.md#local-permissions)

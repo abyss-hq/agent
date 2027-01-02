@@ -150,12 +150,12 @@ By default, the network's devices allow all server functions. Personal devices d
 
 ```sh
 sudo abyss functions
-sudo abyss functions allow relay-mesh forwarding
+sudo abyss functions allow lighthouse transit
 sudo abyss functions deny exit-node
 sudo abyss functions deny all
 ```
 
-Use `relay` to control both Relay services together, `relay-mesh` for the Mesh service alone and `forwarding` for its entrance. Other choices are `edge`, `exit-node` and `all`. The alias `abyss roles` accepts the same arguments. Permissions are local to the agent. A denial stops the function even while the panel is unavailable. The panel can keep the assignment. Re-enabling a function waits for fresh settings from the panel.
+The functions are `exit-node`, `lighthouse`, `transit` and `domains`, and `all` stands for every one of them. The older words still work: `relay-mesh` is `lighthouse`, `forwarding` is `transit`, `edge` is `domains`, and `relay` is `lighthouse` and `transit` together. Agents before this change know only the older words. The alias `abyss roles` accepts the same arguments. Permissions are local to the agent. A denial stops the function even while the panel is unavailable. The panel can keep the assignment. Re-enabling a function waits for fresh settings from the panel.
 
 Only use a trusted device as an Exit node. Anyone with root access on it can read the credentials the function needs to serve its clients. A personal device leaves with its owner.
 

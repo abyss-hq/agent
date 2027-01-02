@@ -55,7 +55,7 @@ impl Manager {
                 tls.replace_hosts(&names, &chain, &key)?;
             }
         } else {
-            let panel = self.panel.clone().context("Edge requires enrollment")?;
+            let panel = self.panel.clone().context("domains require enrollment")?;
             let credentials = self.credentials()?;
             let tls = if let Some(directory) = &self.opts.acme_directory {
                 EdgeService::acme(

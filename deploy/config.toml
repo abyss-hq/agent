@@ -16,7 +16,7 @@ edge_port = 443
 # error, warn, info or debug
 log_level = "info"
 
-# The CA for certificates of Edge and Hysteria 2. Without it Let's Encrypt.
+# The CA for certificates of domains and Hysteria 2. Without it Let's Encrypt.
 #acme_directory = "https://ca.example.org/directory"
 
 # Let clients reach private addresses behind this machine. Not on a public server.
