@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "abyss-cloudflare"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-protocol",
  "abyss-proxy",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-win",
  "futures-util",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-device"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-mesh",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-ipc"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-win",
  "anyhow",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-jni"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-device",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-mesh"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-wire",
  "anyhow",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-monitor"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-protocol",
  "abyss-win",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-node"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-panel",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-panel"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-protocol",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-portmap"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "core-foundation",
@@ -207,7 +207,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-protocol"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -223,7 +223,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-proxy"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-node",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-relay"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-protocol",
  "abyss-wire",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-win"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "tempfile",
  "tokio",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "abyss-wire"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "blake2 0.10.6",
  "chacha20 0.9.1",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "abyssd"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "abyss-core",
  "abyss-device",
@@ -6138,7 +6138,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.0](https://github.com/abyss-hq/agent/compare/v0.9.0...v0.10.0) (2027-01-02)
+
+
+### Features
+
+* **cli:** give an exposed program a certificate with --https ([e96a011](https://github.com/abyss-hq/agent/commit/e96a011264a526964dc5ceb6f7e7114e270f06ac))
+* **cli:** open a local program to the Mesh with abyss expose ([46db0ac](https://github.com/abyss-hq/agent/commit/46db0ac2dd1eaf207cb85f4cfb534069efb0abcc))
+* **mesh:** reach devices by their names ([4728ca0](https://github.com/abyss-hq/agent/commit/4728ca08eea1c6c67eca6c20140f78c5fa37c667))
+
+
+### Bug Fixes
+
+* **mesh:** confirm peer reachability while the network map is visible ([5edceb0](https://github.com/abyss-hq/agent/commit/5edceb0e54e59d82c4221acb7e7e9b8a878425b3))
+
 ## [0.9.0](https://github.com/abyss-hq/agent/compare/v0.8.0...v0.9.0) (2027-01-02)
 
 
