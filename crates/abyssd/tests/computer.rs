@@ -325,14 +325,16 @@ impl Panel {
     async fn receive(&self, line: &str) -> Result<(TcpStream, String)> {
         loop {
             let (mut conn, _) = self.listener.accept().await?;
-            let mut header = Vec::new();
-            while !header.ends_with(b"\r\n\r\n") {
-                header.push(conn.read_u8().await?);
-                assert!(header.len() < 16384);
-            }
-            let header = String::from_utf8(header)?;
-            // A running tunnel asks for calls. This panel is an older one.
-            if !line.contains("/devices/calls") && header.starts_with("GET /api/node/v1/devices/calls ") {
+            // A device that stops or is removed drops the report it was about to send.
+            let Some(header) = Self::header(&mut conn).await? else {
+                continue;
+            };
+            // A running tunnel asks for calls, and every device says what it is. This panel is an older one.
+            let newer = ["GET /api/node/v1/devices/calls ", "POST /api/node/v1/devices/report "];
+            if newer
+                .iter()
+                .any(|call| !line.starts_with(call) && header.starts_with(call))
+            {
                 conn.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .await?;
                 continue;
@@ -342,11 +344,30 @@ impl Panel {
         }
     }
 
-    /// Nobody has connected since the last request.
+    /// None when the other side has closed the connection before it was done.
+    async fn header(conn: &mut TcpStream) -> Result<Option<String>> {
+        let mut header = Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {
+            match conn.read_u8().await {
+                Ok(byte) => header.push(byte),
+                Err(_) => return Ok(None),
+            }
+            assert!(header.len() < 16384);
+        }
+        Ok(Some(String::from_utf8(header)?))
+    }
+
+    /// Nobody has asked for anything since the last request. What the device says of itself when it starts may
+    /// still wait here: nobody has looked at it.
     async fn is_left_alone(&self) -> bool {
-        timeout(Duration::from_millis(100), self.listener.accept())
-            .await
-            .is_err()
+        while let Ok(Ok((mut conn, _))) = timeout(Duration::from_millis(100), self.listener.accept()).await {
+            match Self::header(&mut conn).await {
+                Ok(None) => {}
+                Ok(Some(header)) if header.starts_with("POST /api/node/v1/devices/report ") => {}
+                _ => return false,
+            }
+        }
+        true
     }
 
     fn gone(&self, issued: u64) -> Result<Vec<u8>> {

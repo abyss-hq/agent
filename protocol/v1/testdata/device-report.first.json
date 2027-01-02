@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "boot_id": "5f0c1c1e-8a53-4c1b-9d0e-3b6a4b1f7a10",
+  "seq": 1,
+  "from": 1798869990,
+  "to": 1798869990,
+  "host": {
+    "os": "Alpine Linux",
+    "arch": "arm64"
+  },
+  "peers": []
+}

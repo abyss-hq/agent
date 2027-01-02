@@ -289,6 +289,26 @@
         }
       }
     },
+    "/devices/report": {
+      "post": {
+        "operationId": "postDeviceReport",
+        "summary": "What a device is, and its traffic with the others",
+        "description": "For the panel to show. The bytes are deltas: after a lost answer the agent sends the very same report again, and the backend takes each `seq` once. A panel that does not know this yet answers `404`: the agent goes on without it and asks again later.",
+        "security": [{ "deviceBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "device.schema.json#/$defs/DeviceReport" } } }
+        },
+        "responses": {
+          "204": { "description": "Applied, or it was before. Also for a device that was removed, whose report changes nothing." },
+          "400": { "description": "Malformed request." },
+          "401": { "description": "The bearer is void." },
+          "413": { "description": "Body exceeds 256 KiB." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "5XX": { "$ref": "#/components/responses/ServerError" }
+        }
+      }
+    },
     "/devices/calls": {
       "post": {
         "operationId": "postDeviceCall",

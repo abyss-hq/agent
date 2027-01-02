@@ -330,6 +330,7 @@ dependencies = [
  "abyss-proxy",
  "abyss-relay",
  "abyss-win",
+ "android_system_properties",
  "anstream",
  "anyhow",
  "base64 0.22.1",

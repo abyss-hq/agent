@@ -20,6 +20,7 @@ fn round_trip(name: &str, input: &[u8]) -> Result<Vec<u8>, Error> {
         "device-call-request" => DeviceCallRequest::decode(input)?.encode(),
         "device-challenge-request" => DeviceChallengeRequest::decode(input)?.encode(),
         "device-calls" => DeviceCalls::decode(input)?.encode(),
+        "device-report" => DeviceReport::decode(input)?.encode(),
         "link-request" => LinkRequest::decode(input)?.encode(),
         "link-answer" => LinkAnswer::decode(input)?.encode(),
         "map" => DeviceMap::decode(input)?.encode(),

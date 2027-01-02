@@ -212,6 +212,11 @@ Use the same form encoding, grant and polling rules as for machines.
 - `GET /devices/map?after=…&version=…` waits like `/config`. The answer is `{v, revision, map, signature}`. `map` is a
   **text** with JSON in it; the signature is over the bytes of `abyss-map-v1`, a line feed and that text. Check it before
   you read the text, and store the text as it came.
+- `POST /devices/report` says what the device is (`host`: its kind, system and model) and how many bytes it exchanged with
+  each of the others since the last report (`peers`). The body is at most 256 KiB, and the answer `204`. The bytes are
+  deltas, so send a report whose answer was lost again as it was: `(boot_id, seq)` is taken once. The bearer says whose
+  report it is. Both ends may count the same bytes, so never add up what two devices say of each other. An older panel
+  has a `404` for it.
 - `POST /devices/stopping`, without a body: the agent was told to end. It is sent once and never repeated, and any answer will do:
   an older panel has a `404` for it. The device counts as stopped until it asks for its map again.
 

@@ -12,7 +12,8 @@ use std::{
 };
 
 use abyss_protocol::{
-    DeviceCallRequest, DeviceCalls, DeviceChallengeRequest, DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot,
+    DeviceCallRequest, DeviceCalls, DeviceChallengeRequest, DeviceMapAnswer, DeviceReport, LinkAnswer, LinkRequest,
+    Report, Snapshot,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Certificate, RequestBuilder, StatusCode, Url, header};
@@ -460,6 +461,13 @@ impl Client {
             None => client.delete(url),
         };
         let req = req.bearer_auth(bearer).timeout(CHALLENGE_TIMEOUT);
+        self.send(req, Expected::Report, 0).await.map(drop)
+    }
+
+    /// What the device is and what it exchanged. Like those of a machine these
+    /// are deltas: repeat the same report until the panel has answered.
+    pub async fn device_report(&self, bearer: &str, report: &DeviceReport) -> Result<(), Error> {
+        let req = self.post("devices/report", report.encode()?).bearer_auth(bearer);
         self.send(req, Expected::Report, 0).await.map(drop)
     }
 

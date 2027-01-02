@@ -153,6 +153,7 @@ document!(DeviceEnrolled, "device", "DeviceEnrolled");
 document!(DeviceCallRequest, "device", "DeviceCallRequest");
 document!(DeviceChallengeRequest, "device", "DeviceChallengeRequest");
 document!(DeviceCalls, "device", "DeviceCalls");
+document!(DeviceReport, "device", "DeviceReport");
 document!(DeviceMapAnswer, "map", "DeviceMapAnswer");
 document!(DeviceMap, "map", "DeviceMap");
 document!(DeviceGone, "map", "DeviceGone");

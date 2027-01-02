@@ -183,7 +183,8 @@ async fn serve(
     path: Option<&Path>,
     stop: impl Future<Output = ()>,
 ) -> Result<()> {
-    let status = RuntimeStatus::new(settings.log_level.clone());
+    let mut status = RuntimeStatus::new(settings.log_level.clone());
+    status.discreet = settings.monitor == Some(false);
     let exposed = expose::Exposed::load(&state).unwrap_or_else(|err| {
         eprintln!("No program is exposed: {err:#}");
         expose::Exposed::empty(&state)
