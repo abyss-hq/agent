@@ -1,6 +1,7 @@
 //! Programs that listen on this computer alone, open to the Mesh. Only its
 //! administrator can expose one. The panel decides who may open the port, as
 //! for any other, and never learns what is behind it.
+mod certificate;
 mod http;
 mod stack;
 
@@ -8,6 +9,7 @@ use crate::names::Names;
 use abyss_core::StateDir;
 pub use abyss_ipc::{ExposeChange, ExposeKind, ExposedService as Service};
 use anyhow::{Context, Result, ensure};
+pub use certificate::Issuer;
 use serde::{Deserialize, Serialize};
 pub(crate) use stack::{Front, Intercept, allowed};
 use std::{io, net::Ipv4Addr, sync::Arc, time::Duration};
@@ -15,11 +17,13 @@ use tokio::{
     io::{AsyncRead, AsyncWrite, copy_bidirectional},
     net::TcpStream,
     sync::watch,
-    time::sleep,
+    time::{sleep, timeout},
 };
+use tokio_rustls::{TlsAcceptor, rustls::ServerConfig};
 
 const FILE: &str = "expose.json";
 const MAX_SERVICES: usize = 64;
+const HANDSHAKE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Config {
@@ -38,6 +42,9 @@ impl Config {
 pub struct Exposed {
     state: StateDir,
     config: watch::Sender<Arc<Config>>,
+    issuer: watch::Sender<Option<Issuer>>,
+    certificate: watch::Sender<certificate::State>,
+    directory: Arc<str>,
 }
 
 impl Exposed {
@@ -47,8 +54,8 @@ impl Exposed {
             None => Config::default(),
         };
         Ok(Self {
-            state: state.clone(),
             config: watch::Sender::new(Arc::new(config)),
+            ..Self::empty(state)
         })
     }
 
@@ -57,7 +64,28 @@ impl Exposed {
         Self {
             state: state.clone(),
             config: watch::Sender::default(),
+            issuer: watch::Sender::default(),
+            certificate: watch::Sender::default(),
+            directory: "".into(),
         }
+    }
+
+    /// Another CA than Let's Encrypt.
+    pub fn with_directory(mut self, directory: &str) -> Self {
+        self.directory = directory.into();
+        self
+    }
+
+    /// Who can prove the name of this device. Without one `https` has no
+    /// certificate, and answers nobody.
+    pub fn set_issuer(&self, issuer: Issuer) {
+        self.issuer.send_replace(Some(issuer));
+    }
+
+    /// Until when the certificate is good, and why there is no newer one.
+    pub fn certificate(&self) -> (Option<u64>, Option<&'static str>) {
+        let state = self.certificate.borrow();
+        (state.until, state.problem)
     }
 
     pub fn services(&self) -> Vec<Service> {
@@ -97,6 +125,8 @@ pub struct Visit {
     pub peer: Ipv4Addr,
     pub own: Ipv4Addr,
     pub names: Arc<Names>,
+    /// For the services that need it.
+    pub tls: Option<Arc<ServerConfig>>,
 }
 
 /// One connection to an exposed port, until either side ends it.
@@ -106,7 +136,16 @@ pub async fn connection(
     visit: Visit,
 ) {
     match service.kind {
-        ExposeKind::Http => http::serve(stream, service.target, visit).await,
+        ExposeKind::Http => http::serve(stream, service.target, visit, "http").await,
+        ExposeKind::Https => {
+            let Some(tls) = visit.tls.clone() else {
+                // As below. The next attempt may find a certificate.
+                return sleep(Duration::from_millis(100)).await;
+            };
+            if let Ok(Ok(stream)) = timeout(HANDSHAKE, TlsAcceptor::from(tls).accept(stream)).await {
+                http::serve(stream, service.target, visit, "https").await;
+            }
+        }
         ExposeKind::Tcp => match dial(service.target).await {
             Ok(mut target) => {
                 let _ = target.set_nodelay(true);

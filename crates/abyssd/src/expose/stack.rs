@@ -2,7 +2,7 @@
 //! the kernel sees them. A port can so be exposed while another program has
 //! it on all addresses, as an Exit node has 443. The packets have passed the
 //! port rules already, and the answers pass them like any other.
-use super::{Config, Service, Visit, connection};
+use super::{Config, Service, Visit, certificate, connection};
 use crate::names::Names;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
@@ -130,7 +130,14 @@ impl Front {
                 }
             }
         };
-        let (open, known, limit) = (ports.subscribe(), names.clone(), connections.clone());
+        let secrets = exposed.certificate.subscribe();
+        let certify = certificate::keep(exposed.clone(), names.clone());
+        let known = Known {
+            names: names.clone(),
+            certificate: secrets,
+        };
+        let here = known.clone();
+        let (open, limit) = (ports.subscribe(), connections.clone());
         let accept = async move {
             let mut flows = JoinSet::new();
             loop {
@@ -140,7 +147,7 @@ impl Front {
                         let Some((stream, from, to)) = flow else { return };
                         let found: Option<Open> = open.borrow().get(&to.port()).cloned();
                         // Dropping the stream closes the connection at once.
-                        if let (Some(open), Some(visit)) = (found, visit(from, to, &known))
+                        if let (Some(open), Some(visit)) = (found, known.visit(from, to))
                             && let Ok(permit) = limit.clone().try_acquire_owned()
                         {
                             flows.spawn(async move {
@@ -180,7 +187,7 @@ impl Front {
                     if !local.contains_key(&at)
                         && let Ok(listener) = TcpListener::bind(at).await
                     {
-                        let task = listen(listener, open.clone(), names.clone(), connections.clone());
+                        let task = listen(listener, open.clone(), here.clone(), connections.clone());
                         local.insert(at, (service, tokio::spawn(task)));
                     }
                 }
@@ -198,25 +205,36 @@ impl Front {
                 _ = runner => {}
                 () = accept => {}
                 () = control => {}
+                () = certify => {}
             }
         });
         Ok(Self { _tasks: tasks })
     }
 }
 
-fn visit(from: SocketAddr, to: SocketAddr, names: &watch::Receiver<Arc<Names>>) -> Option<Visit> {
-    let (IpAddr::V4(peer), IpAddr::V4(own)) = (from.ip(), to.ip()) else {
-        return None;
-    };
-    Some(Visit {
-        peer,
-        own,
-        names: names.borrow().clone(),
-    })
+/// What a connection has to know, as of its beginning.
+#[derive(Clone)]
+struct Known {
+    names: watch::Receiver<Arc<Names>>,
+    certificate: watch::Receiver<certificate::State>,
+}
+
+impl Known {
+    fn visit(&self, from: SocketAddr, to: SocketAddr) -> Option<Visit> {
+        let (IpAddr::V4(peer), IpAddr::V4(own)) = (from.ip(), to.ip()) else {
+            return None;
+        };
+        Some(Visit {
+            peer,
+            own,
+            names: self.names.borrow().clone(),
+            tls: self.certificate.borrow().tls.clone(),
+        })
+    }
 }
 
 /// Connections from programs of this computer to its own Mesh address.
-async fn listen(listener: TcpListener, open: Open, names: watch::Receiver<Arc<Names>>, limit: Arc<Semaphore>) {
+async fn listen(listener: TcpListener, open: Open, known: Known, limit: Arc<Semaphore>) {
     let mut flows = JoinSet::new();
     loop {
         tokio::select! {
@@ -228,7 +246,7 @@ async fn listen(listener: TcpListener, open: Open, names: watch::Receiver<Arc<Na
                     continue;
                 };
                 if let Ok(to) = stream.local_addr()
-                    && let Some(visit) = visit(from, to, &names)
+                    && let Some(visit) = known.visit(from, to)
                     && let Ok(permit) = limit.clone().try_acquire_owned()
                 {
                     let service = open.service.clone();

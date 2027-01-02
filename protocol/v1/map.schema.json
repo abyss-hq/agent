@@ -60,6 +60,10 @@
         "suffix": {
           "description": "Nobody below it is ever looked up outside of the mesh, so it is a zone that holds nothing else.",
           "$ref": "config.schema.json#/$defs/DnsName"
+        },
+        "certificates": {
+          "description": "A CA knows the suffix, and the backend publishes what it asks `self` for (`PUT /devices/challenge`): so the device can get a certificate for its own name. An older agent ignores it.",
+          "type": "boolean"
         }
       }
     },

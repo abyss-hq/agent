@@ -1,6 +1,7 @@
 //! Public device status. Only data intended for the local status socket is
 //! copied out of the authenticated map.
 use super::{Client, DeviceMap, MTU, Runtime, VERSION, now};
+use crate::expose::ExposeKind;
 use abyss_device::{PeerInfo, RelayInfo};
 use abyss_protocol::MapOmissions;
 use base64::{
@@ -377,6 +378,7 @@ impl Report {
             .status
             .exposed()
             .map_or_else(Vec::new, |exposed| exposed.services());
+        let (until, problem) = runtime.status.exposed().map_or((None, None), |all| all.certificate());
         let exposed: Vec<_> = exposed
             .iter()
             .map(|service| {
@@ -385,14 +387,22 @@ impl Report {
                     .filter(|peer| crate::expose::allowed(&peer.accepts, service.port))
                     .map(|peer| &peer.name)
                     .collect();
-                json!({"port":service.port,"kind":service.kind,"target":service.target,"devices":devices})
+                let mut one =
+                    json!({"port":service.port,"kind":service.kind,"target":service.target,"devices":devices});
+                if service.kind == ExposeKind::Https {
+                    one["certificate"] = json!({"until":until,"problem":problem});
+                }
+                one
             })
             .collect();
         let names = runtime
             .system_dns
             .as_ref()
             .filter(|_| runtime.tun.is_some())
-            .map(|system| json!({"suffix":runtime.names.borrow().suffix(), "error":system.problem()}));
+            .map(|system| {
+                let names = runtime.names.borrow();
+                json!({"suffix":names.suffix(), "certificates":names.certified().is_some(), "error":system.problem()})
+            });
         runtime.status.set_info(json!({
             "name":name, "address":address, "panel":panel, "map":map,
             "notes":notes, "peers":peers,"relays":relays,"mesh":mesh,

@@ -54,6 +54,9 @@ pub struct DeviceStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamesStatus {
     pub suffix: String,
+    /// A public CA certifies them. Missing on older agents.
+    #[serde(default)]
+    pub certificates: bool,
     /// Other programs cannot look the names up.
     pub error: Option<String>,
 }
@@ -108,6 +111,8 @@ pub struct ExitStatus {
 pub enum ExposeKind {
     /// Requests, with the name of the device that asks.
     Http,
+    /// The same with a certificate that browsers know.
+    Https,
     /// Bytes.
     Tcp,
 }

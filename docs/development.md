@@ -109,7 +109,7 @@ The protocol between computers and relays is in [wire.md](wire.md).
   [names](mesh.md#names) of its devices to the system DNS and leaves the rest
   of that and Internet default routes in place until an [exit](exit.md) is
   selected. An [exposed program](mesh.md#expose-a-program) is open to the
-  Mesh alone, over HTTP or plain TCP. Without an exit a computer reaches the internet directly and reveals
+  Mesh alone, over HTTP, HTTPS or plain TCP. Without an exit a computer reaches the internet directly and reveals
   its address. An exit is an ordinary Exit node, never another computer. The
   panel does not offer exits to a computer yet, so their links are imported
   by hand.

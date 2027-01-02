@@ -38,7 +38,11 @@ mod acme;
 pub use acme::retain_certificates;
 mod cert;
 mod deadline;
+mod device;
+mod dial;
 use cert::Hosts;
+pub use device::Certificate;
+pub use dial::{Dial, Stream};
 use zeroize::Zeroizing;
 
 use crate::listener::{Listener, Source};

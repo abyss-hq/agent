@@ -127,6 +127,8 @@ fn checksum(header: &[u8]) -> u16 {
 pub struct Names {
     suffix: String,
     own: Option<Ipv4Addr>,
+    /// The full name of this device, if a CA can certify it.
+    certified: Option<String>,
     hosts: HashMap<String, Ipv4Addr>,
 }
 
@@ -138,6 +140,9 @@ impl Names {
         Self {
             suffix: suffix.to_ascii_lowercase(),
             own: map.this.ipv4.parse().ok(),
+            certified: (map.dns.as_ref())
+                .filter(|dns| dns.certificates)
+                .map(|dns| format!("{}.{}", map.this.name, dns.suffix).to_ascii_lowercase()),
             hosts: peers
                 .chain([own])
                 .filter_map(|(name, address)| Some((name.clone(), address.parse().ok()?)))
@@ -152,6 +157,11 @@ impl Names {
     /// The address of this device.
     pub fn own(&self) -> Option<Ipv4Addr> {
         self.own
+    }
+
+    /// The name that this device can get a certificate for.
+    pub fn certified(&self) -> Option<&str> {
+        self.certified.as_deref()
     }
 
     /// Whether this is a name of the device with the address, in full or

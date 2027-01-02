@@ -11,7 +11,9 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use abyss_protocol::{DeviceCallRequest, DeviceCalls, DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot};
+use abyss_protocol::{
+    DeviceCallRequest, DeviceCalls, DeviceChallengeRequest, DeviceMapAnswer, LinkAnswer, LinkRequest, Report, Snapshot,
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Certificate, RequestBuilder, StatusCode, Url, header};
 
@@ -21,6 +23,8 @@ const POST_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_TIMEOUT: Duration = Duration::from_secs(40);
 const STOPPING_TIMEOUT: Duration = Duration::from_secs(2);
 const CALL_TIMEOUT: Duration = Duration::from_secs(4);
+/// The panel asks the provider of its DNS meanwhile.
+const CHALLENGE_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_WAIT: &str = "25";
 
 #[derive(Debug, thiserror::Error)]
@@ -435,6 +439,27 @@ impl Client {
             .post("devices/calls", call.encode()?)
             .bearer_auth(bearer)
             .timeout(CALL_TIMEOUT);
+        self.send(req, Expected::Report, 0).await.map(drop)
+    }
+
+    /// What a CA wants to see in the DNS under the name of this device. None
+    /// withdraws it.
+    pub async fn device_challenge(&self, bearer: &str, value: Option<&str>) -> Result<(), Error> {
+        let url = format!("{}{PREFIX}/devices/challenge", self.base);
+        let client = self.http.client();
+        let req = match value {
+            Some(value) => {
+                let body = DeviceChallengeRequest {
+                    value: value.to_owned(),
+                };
+                client
+                    .put(url)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body.encode()?)
+            }
+            None => client.delete(url),
+        };
+        let req = req.bearer_auth(bearer).timeout(CHALLENGE_TIMEOUT);
         self.send(req, Expected::Report, 0).await.map(drop)
     }
 

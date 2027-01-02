@@ -28,6 +28,10 @@ pub(super) struct Identity {
 }
 
 impl Identity {
+    pub fn config(&self) -> &ServerConfig {
+        &self.config
+    }
+
     pub fn from_pem(hosts: &[String], cert: &[u8], key: &[u8]) -> io::Result<Self> {
         Self::new(
             hosts,

@@ -6,7 +6,7 @@ pub mod listen;
 mod state;
 mod tcp;
 pub mod uplink;
-pub use state::StateDir;
+pub use state::{StateDir, is_device_certificate};
 pub use tcp::TcpMonitor;
 
 /// Unix seconds. A clock before 1970 reads as zero.

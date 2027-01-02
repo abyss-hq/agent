@@ -14,7 +14,7 @@ mod tun;
 mod uplink;
 use crate::{
     VERSION,
-    expose::Front,
+    expose::{Front, Issuer},
     names::Names,
     packets::{Binding, Port},
 };
@@ -487,6 +487,14 @@ pub async fn run_with_port(
 ) -> Result<()> {
     ensure!(client.url() == credentials.url, "device belongs to a different panel");
     let (outbox, calls) = mpsc::channel(64);
+    if let (Some(exposed), Some(exit)) = (status.exposed(), status.exit()) {
+        exposed.set_issuer(Issuer {
+            state: state.clone(),
+            panel: client.clone(),
+            credentials: credentials.clone(),
+            dial: exit.dialer(),
+        });
+    }
     let mut runtime = Runtime::new(status, outbox, host);
     if runtime.host.is_none() {
         runtime.firewall.clear().await;

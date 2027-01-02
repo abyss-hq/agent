@@ -31,6 +31,12 @@ fn invalid(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
+/// A certificate of this device for its own name in the Mesh.
+pub fn is_device_certificate(file: &str) -> bool {
+    file.strip_prefix("expose-")
+        .is_some_and(|digest| digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
 impl StateDir {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
@@ -232,9 +238,11 @@ impl StateDir {
                     | "exit.json"
                     | "exits"
                     | "exit.lock"
-            ) || base
-                .strip_prefix("acme-")
-                .is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+                    | "expose.json"
+            ) || is_device_certificate(base)
+                || base
+                    .strip_prefix("acme-")
+                    .is_some_and(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
             {
                 self.remove(&file)?;
             }
